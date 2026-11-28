@@ -26,7 +26,7 @@ Per layer, the passes are:
 2. the bias added to each sum (the fold's seed once bound);
 3. the requantization of layers 1 and 2: a right shift by $s_l$, then a clamp to $[0, 127]$, whose lower bound is the relu.
 
-- Sizes: 64-64-64-32 and 256-256-128-10. Both fit L1 whole (about 11 KiB and 101 KiB), so no tiling through L2.
+- Sizes: 64-64-64-32 and 256-256-128-16. Both fit L1 whole (about 11 KiB and 102 KiB with every z and a), so no tiling through L2. The large size has 16 classes, not NPBench-like 10: in the column form a row of w3 must be whole words, 8 int8 a word.
 - The output is the logits $z_3$, int32. NPBench's softmax is dropped: it does not change which class is largest.
 - The shift is 10 for both layers at both sizes, so one requant unit serves both. The rule $s_l = \mathrm{round}(\log_2 \sigma(z_l)) - 6$ on full-range data gives (10, 9) for the small size and (10, 10) for the large; the small size's layer 2 takes 10 too, since a shared unit needs the same shift (D165). About half the outputs are 0 after the relu, and at most 8 % clamp at 127.
 - The bias is drawn from $\pm 2^{15}$, the same order as the sums, on full-range data too (the spec's `ranges`, D209); over the whole int32 range it would swamp them.

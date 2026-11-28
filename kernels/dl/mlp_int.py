@@ -7,7 +7,7 @@ int8 (a shift by 10 and a clamp whose lower end is the relu); layer 3's sums are
 sizes, so one requant serves both layers. Casts are written out and literals typed: NumPy wraps
 int8 arithmetic, and DaCe widens an untyped literal's result to 64 bits. The biases are drawn
 from ``BIAS`` (``ranges``), the order of the sums. Sizes: 64-64-64-32 (the defaults) and
-256-256-128-10. ``kernels/dl/README.md`` has the equations and a worked example.
+256-256-128-16. ``kernels/dl/README.md`` has the equations and a worked example.
 """
 
 import dace
@@ -18,7 +18,7 @@ from snax_forge.sdfg.spec import KernelSpec
 D0, D1, D2, D3 = (dace.symbol(s) for s in ("D0", "D1", "D2", "D3"))
 BIAS = (-(2**15), 2**15 - 1)
 SMALL = {"d0": 64, "d1": 64, "d2": 64, "d3": 32}
-LARGE = {"d0": 256, "d1": 256, "d2": 128, "d3": 10}
+LARGE = {"d0": 256, "d1": 256, "d2": 128, "d3": 16}
 
 
 def mlp_int(x, w1, b1, w2, b2, w3, b3, out):
