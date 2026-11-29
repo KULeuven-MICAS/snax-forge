@@ -84,10 +84,21 @@ SETS = {
                       "atax_v4",  # a held link into a bank, a fork's buffered branch
                       "gesummv_v1_1",  # a one-stream op wider than its input, k from its CSR
                       "gesummv_v2_1",  # axpby with k1 and k2 from their CSRs
+                      # a requant, a seed into a new container, a linked one-lane requant, a
+                      # held link into a seeded bank
+                      "mlp_int_col3_v1",
                       Design("vsum_v1_1", ("types=i8", "W=8")),
                       Design("dot_v3", ("types=i16", "W=4")),
                       Design("dot_v3", ("types=i32", "W=2")))],
 }  # fmt: skip
+# The MLP's picks (paper/e2e.json) at 256-256-128-16 on full-range data, M3 with layer 3's bank
+# at 8 lanes and 2 rows
+MLP_LARGE = ("design.data=full", "D0=256", "D1=256", "D2=128", "D3=16")
+SETS["e2e1"] = [
+    Design("mlp_int_col3_v1"),
+    *(Design(r, (*MLP_LARGE, f"W={w}")) for r in ("mlp_int_v1", "mlp_int_v2") for w in (8, 32)),
+    *(Design("mlp_int_col3_v1", (*MLP_LARGE, f"W={w}", "W3=8", "R3=2")) for w in (8, 32)),
+]
 
 
 def run_forge(design: Design, output: Path) -> int:
