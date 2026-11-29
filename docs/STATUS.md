@@ -197,7 +197,7 @@ Dates: 20 Nov, track A's target (fine if it slips); 27 Nov, the softmax gate (so
 
 ## Open Items
 
-Questions not decided yet. Numbers are never reused; a closed item is removed, and where it closed is in git history. Next free number: 184.
+Questions not decided yet. Numbers are never reused; a closed item is removed, and where it closed is in git history. Next free number: 185.
 
 1. BRM dataflow notation: `affine` and `stream` (D70), frozen in M6.
 2. What automated search reads and how a sweep is configured (DSE1, M8).
@@ -302,6 +302,7 @@ Questions not decided yet. Numbers are never reused; a closed item is removed, a
 181. The MLP on a 2-D GeMM array (E2E1's sets are matvecs): at batch 1 a layer is one matvec, so an array of rows pays off only with several inputs batched or a layer's outputs split over its rows. Waits for the array to exist.
 182. A configurable requant: `SimdLanes`' requant bakes d, lo and hi (D161), so one unit serves one shift and clamp, and `share` refuses layers whose shifts differ (D165). A CSR pin per slot (`dCsr`, `loCsr`, `hiCsr`, as `kCsr`) costs a variable shifter (about 160 muxes a lane at int32) and register comparators; other requant forms (round to nearest, a fixed-point multiplier and shift) come with a workload that needs them.
 183. The MLP's linked layers differ beyond their fill on vsim by a few cycles (E2E1 B4): layer 1 at W = 32 runs 2128 against SNAX-GVSoC's 2123 on M2 and 2134 against 2126 on M3, where the DMA copies the later layers' weights while layer 1 runs; the small `mlp_int_col3_v1`'s layer 2 runs 520 against 524. At most 0.2 % beyond the fill, NEAR. Suspects: the DMA's timing beside a running group (open item 67) and the streamers' head start (open item 65).
+184. A unit fed by two links (a join): gesummv's axpby taking both row sums from their dot chains, as a FIFO or a wire each, firing when both have a beat, instead of through L1. A group's links form chains with no fork or join (D112 · D145, `link.chain`); a join touches the chain check, LOWER's firing counts (both links at one rate), the Chisel wiring of two links into a unit's inputs and SNAX-GVSoC's group. With it, gesummv's axpby at one lane would run beside the dots: two 32 × 32 multipliers as XLS's, no L1 round trip. Decided after E7's gesummv rows (HCMP1).
 
 ## Sync Reminders
 
