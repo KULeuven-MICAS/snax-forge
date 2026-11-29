@@ -53,9 +53,8 @@ object IntType {
   /** Whether a product of `x` and `y` built at their own widths fits `to` (`narrowProduct`). */
   def narrowFits(x: IntType, y: IntType, to: IntType): Boolean = x.width + y.width <= to.width
 
-  /** `x · y` at `to`, built narrow: the product of the lanes at their own types, w_x + w_y bits (signed when
-    * either is, which holds it), extended to `to` by that signedness; the low bits of the product at `to` where
-    * `narrowFits`.
+  /** `x · y` at `to`, built narrow: the product of the lanes at their own types, w_x + w_y bits (signed when either is,
+    * which holds it), extended to `to` by that signedness; the low bits of the product at `to` where `narrowFits`.
     */
   def narrowProduct(x: Bits, xt: IntType, y: Bits, yt: IntType, to: IntType): UInt = {
     require(narrowFits(xt, yt, to), s"${xt.name} x ${yt.name} does not fit ${to.name} at its own widths")

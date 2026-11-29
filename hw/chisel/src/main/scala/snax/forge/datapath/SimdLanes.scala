@@ -47,9 +47,9 @@ import snax.forge.elementwise.{ElementwiseAlu, ElementwiseOp}
   * its signedness), and the result is extended or wrapped into `outType`. Each lane of a plain op is an
   * `ElementwiseAlu` of the one op; the casts sit at its boundary. The products and sums of axpby and axpbypcz are the
   * low opType bits of the operands' (two's complement, the same at either signedness). Every type is fixed at
-  * elaboration, and every baked slot must fit opType. With `narrowMul` each product, mul's and axpby's and
-  * axpbypcz's `k * x`, is built at its operands' own widths (a baked k's the smallest signed type holding it, a pin's
-  * opType's) where they fit opType, the same bits (`IntType.narrowProduct`); the name then ends in `_nm`.
+  * elaboration, and every baked slot must fit opType. With `narrowMul` each product, mul's and axpby's and axpbypcz's
+  * `k * x`, is built at its operands' own widths (a baked k's the smallest signed type holding it, a pin's opType's)
+  * where they fit opType, the same bits (`IntType.narrowProduct`); the name then ends in `_nm`.
   *
   * @param inTypes
   *   the inputs' types, `a`'s, `b`'s and `c`'s, or fewer, NumPy's names ("int32", "uint8"), from the unit's input
