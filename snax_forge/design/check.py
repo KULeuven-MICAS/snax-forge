@@ -97,7 +97,7 @@ class Design:
     memory: MemoryPlan | None = None  # made by the memory.pin check, or given (a design point)
     schedule: str = "serial"  # one of SCHEDULES, checked by design.schedule
     data: str = "kernel"  # one of DATA, checked by design.data
-    narrow_mul: bool = False  # D207, checked by design.narrow_mul
+    narrow_mul: bool = False  # checked by design.narrow_mul
 
     def context(self) -> MemoryContext:
         return MemoryContext(self.graph, self.platform)

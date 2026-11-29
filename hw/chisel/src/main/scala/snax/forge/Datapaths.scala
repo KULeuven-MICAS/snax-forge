@@ -46,7 +46,7 @@ import snax.forge.shell.AcceleratorSpec
   * The Python side (`snax_forge/gen/rtl.py`) checks each unit's timing and ports against it; `Emit --spec` builds from
   * the unit with `build`. A spec checks `describe` equal to `blocks.json`.
   *
-  * Param types: `int` (`min`), `bool` (with `"default": false` it may be left out: `narrowMul`, D207), `op` (one op
+  * Param types: `int` (`min`), `bool` (with `"default": false` it may be left out: `narrowMul`), `op` (one op
   * name of `values`: SimdLanes takes every ElementwiseOp and its own `SimdLanes.NamedNames`, TreeAccumulate `add`
   * only), `dtype` (an element type's NumPy name of `values`, `IntType`'s eight), `dtypes` (a list of them) and `const`
   * (an integer of any size or null, SimdLanes' slots `k` ... `hi`: null where the unit has no such param, `k` at two

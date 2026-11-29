@@ -53,7 +53,7 @@ object IntType {
   /** Whether a product of `x` and `y` built at their own widths fits `to` (`narrowProduct`). */
   def narrowFits(x: IntType, y: IntType, to: IntType): Boolean = x.width + y.width <= to.width
 
-  /** `x · y` at `to`, built narrow (D207): the product of the lanes at their own types, w_x + w_y bits (signed when
+  /** `x · y` at `to`, built narrow: the product of the lanes at their own types, w_x + w_y bits (signed when
     * either is, which holds it), extended to `to` by that signedness; the low bits of the product at `to` where
     * `narrowFits`.
     */

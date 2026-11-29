@@ -19,7 +19,7 @@ import snax.forge.elementwise.{ElementwiseModel, ElementwiseOp}
   * products and sum at the op type, wrapping, cast into the output's type. requant, axpbypcz and threshold: names,
   * refusals, the worked lanes, the edge slots (k at the type's min and max, lo = hi, d = 1 and the largest power of two
   * the op type holds) at 1, 4 and 8 lanes, then per seed random slots and data, each CSR slot rewritten every few
-  * beats, against `NamedModel`, written from the options' definitions in values, not bits. With `narrowMul` (D207): its
+  * beats, against `NamedModel`, written from the options' definitions in values, not bits. With `narrowMul`: its
   * name's `_nm` where a product narrows and the default's module where none can (int32 x int32, a k from its pin or as
   * wide as opType, an op without a product), then per seed mul (two inputs, and one with k baked at int8's, int16's and
   * int32's range or from its pin), axpby and axpbypcz at int8 and uint8 inputs -> int32, on and off, against the models

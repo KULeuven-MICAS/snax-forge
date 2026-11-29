@@ -63,13 +63,16 @@ The one-unit kernels take a word for their fold or scalar instead of a form: `tr
 | `atax_v2_2` | atax | `atax_dot2_col_ports` | `atax_v2` with the halves sharing their movers (`share_ports` on t, D169). |
 | `atax_v2_1_1` | atax | `atax_dot2_col_ports_i8_o32` | `atax_v2_1` with the halves sharing their movers (`share_ports` on t, D169). |
 | `atax_v3` | atax | `atax_dot2_colbank_link_i8_o32` | atax in one group at int8 in, int32 out: t = A x by `matvec/matvec_v2`, y = Aᵀ t by the bank form `matvec/matvec_v8` (R rows, R · W = N), and t linked at depth 1 into the `Mac`'s broadcast input, held for its row (D197). A is read twice, t is in no memory. |
+| `atax_v3_1` | atax | `atax_dot3_colbank_link_i8_o32` | `atax_v3` with t's half `matvec/matvec_v3`: each row a `dot_v3` group, the link between `mul` and `sum` a wire. |
 | `atax_v4` | atax | `atax_dot2_colbank_link_fork_i8_o32` | `atax_v3` with A read once (`fork_read A`): the `Mac`'s branch goes through a ring buffer of D beats (`link A`, D196). D ≥ N/W, or the run never ends (LOWER refuses it); N/W + 2 hides the vsum's latency and the link. |
+| `atax_v4_1` | atax | `atax_dot3_colbank_link_fork_i8_o32` | `atax_v4` with t's half `matvec/matvec_v3`: each row a `dot_v3` group, the link between `mul` and `sum` a wire. |
 | `bicg_v1` | bicg | `bicg_dot2` | Each half a `dot_v2` group per row, by reuse: `lift matvec` at each half, then `matvec/matvec_v2` on both. Half 2 reads A down its columns, so its banks follow the layout (`padded_rows`). |
 | `bicg_v2` | bicg | `bicg_dot2_col` | q a `dot_v2` group per row and s the column form, by reuse: `matvec/matvec_v2` on q and `matvec/matvec_v7` on s, r broadcast to the `Mac`'s lanes (D186). Both halves read A along its rows. |
 | `bicg_v2_1` | bicg | `bicg_dot2_col_i8_o32` | `bicg_v2` at int8 in, int32 out (`types` i8). |
 | `bicg_v3` | bicg | `bicg_dot2_col_fork_i8_o32` | One pass over A at N = W: `bicg_v2_1`'s halves by reuse, then `fork_read` A, so one reader gives each beat of A to q's `dot_v2` group and s's `Mac` in one group of two chains (D189). M = 64, N = W = 32; the bank for N > W is `bicg_v4` (D191). |
 | `bicg_v4` | bicg | `bicg_dot2_colbank_fork_i8_o32` | The one pass over A with a bank: q's half `matvec/matvec_v2` (a `dot_v2` group per row), s's half `matvec/matvec_v8`, so s's N sums stay in the `Mac`'s bank of R rows of W (D191) and r is read once a row and held (D190); A is read once by both (`fork_read`, D189). One strip: N = R·W (64 × 64 at W = 4, R = 16). |
 | `bicg_v4_1` | bicg | `bicg_dot2strip_colbank_fork_i8_o32` | `bicg_v4` for N beyond one bank, in strips of R·W columns outermost: q's half `matvec/matvec_v9`, each row's sum carried to the next strip through L1 as the tree's own seed, 0 on the first (D192); s's half `matvec/matvec_v8`, its bank one strip deep; A still read once (`fork_read`, D189). Two strips at 64 × 64, W = 4, R = 8. |
+| `bicg_v4_2` | bicg | `bicg_dot3_colbank_fork_i8_o32` | `bicg_v4` with q's half `matvec/matvec_v3`: each row a `dot_v3` group, the link between `mul` and `sum` a wire. |
 | `dot_v1` | dot | `dot1` | A `vmul` and a `vsum` as two accelerators, the products written to L1 and read back. The first of the six dot variants, the one the others are measured against. |
 | `dot_v1_1` | dot | `dot1_enc` | `dot_v1` with its two units encapsulated as one accelerator: one streamer set, two tasks. |
 | `dot_v1_2` | dot | `dot1_ports` | `dot_v1` with the products' container on shared ports (`share_ports`): `vmul`'s writer and `vsum`'s reader on one streamer set. |
@@ -99,6 +102,7 @@ The one-unit kernels take a word for their fold or scalar instead of a form: `tr
 | `gesummv_v2_1_1` | gesummv | `gesummv_dot2_axpby_shared_i8_o32` | `gesummv_v2_1` with one `dot_v2` group bound at both halves (`share`, D165): one engine reads A x, then B x. |
 | `gesummv_v2_1_2` | gesummv | `gesummv_dot2_axpby_ports_i8_o32` | `gesummv_v2_1` with the two dot groups and the axpby in one accelerator sharing their movers (`share_ports` on each sum, D169). |
 | `gesummv_v3` | gesummv | `gesummv_dot2_axpby_fork_i8_o32` | `gesummv_v2_1` with x read once for both halves (`fork_read x`, D189): one group of two chains, A x and B x side by side, their sums through L1 into the axpby. |
+| `gesummv_v3_1` | gesummv | `gesummv_dot3_axpby_fork_i8_o32` | `gesummv_v3` with both halves `matvec/matvec_v3` (each row a `dot_v3` group, the link a wire) and the axpby at `W_add` lanes, W by default. Fewer lanes save its two int32 multipliers a lane and cost N / W_add beats after the dots. |
 | `matvec_acc_v1` | matvec | `matvec_acc_dot1seed_enc` | `matvec_v1` with the fold starting from q (`fuse_seed`, D163), so no separate add: `mul` and `sum` encapsulated, the products through L1. |
 | `matvec_acc_v2` | matvec | `matvec_acc_dotserseed_enc` | `matvec_acc_v1` with a serial fold of one lane in place of the tree. |
 | `matvec_acc_v3` | matvec | `matvec_acc_dot2seed` | A seeded `dot_v2` on each row: `mul → link → sum` in one group, the fold starting from q[i]. mvt's half 1 in `mvt_v4` and `mvt_v5`. |
@@ -135,6 +139,7 @@ The one-unit kernels take a word for their fold or scalar instead of a form: `tr
 | `mvt_v5_1` | mvt | `mvt_dot2seed_colseed_i8_o32` | `mvt_v5` by reuse: `lift matvec_acc` on each half, then `matvec/matvec_acc_v3` on half 1 and `matvec/matvec_acc_v4` on half 2. |
 | `mvt_v5_2` | mvt | `mvt_dot2seed_colchain_i8_o32` | `mvt_v5` with half 2's `Mac` unseeded and its W sums linked into a `vadd` of x2. Costs a little more than `mvt_v5` for the same time. |
 | `mvt_v6` | mvt | `mvt_dot2seed_colbankseed_fork_i8_o32` | The one pass over A: half 1 `mvt_v5`'s seeded `dot_v2` group, a job a row; half 2 the column form rows outer, x2's N sums in a seeded `Mac` bank of R rows of W, each row started from x2 on a job's first R firings (D191, D194), y2 read once a row and held (D190); A read once by both (`fork_read`, D189). One strip: N = R·W. Int8 in, int32 out. |
+| `mvt_v6_1` | mvt | `mvt_dot3seed_colbankseed_fork_i8_o32` | `mvt_v6` with half 1's link a wire (`D_2` = 0): each row's seeded dot a `dot_v3` group, the fold taking each product in the cycle it is made. |
 | `rowsum_v1` | reduce | `rowsum_tree` | y[i] = sum over j of A[i, j]: the rows in time, a tree over W lanes of a row. |
 | `rowsum_v1_1` | reduce | `rowsum_tree_m3n7` | `rowsum_v1` at 3 × 7, a row the lanes do not fill. |
 | `rowsum_v2` | reduce | `rowsum_lane` | W rows at once, one a lane, each lane adding along its row over time (`lane_accumulate`). |
