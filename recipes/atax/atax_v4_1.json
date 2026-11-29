@@ -1,0 +1,78 @@
+{
+ "name": "atax_v4_1",
+ "id": "atax_dot3_colbank_link_fork_i8_o32",
+ "description": "`atax_v4` with t's half `matvec/matvec_v3`: each row a `dot_v3` group, the link between `mul` and `sum` a wire.",
+ "kernel": "atax_types",
+ "params": {
+  "M": 64,
+  "N": 64,
+  "W": 8,
+  "R": 8,
+  "D": 10
+ },
+ "symbols": {
+  "M": "M",
+  "N": "N"
+ },
+ "types": "i8",
+ "steps": [
+  {
+   "transform": "lift",
+   "params": {
+    "kernel": "matvec",
+    "at": "tmp2_mult_map"
+   }
+  },
+  {
+   "transform": "apply_recipe",
+   "params": {
+    "block": "matvec",
+    "recipe": "matvec/matvec_v3",
+    "params": {
+     "W": "W"
+    }
+   }
+  },
+  {
+   "transform": "lift",
+   "params": {
+    "kernel": "matvec",
+    "at": "y_mult_map"
+   }
+  },
+  {
+   "transform": "apply_recipe",
+   "params": {
+    "block": "matvec_1",
+    "recipe": "matvec/matvec_v8",
+    "params": {
+     "W": "W",
+     "R": "R"
+    }
+   }
+  },
+  {
+   "transform": "fork_read",
+   "params": {
+    "container": "A",
+    "group": "atax"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "A",
+    "depth": "D",
+    "group": "atax"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "tmp1",
+    "depth": 1,
+    "group": "atax"
+   }
+  }
+ ]
+}
