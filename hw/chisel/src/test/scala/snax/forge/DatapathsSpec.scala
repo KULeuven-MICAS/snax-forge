@@ -6,7 +6,7 @@ import chisel3._
 import _root_.circt.stage.ChiselStage
 import org.scalatest.flatspec.AnyFlatSpec
 
-import snax.forge.Datapaths.{BoolParam, ConstParam, DtypeParam, DtypesParam, IntParam, OpParam}
+import snax.forge.Datapaths.{BoolParam, ConstParam, DtypeParam, DtypesParam, FlagParam, IntParam, OpParam}
 
 /** The datapath catalogue: `Emit --describe` (the registry, `Datapaths`) equals the checked-in `hw/chisel/blocks.json`,
   * the file the Python side checks `accelerator.json` against. Compared as JSON, key and list order included, so the
@@ -33,6 +33,7 @@ class DatapathsSpec extends AnyFlatSpec {
       case (n, IntParam(min), _) => n -> ujson.Num(min.max(if (n == "lanes") 8 else min))
       case (n, OpParam(vs), _)   => n -> ujson.Str(vs.head)
       case (n, BoolParam, _)     => n -> ujson.Bool(if (n == "regOut") !flag else flag)
+      case (n, FlagParam, _)     => n -> ujson.Bool(flag)
       case (n, DtypeParam, _)    => n -> ujson.Str(IntType.names.head)
       case (n, DtypesParam, _)   => n -> ujson.Arr.from(Seq.fill(if (plain) 3 else 2)(IntType.names.head))
       case (n, ConstParam, _)    => n -> ujson.Null
@@ -40,7 +41,8 @@ class DatapathsSpec extends AnyFlatSpec {
   }
 
   /** The params each datapath is built at: its least at both flags; SimdLanes' at two streams, at one with k from its
-    * CSR pin, and at axpby with k1 and k2 from theirs, so every pin is live once.
+    * CSR pin, at axpby with k1 and k2 from theirs, and at axpbypcz (three streams, the port c) with k1, k2 and k3 from
+    * theirs, so every port and pin is live once.
     */
   private def variants(d: Datapaths.Datapath): Seq[Map[String, ujson.Value]] =
     if (d.name != "SimdLanes") Seq(false, true).map(least(d, _))
@@ -49,7 +51,16 @@ class DatapathsSpec extends AnyFlatSpec {
       Seq(
         two,
         two ++ Map("streams" -> ujson.Num(1), "inTypes" -> ujson.Arr(IntType.names.head), "kCsr" -> ujson.Bool(true)),
-        two ++ Map("op" -> ujson.Str("axpby"), "k1Csr" -> ujson.Bool(true), "k2Csr" -> ujson.Bool(true))
+        two ++ Map("op" -> ujson.Str("axpby"), "k1Csr" -> ujson.Bool(true), "k2Csr" -> ujson.Bool(true)),
+        two ++ Map(
+          "op"      -> ujson.Str("axpbypcz"),
+          "streams" -> ujson.Num(3),
+          "inTypes" -> ujson.Arr.from(Seq.fill(3)(IntType.names.head)),
+          "d"       -> ujson.Num(1),
+          "k1Csr"   -> ujson.Bool(true),
+          "k2Csr"   -> ujson.Bool(true),
+          "k3Csr"   -> ujson.Bool(true)
+        )
       )
     }
 

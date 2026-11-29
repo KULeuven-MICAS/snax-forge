@@ -47,7 +47,7 @@ flowchart LR
 | Flag | What it does |
 |---|---|
 | `--platform P` | the platform the design point is on; `platforms/snax_forge.json` is snax_cluster's base cluster |
-| `--set NAME=VALUE` | a recipe param (`W=8`), the type preset (`types=i8`) or one dtype (`dtypes.C=int16`), a design one with `platform.` or `memory.` in front (`memory.passes.layout=padded_rows`), the schedule (`design.schedule=serial|pipeline|pipeline_compute|sequential`, D179 · D183; default `serial`), or the inputs (`design.data=kernel|full`, D199; default `kernel`, `full` each input uniform over its dtype); each is added to the folder name |
+| `--set NAME=VALUE` | a recipe param (`W=8`), the type preset (`types=i8`) or one dtype (`dtypes.C=int16`), a design one with `platform.` or `memory.` in front (`memory.passes.layout=padded_rows`), the schedule (`design.schedule=serial|pipeline|pipeline_compute|sequential`, D179 · D183; default `serial`), or the inputs (`design.data=kernel|full`, D199; default `kernel`, `full` each input uniform over its dtype), or the narrow multiplier (`design.narrow_mul=true`, D207; default false, gen-rtl and bundle read it from the design point); each is added to the folder name |
 | `--trace LEVEL[:SOURCES]` | how much of the run is traced (the table below); the level is added to the folder name |
 | `--vcd` | also writes gtkwave's `run/all.vcd` and `run/view.gtkw` of the traced sources |
 | `--keep-work` | keeps gvrun's `run/work/` after a passing run |
@@ -111,7 +111,7 @@ The flow's stages are commands of their own. Each reads the previous one's outpu
 | `pixi run import-dfg K` | the kernel's SDFG | `out/dfg/K.snaxdfg` | |
 | `pixi run check-dfg G --kernel K` | a graph | nothing; checks it against the kernel's reference | |
 | `pixi run sandbox RECIPE` | a recipe | `out/sandbox/<name>/<i>_<transform>.snaxdfg`, each step checked against the reference | `--set`, `--graph G` (start from a graph), `--out`, `--seed` |
-| `pixi run design G --platform P` | a bound graph | `out/design/<name>/`: `platform.json`, `memory.json`, `design_point.json` | `--set platform.PATH=V`, `--set memory.PATH=V`, `--set design.schedule=S`, `--set design.data=D`, `--memory`, `--out` |
+| `pixi run design G --platform P` | a bound graph | `out/design/<name>/`: `platform.json`, `memory.json`, `design_point.json` | `--set platform.PATH=V`, `--set memory.PATH=V`, `--set design.schedule=S`, `--set design.data=D`, `--set design.narrow_mul=true`, `--memory`, `--out` |
 | `pixi run design check G --platform P` | a bound graph | nothing; the design checks only | |
 | `pixi run design save SRC NAME` | a platform working copy | `platforms/NAME.json` | |
 | `pixi run design from-hjson HJSON NAME` | snax_cluster's cluster file | `platforms/NAME.json` (`--force` to replace) | |
@@ -219,7 +219,7 @@ One ELF, snax-forge's, runs on SNAX-GVSoC and on snax_cluster's RTL. The RTL run
 - `forge` takes `--platform` (default `platforms/snax_forge.json`), `--set` and `--trace` for the flow. `forge-set` takes `--sim vsim|vlt` and `-j N`.
 - `forge_expected.txt` holds the run's counter and data lines, then each counter's `forge fill` from the estimate.
 - Beside `forge.elf`, forge leaves `forge_quiet.elf` (`-DFORGE_QUIET`: every start waited on at once, each section marked in CSR `0x7c5`, no prints) and its legend `obs_marks.json`, for a power run on the netlist.
-- The sets (D195): `quick` is one point per integration feature, vecadd_v1_1 at W = 1 (sliced inputs, a packed output), axpy_v1, dot_v4, mvt_v1_2_2 at W = 8 (shared movers) and bicg_v4_1 (the fork, the bank, the hold and the carry). `full` adds vecadd_v1, rowsum_v2 under `padded_rows`, matvec_acc_v2, mvt_v4_1_1 and mvt_v5 under `sequential`, mvt_v6, atax_v4 (a held link, a fork's buffered branch), gesummv_v1_1 (a one-stream op at an opType wider than its input, k from its CSR), gesummv_v2_1 (axpby, k1 and k2 from their CSRs), and one point each at i8 (vsum_v1_1), i16 and i32 (dot_v3): 17 in all.
+- The sets (D195): `quick` is one point per integration feature, vecadd_v1_1 at W = 1 (sliced inputs, a packed output), axpy_v1, dot_v4, mvt_v1_2_2 at W = 8 (shared movers) and bicg_v4_1 (the fork, the bank, the hold and the carry). `full` adds vecadd_v1, rowsum_v2 under `padded_rows`, matvec_acc_v2, mvt_v4_1_1 and mvt_v5 under `sequential`, mvt_v6, atax_v4 (a held link, a fork's buffered branch), gesummv_v1_1 (a one-stream op at an opType wider than its input, k from its CSR), gesummv_v2_1 (axpby, k1 and k2 from their CSRs), mlp_int_col3_v1 (a requant, a seed into a new container, a linked one-lane requant, a held link into a seeded bank), and one point each at i8 (vsum_v1_1), i16 and i32 (dot_v3): 18 in all.
 - CLAUDE.md says when each set is due; the numbers go into STATUS's "The local RTL check".
 
 Example:

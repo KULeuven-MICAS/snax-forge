@@ -7,16 +7,19 @@ it refuses with a ``GenError``. ``register_datapath`` registers an adapter by th
 name with its latency and span (an int or an ``expr.py`` expression over its params and
 ``lanes``). The datapaths, their ports and the refusals are CONTRACTS, "Accelerator RTL spec".
 
-The args each adapter reads: ``simd_lanes`` lanes, op, streams (2 by default) and k, or k1 and
-k2 for axpby, each baked (an int that fits opType, else ``gen.k``) or read from a container (a
-CSR); ``tree_accumulate`` and ``serial_accumulate`` lanes, op add only, a seed port when the
+The args each adapter reads: ``simd_lanes`` lanes, op, streams (2 by default) and k, or the
+slots of an op that has its own (``NAMED_OPS``: axpby's k1 and k2; axpbypcz's k1, k2, k3 and d;
+requant's d, lo and hi; threshold's k and hi), each baked (an int that fits opType, else
+``gen.k``) or read from a container (a CSR) where the op allows, d a power of two; ``tree_accumulate`` and ``serial_accumulate`` lanes, op add only, a seed port when the
 BRM's design param ``seed`` is 1; ``mac`` lanes, ``accumulate`` and ``regOut``;
 ``lane_accumulate`` lanes. ``mac`` takes a seed port of its lanes when the BRM's design param
 ``seed`` is 1. Every port is whole 64-bit channels, a packed output or a sliced
 input. A datapath registered ``lanewise`` (SimdLanes, Mac: each lane on its own) takes
 a broadcast input, one lane its reader moves given to every lane: the port keeps the
 unit's lanes and carries ``broadcast``. An instance judged without a graph (brm/instance.py's check) has no
-dtypes: its adapter checks all but the widths.
+dtypes: its adapter checks all but the widths. A datapath registered with ``product`` (Mac, and
+SimdLanes at mul, axpby and an axpbypcz with a k) takes ``narrowMul`` true in its params when
+the design point's ``narrow_mul`` is; no other unit, and no default design, has it.
 """
 
 from __future__ import annotations
@@ -85,18 +88,20 @@ class Fill:
     scalars: dict[str, str] = field(default_factory=dict)
 
 
-Adapter = Callable[..., Fill]  # (inst, dtypes=None) -> Fill
+Adapter = Callable[..., Fill]  # (inst, dtypes=None, op_type=None) -> Fill
 
 
 @dataclass(frozen=True)
 class Datapath:
-    """A registered datapath: its latency L, its adapter, its span and whether each lane
-    computes on its own (``lanewise``, so an input may be a broadcast; module doc)."""
+    """A registered datapath: its latency L, its adapter, its span, whether each lane
+    computes on its own (``lanewise``, so an input may be a broadcast) and whether a fill of it
+    has a product (``product``, so it takes ``narrowMul``; module doc)."""
 
     latency: int | str
     fill: Adapter
     span: int | str = 1
     lanewise: bool = False
+    product: Callable[[Fill], bool] | None = None
 
     def timing(self, filled: Fill) -> tuple[int, int]:
         """``(L, span)`` for the unit ``filled`` gives (module doc)."""
@@ -108,29 +113,37 @@ class Datapath:
 
 
 DATAPATHS: dict[str, Datapath] = {}
+NARROW_MUL = "narrowMul"  # the param a product's datapath takes for design.narrow_mul
 
 
-def fill_node(datapath: str, inst: Instance, graph: Any, node: Any) -> Fill:
+def fill_node(datapath: str, inst: Instance, graph: Any, node: Any,
+              narrow_mul: bool = False) -> Fill:  # fmt: skip
     """``datapath``'s adapter on the instance bound at ``node``, its op type the node's
-    ``opType`` where the kernel's casts set one, else its inputs' result type."""
+    ``opType`` where the kernel's casts set one, else its inputs' result type; with
+    ``narrow_mul``, ``narrowMul`` true in its params where it has a product (module doc)."""
     from dataclasses import replace
 
     from snax_forge.brm import port_dtypes
 
-    f = DATAPATHS[datapath].fill(inst, port_dtypes(graph, node))
+    dp = DATAPATHS[datapath]
     op_type = node.attrs.get("opType")
+    f = dp.fill(inst, port_dtypes(graph, node), op_type=op_type)
+    if narrow_mul and dp.product is not None and dp.product(f):
+        f = replace(f, params=f.params | {NARROW_MUL: True})
     if op_type is None or f.op_type is None:
         return f
     return replace(f, op_type=op_type, scalars={s: op_type for s in f.scalars})
 
 
 def register_datapath(name: str, latency: int | str, adapter: Adapter, span: int | str = 1,
-                      lanewise: bool = False) -> None:  # fmt: skip
+                      lanewise: bool = False,
+                      product: Callable[[Fill], bool] | None = None) -> None:  # fmt: skip
     """Add the datapath ``name`` (a binding's ``datapath``) of latency ``latency``, span
-    ``span`` and, ``lanewise``, lanes that compute on their own (module doc)."""
+    ``span``, ``lanewise``, lanes that compute on their own, and ``product``, whether a fill
+    has a product (module doc)."""
     if name in DATAPATHS:
         raise ValueError(f"datapath {name!r} already registered")
-    DATAPATHS[name] = Datapath(latency, adapter, span, lanewise)
+    DATAPATHS[name] = Datapath(latency, adapter, span, lanewise, product)
 
 
 # ElementwiseOp in ElementwiseAlu.scala
@@ -200,44 +213,77 @@ def _lanes_arg(inst: Instance, what: str) -> int:
     return lanes
 
 
-AXPBY = "axpby"  # SimdLanes' one ternary op, k1 * a + k2 * b (k2 unset: + b)
+AXPBY = "axpby"  # SimdLanes' k1 * a + k2 * b (k2 unset: + b)
+# SimdLanes' ops with slots of their own: streams, the slots it needs, those it may take, and
+# those that must be baked (the unit shifts by d; requant's bounds are wires)
+NAMED_OPS = {
+    AXPBY: (2, {"k1"}, {"k1", "k2"}, set()),
+    "axpbypcz": (3, {"d"}, {"k1", "k2", "k3", "d"}, {"d"}),
+    "requant": (1, {"d", "lo", "hi"}, {"d", "lo", "hi"}, {"d", "lo", "hi"}),
+    "threshold": (1, {"k", "hi"}, {"k", "hi"}, {"hi"}),
+}
+SLOTS = ("k", "k1", "k2", "k3", "d", "lo", "hi")
 
 
-def simd_lanes(inst: Instance, dtypes: Mapping[str, str] | None = None) -> Fill:
-    """SimdLanes' fill; see the module doc."""
+def simd_lanes(inst: Instance, dtypes: Mapping[str, str] | None = None,
+               op_type: str | None = None) -> Fill:  # fmt: skip
+    """SimdLanes' fill; see the module doc. ``op_type`` is the node's where the kernel's casts
+    set one (gray's uint16 over uint8 inputs), so a baked slot is checked against it."""
     brm, b = inst.brm, inst.impl.binding
     what = f"{brm.name}.{inst.implementation}"
-    if not {"lanes", "op"} <= set(b["args"]) <= {"lanes", "op", "streams", "k", "k1", "k2"}:
+    if not {"lanes", "op"} <= set(b["args"]) <= {"lanes", "op", "streams", *SLOTS}:
         raise GenError("gen.args", f"{what}: args {sorted(b['args'])}; SimdLanes takes lanes and "
-                       "op, and optionally streams, k, k1 and k2")  # fmt: skip
+                       f"op, and optionally streams and the slots {', '.join(SLOTS)}")  # fmt: skip
     lanes = _lanes_arg(inst, what)
     op = expr.evaluate(b["args"]["op"], inst.params)
-    if op not in ELEMENTWISE_OP and op != AXPBY:
+    if op not in ELEMENTWISE_OP and op not in NAMED_OPS:
         raise GenError("gen.op", f"{what}: op {op!r} is not one of ElementwiseOp's "
-                       f"{list(ELEMENTWISE_OP)} nor {AXPBY}")  # fmt: skip
+                       f"{list(ELEMENTWISE_OP)} nor {', '.join(NAMED_OPS)}")  # fmt: skip
     streams = expr.evaluate(b["args"].get("streams", 2), inst.params)
-    if streams not in (1, 2):
-        raise GenError("gen.args", f"{what}: streams {streams!r}; SimdLanes takes 1 or 2")
-    slots = {s: _set_arg(inst, s) for s in ("k", "k1", "k2")}
-    k = slots["k"]
-    if streams == 2 and k is not None:
-        raise GenError("gen.args", f"{what}: k = {k} at two streams; k is one stream's constant")
-    if op == AXPBY and streams != 2:
-        raise GenError("gen.args", f"{what}: {AXPBY} at one stream; it takes two")
+    if streams not in (1, 2, 3):
+        raise GenError("gen.args", f"{what}: streams {streams!r}; SimdLanes takes 1, 2 or 3")
+    slots = {s: _set_arg(inst, s) for s in SLOTS}
     read = {s for s in slots if _read_arg(inst, s)}
-    if op != AXPBY and ({"k1", "k2"} & read or (slots["k1"], slots["k2"]) != (None, None)):
-        raise GenError("gen.args", f"{what}: k1 and k2 are {AXPBY}'s, not {op}'s")
-    if streams == 1 and k is None and "k" not in read:
-        raise GenError("gen.args", f"{what}: one stream takes the constant k, got None (neither "
-                       "baked nor read from a container)")  # fmt: skip
-    if op == AXPBY and slots["k1"] is None and "k1" not in read:
-        raise GenError("gen.args", f"{what}: {AXPBY} takes k1, got None (neither baked nor read "
-                       "from a container)")  # fmt: skip
+    have = {s for s, v in slots.items() if v is not None} | read
+    if op in NAMED_OPS:
+        n, needs, takes, baked_only = NAMED_OPS[op]
+        if streams != n:
+            raise GenError("gen.args", f"{what}: {op} at {streams} stream(s); it takes {n}")
+        if have - takes:
+            raise GenError("gen.args", f"{what}: {', '.join(sorted(have - takes))} not {op}'s; "
+                           f"it takes {', '.join(sorted(takes))}")  # fmt: skip
+        for s in sorted(needs - have):
+            raise GenError("gen.args", f"{what}: {op} takes {s}, got None (neither baked nor "
+                           "read from a container)")  # fmt: skip
+        if read & baked_only:
+            raise GenError("gen.args", f"{what}: {', '.join(sorted(read & baked_only))} read "
+                           f"from a container; {op} bakes it into the hardware")  # fmt: skip
+        d = slots["d"]
+        if type(d) is int and (d <= 0 or d & (d - 1)):
+            raise GenError("gen.args", f"{what}: d = {d} is not a power of two: the unit divides "
+                           "by shifting")  # fmt: skip
+    else:
+        k = slots["k"]
+        if streams == 3:
+            raise GenError("gen.args", f"{what}: {op} at three streams; only axpbypcz takes "
+                           "three")  # fmt: skip
+        if streams == 2 and k is not None:
+            raise GenError("gen.args", f"{what}: k = {k} at two streams; k is one stream's "
+                           "constant")  # fmt: skip
+        if have - {"k"}:
+            owners = sorted(o for o, (_, _, t, _) in NAMED_OPS.items() if have & t - {"k"})
+            raise GenError("gen.args", f"{what}: {', '.join(sorted(have - {'k'}))} "
+                           f"{'are' if len(have - {'k'}) > 1 else 'is'} "
+                           f"{' and '.join(owners)}'s, not {op}'s")  # fmt: skip
+        if streams == 1 and k is None and "k" not in read:
+            raise GenError("gen.args", f"{what}: one stream takes the constant k, got None "
+                           "(neither baked nor read from a container)")  # fmt: skip
     ins, _ = _ports(inst, streams, 1, "SimdLanes", what)
     names = [p.name for p in inst.ports]
     _lanes(inst, {p: lanes for p in names}, what)
     ports = _fill_ports(inst, dtypes, set(names), what)
-    op_type = None if dtypes is None else result_type([dtypes[p.name] for p in ins])
+    if op_type is None and dtypes is not None:
+        op_type = result_type([dtypes[p.name] for p in ins])
     baked = {s: v for s, v in slots.items() if v is not None}
     for s, v in baked.items():
         if type(v) is not int:
@@ -262,11 +308,18 @@ def _read_arg(inst: Instance, name: str) -> bool:
     return arg is not None and bool(expr.names(arg) & set(inst.read))
 
 
-register_datapath("SimdLanes", 0, simd_lanes, lanewise=True)
+def _simd_product(f: Fill) -> bool:
+    """A SimdLanes fill multiplies: mul, axpby (k1 always), or axpbypcz with a k baked or read."""
+    op = f.params["op"]
+    ks = {"k1", "k2", "k3"} & (set(f.params) | set(f.scalars))
+    return op in ("mul", AXPBY) or (op == "axpbypcz" and bool(ks))
+
+
+register_datapath("SimdLanes", 0, simd_lanes, lanewise=True, product=_simd_product)
 
 
 def tree_accumulate(inst: Instance, dtypes: Mapping[str, str] | None = None,
-                    who: str = "TreeAccumulate") -> Fill:  # fmt: skip
+                    who: str = "TreeAccumulate", op_type: str | None = None) -> Fill:  # fmt: skip
     """TreeAccumulate's fill (SerialAccumulate's as ``who``); see the module doc."""
     brm, b = inst.brm, inst.impl.binding
     what = f"{brm.name}.{inst.implementation}"
@@ -296,7 +349,8 @@ def tree_accumulate(inst: Instance, dtypes: Mapping[str, str] | None = None,
 register_datapath("TreeAccumulate", 1, tree_accumulate)
 
 
-def serial_accumulate(inst: Instance, dtypes: Mapping[str, str] | None = None) -> Fill:
+def serial_accumulate(inst: Instance, dtypes: Mapping[str, str] | None = None,
+                      op_type: str | None = None) -> Fill:  # fmt: skip
     """SerialAccumulate's fill; see the module doc."""
     return tree_accumulate(inst, dtypes, "SerialAccumulate")
 
@@ -304,7 +358,8 @@ def serial_accumulate(inst: Instance, dtypes: Mapping[str, str] | None = None) -
 register_datapath("SerialAccumulate", 1, serial_accumulate, span="lanes")
 
 
-def mac(inst: Instance, dtypes: Mapping[str, str] | None = None) -> Fill:
+def mac(inst: Instance, dtypes: Mapping[str, str] | None = None,
+        op_type: str | None = None) -> Fill:  # fmt: skip
     """Mac's fill; see the module doc."""
     brm, b = inst.brm, inst.impl.binding
     what = f"{brm.name}.{inst.implementation}"
@@ -350,10 +405,12 @@ def mac(inst: Instance, dtypes: Mapping[str, str] | None = None) -> Fill:
     return Fill(ports, op_type, params)
 
 
-register_datapath("Mac", "max(accumulate, regOut)", mac, lanewise=True)
+register_datapath("Mac", "max(accumulate, regOut)", mac, lanewise=True,
+                  product=lambda f: True)  # fmt: skip
 
 
-def lane_accumulate(inst: Instance, dtypes: Mapping[str, str] | None = None) -> Fill:
+def lane_accumulate(inst: Instance, dtypes: Mapping[str, str] | None = None,
+                    op_type: str | None = None) -> Fill:  # fmt: skip
     """LaneAccumulate's fill; see the module doc."""
     brm, b = inst.brm, inst.impl.binding
     what = f"{brm.name}.{inst.implementation}"

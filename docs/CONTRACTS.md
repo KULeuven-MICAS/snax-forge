@@ -78,7 +78,7 @@ Every node has `id` (unique, D75), `kind`, `inputs`, `outputs`, `attrs` and, for
 
 ### Import
 
-`dfg/import_sdfg.py` derives the graph from the kernel's simplified SDFG and decides nothing: a Scalar becomes a `[1]` container with `sdfg.scalar`, a Map one map per parameter, a Reduce one map per input dimension around `out = in1`; a map over `0:X` is named `lower(X)` (D162); a convert map is folded into its consumer as a value cast `int32(x)` (D143 · D175); control flow is refused by name.
+`dfg/import_sdfg.py` derives the graph from the kernel's simplified SDFG and decides nothing: a Scalar becomes a `[1]` container with `sdfg.scalar`, a Map one map per parameter, a Reduce one map per input dimension around `out = in1`; a map over `0:X` is named `lower(X)` (D162); a convert map is folded into its consumer as a value cast `int32(x)` (D143 · D175), a chain of them composed, and one that narrows a transient stays a nest so its narrow output is kept (D203); control flow is refused by name.
 
 ### Folding writes
 
@@ -93,7 +93,7 @@ A bound graph nests accelerator ⊃ groups ⊃ units and links (D146, D148):
 
 - A **unit** is an accelerated node. A **group** is a connected set of units and links, one chain or several a fork joins (D189); an unlinked unit is a group of its own, named after its instance; a linked group's units carry its name in `group`.
 - By default each group is its own **accelerator**; `encapsulate` puts several into one, sharing one streamer set (section 9). An accelerator's name is no instance's.
-- A **fused map** (`fuse_map`) is one nest of two tasklets joined by a local value (`loop.local`, `loop.fused`), kept by `bind` in the node's `locals`; `split_reduce` records its parts in `loop.split_reduce`.
+- A **fused map** (`fuse_map`) is one nest of tasklets joined by local values (`loop.local`, `loop.fused`; a record's `first` may be a fused nest itself), kept by `bind` in the node's `locals`; `split_reduce` records its parts in `loop.split_reduce`.
 - **Shared instances** (D165): several nodes may share one instance, run once per node in body order, each its own task on the same streamers; `share` does it for a linked group.
 
 ### A transposed read
@@ -146,7 +146,7 @@ The first four are shared: designs that differ only in timing, supported values 
 |---|---|
 | `name` | not a Python keyword, not starting with `_`; by convention `a`, `b`, ... in, `out` out |
 | `rate` | a beat every `rate` firings, an int or a runtime param's name: an input at firings `0, r, 2r, ...`, an output at `r-1, 2r-1, ...` (a SIMD block 1 everywhere; a reduction 1 in, `T` out) |
-| `when` | `{param: value, ...}` over design params: the port exists only when every one holds (`simd`'s `b` only at `streams` 2, `accumulate`'s and `mac`'s `seed` only at `seed` 1) |
+| `when` | `{param: value, ...}` over design params, a value or `{"min": m}` (an int of at least m): the port exists only when every one holds (`simd`'s `b` at `streams` 2 or more and `c` at 3, `accumulate`'s and `mac`'s `seed` only at `seed` 1) |
 | `dtypes` | the dtypes the port takes (`brm/dtypes.py`); every integer dtype by default, written only when narrowed |
 
 ### Timing and params
@@ -164,9 +164,9 @@ The first four are shared: designs that differ only in timing, supported values 
 
 ### The function and its code
 
-`code` is one `output = expression` per output port over the input ports, per lane of one firing, with the ops `add`, `sub`, `mul`, `min`, `max`, `and`, `or` and `xor` (types: D143). A tasklet's operand casts set the unit's `opType` and are stripped before matching (D175). `code` may instead be a list of entries, `{"params": {...}, "code": ...}`, each fixing design params. How `bind` picks an entry (D82):
+`code` is one `output = expression` per output port over the input ports, per lane of one firing, with the ops `add`, `sub`, `mul`, `min`, `max`, `and`, `or` and `xor` (types: D143); `simd` also names `axpby` (`k1 * a + k2 * b`), `axpbypcz` (`(k1 * a + k2 * b + k3 * c) // d`, an unset k one), `requant` (`min(max(a // d, lo), hi)`) and `threshold` (`hi * min(max(a - k + 1, 0), 1)`), d a power of two (the unit shifts) and baked, as lo and hi are. A tasklet's operand casts set the unit's `opType` and are stripped before matching (D175); a cast of an output's whole value is dropped when it is as wide as the output and refused when narrower (D203). `code` may instead be a list of entries, `{"params": {...}, "code": ...}`, each fixing design params. How `bind` picks an entry (D82):
 
-1. It tries the entries in order, and every assignment of the tasklet's array inputs to the entry's present ports.
+1. It tries the entries in order with the matcher's assignment (the array inputs in the order they first appear, onto the present ports in order), then the entries again with every other assignment, so a match without swapping inputs wins.
 2. The code must equal the tasklet's, with `+`, `*`, `min` and `max` commuting.
 3. A **slot** (a design param the code names that is not a port) matches either an int that fits the op type, baked (D143), or a scalar read at run time from an R/W CSR (D161).
 4. An entry fits only when every slot its code names has a value and every other slot is unset.
@@ -241,9 +241,9 @@ Each has an inverse, and each refuses with the fix named. The loop names follow 
 | `bind` / `unbind` | `node`, `brm`, `implementation`, `instance`, `params` | the tasklet (or a fused nest's spatial map, or a folding spatial map for `lane_accumulate`) and its spatial map become an accelerated node (below); `unbind` gives back what it `replaced` |
 | `encapsulate` / `unencapsulate` | `accelerator`, `units` | the units' groups become one accelerator sharing one streamer set (D148), in graph order |
 | `split_reduce` / `join_reduce` | `map`, `factor` | a folding map is split as `split_map` splits it, each lane writing a partial into `<output>_partial`; a final sum `<tasklet>_final` in a spatial map `<map>_final` over `0:factor` folds them (a seed stays on the final sum) |
-| `fuse_map` / `unfuse_map` | `first`, `second` | two nests with the same ranges and tags down to one tasklet each, joined by a transient at the same index, become one nest of two tasklets; the transient becomes a local value. An untagged level takes the other's tag; a split on one side only is refused with the split that fixes it (D150), and lanes on different dimensions of the transient (one nest in the row form, the other in the column form) naming both dimensions |
+| `fuse_map` / `unfuse_map` | `first`, `second` | two nests with the same ranges and tags down to one tasklet each, or a fused nest's tasklets on either side, joined by one transient at the same index, become one nest of their tasklets; the transient becomes a local value. Fused again and again, the tasklets form a tree (gray's `77 R` and `150 G` joined by an add), which binds as the one tasklet it composes to when each local is read once. An untagged level takes the other's tag; a split on one side only is refused with the split that fixes it (D150), and lanes on different dimensions of the transient (one nest in the row form, the other in the column form) naming both dimensions |
 | `carry_seed` / `uncarry_seed` | `map` | a fold whose output a map outside the ones it moves with revisits (the strips of `matvec_v9`) becomes carried (`reduce.carry`, D192); refused for a seeded fold or one written once per element |
-| `fuse_seed` / `unfuse_seed` | `first`, `second` | a fold writing t with ⊕, read only by a nest computing `t ⊕ x` in place over t: the nest and t go and the fold starts from x (`reduce.seed`, D163; matvec_acc's q += A p). Refused for another reader, op, subset, a float or a bound fold |
+| `fuse_seed` / `unfuse_seed` | `first`, `second` | a fold writing t with ⊕, read only by a nest computing `t ⊕ x` over t, into x in place or into a new container z of t's shape: the nest and t go and the fold writes x (or z) starting from x (`reduce.seed`, D163; matvec_acc's q += A p, mlp_int's z = W a + b). Refused for another reader, op, subset, a float or a bound fold |
 | `factor_out` / `unfactor_out` | `container` | a kernel scalar k read by one scale nest `t = k * a`, t read only by a product `t * x` that one fold sums into s: the nest and t go, the product reads a and the fold writes `<s>_sum`. When s is a transient read by one elementwise tasklet, k lands there (it reads `k * <s>_sum` for s, s goes); else a nest over s just after the fold writes `s = k * <s>_sum` (D198; gesummv's α A x). The tasklet k lands in keeps what went in `sandbox.factored`, one record per scalar. Refused for a k that scales several nests or is baked already, another reader of t, a fold that is not an unseeded sum, a type narrower than s's from the scale to s, a float, or a bound node |
 | `bake_scalar` / `unbake_scalar` | `container`, `value` (an int or `csr`) | at an int the scalar becomes a literal and the container goes (axpy's alpha 3: `bind` bakes `k1 = 3`); at `csr` the tasklet names the container, read at run time (D161) |
 | `interchange_map` | `map`, `with` | two maps of one perfect nest trade places, each keeping id, variable, range and tag; its own inverse. Refused when a range would name an inner variable or the swap reorders an order-dependent fold (rowsum 2: `sum_map_s` with `sum_map_1`) |
@@ -409,7 +409,7 @@ The `platform` and `graph` stages run independently, `connect` when both passed,
 | `connect.streamer_key` | a streamer entry that matches no port (the fix names the closest) |
 | `connect.derived` | a streamer entry that sets `write` or `n_ports` |
 | `connect.lanes` | an entry's `spatial_bounds` that are not the port's lanes |
-| `connect.dtype` | containers that break the BRM's dtype rule (`brm/dtypes.py`, D143: each port's dtype allowed, every output at least as wide as every input, no signed input with a `uint64` one), or two dtypes on one port of an instance |
+| `connect.dtype` | containers that break the BRM's dtype rule (`brm/dtypes.py`, D143: each port's dtype allowed, every output at least as wide as every input unless a SIMD node's code bounds its values to the output's range (D203), no signed input with a `uint64` one), or two dtypes on one port of an instance |
 | `connect.pack` | a port neither wired nor sliced (an input) or packed (an output) (D142 · D174 · D180), below |
 | `connect.pad` | a fold reading through a tail what an accelerator wrote, unless the producer's tasklet on its pad values gives the fold's identity (D144), below |
 | `connect.num_ch` | a `num_ch` other than the derived one (W / num_slc, or 1 for a packed output or a sliced input; D142 · D174 · D180); the message lists the values that would fit |
@@ -470,7 +470,8 @@ A note is registered (`register_note(code, fn)`) and runs once the checks passed
 | `streamers` | the resolved shell, `<instance>_<port>` → `instance`, `port`, `write`, `n_ports`, `spatial_bounds`, `temporal_dims`, `dtype`, `num_slc`, `num_ch`, `d_out` (1 unless packed), `d_in` (1 unless sliced), `fifo_depth` |
 | `memory` | the plan: `passes`, `changes`, `layouts` (container → memory → layout) |
 | `schedule` | how LOWER orders the accelerators (D179, section 8): `serial` (the default; a file without the field), `pipeline`, `pipeline_compute` or `sequential` (D183), from `--set design.schedule=` |
-| `data` | where data.h's inputs come from (D199): `kernel`, the kernel's `make_inputs` (the default; a file without the field, and the field is written only when it is not), or `full`, each input uniform over its dtype; from `--set design.data=` |
+| `data` | where data.h's inputs come from (D199): `kernel`, the kernel's `make_inputs` (the default; a file without the field, and the field is written only when it is not), or `full`, each input uniform over its dtype, or over its range where the kernel's spec gives one (`ranges`, D209); from `--set design.data=` |
+| `narrow_mul` | the products built at their operands' widths (D207): `true`, or false (the default; a file without the field, written only when true); from `--set design.narrow_mul=` |
 
 
 ## 8. Task list
@@ -620,7 +621,7 @@ A unit:
 | `name`, `brm`, `datapath` | the bind's instance, its BRM, a catalogue datapath |
 | `ports` | per BRM port, in its order: `port` (the datapath's), `dir`, `dtype`, `lanes`; an outer output that a packer feeds also `d_out`, an outer input that a slicer feeds `d_in` (each absent at 1, D174 · D180); a broadcast input `broadcast` true (absent when false, D186): its lanes stay the unit's, its stream carries one; a held input `hold` true (absent when false, D190): read once a bank row; a carried seed `carry` true (D192): the unit's own output, 0 on its first CARRY jobs |
 | `opType` | a SIMD or `Mac` unit's op type, NumPy's result type of its inputs or of the kernel's casts (D143 · D175) |
-| `params` | only what the ports do not give: `op`, a baked slot (relu's `k`), a `Mac`'s `accumulate` and `regOut` and its bank's `rows` (absent at 1, D191), `T` when fixed at design time (then no JOB_BEATS) |
+| `params` | only what the ports do not give: `op`, a baked slot (relu's `k`), a `Mac`'s `accumulate` and `regOut` and its bank's `rows` (absent at 1, D191), `T` when fixed at design time (then no JOB_BEATS), `narrowMul` true on a `Mac` and a `SimdLanes` with a product (mul, axpby, an axpbypcz with a k) when the design point's `narrow_mul` is (D207; absent otherwise, the catalogue's default false) |
 | `scalars` | each slot read from a scalar and its type (axpy's `{"k1": "int32"}`), each an R/W CSR with its datapath `pin` |
 | `timing` | `latency`, `ii`, `span` (the cycles a unit reads one input in place; its throughput is one beat per max(ii, span)) |
 | `csrs` | its R/W CSRs |
@@ -733,12 +734,13 @@ The header names a CSR `<ACC>_<RW|RO>_[<GROUP>_][<UNIT>_]<NAME>` (`Accelerator.d
 
 | Datapath | Computes | L | Pins | Flops |
 |---|---|---|---|---|
-| `SimdLanes(inTypes, opType, outType, lanes, op, streams, k)` | per lane `a op b`; at one stream `k` (a `const`) drives `b`, the module name ending `_k<k>` (`_km3` for −3); axpby `k1 * a + k2 * b`; a slot read from a scalar is a pin (`_k1r`) | 0 | | 0 |
+| `SimdLanes(inTypes, opType, outType, lanes, op, streams, k, k1, k2, k3, d, lo, hi)` | per lane `a op b`; at one stream `k` (a `const`) drives `b`, the module name ending `_k<k>` (`_km3` for −3); axpby `k1 * a + k2 * b`; axpbypcz (three streams, port `c`) `(k1 * a + k2 * b + k3 * c) >> log2(d)`, an unset k the input itself; requant `min(max(a >> log2(d), lo), hi)`; threshold `hi` where `a − k + 1` at `opType` is at least 1, else 0; the shift arithmetic at a signed `opType`; `d` (a power of two), `lo` and `hi` baked; a slot read from a scalar is a pin (`_k1r`; `k`, `k1`, `k2`, `k3`); ports `b` at `streams` 2 or more, `c` at 3 | 0 | `k`, `k1`, `k2`, `k3` when read from a scalar | 0 |
 | `TreeAccumulate(inType, outType, lanes, op, seed)` | acc ← (first ? seed : acc) + tree(in); unseeded, acc ← first ? tree(in) : acc + tree(in) | 1 | `fire`, `first` | `width(outType)` |
 | `Mac(inTypes, opType, outType, lanes, accumulate, regOut, seed, rows)` | with `accumulate`, per lane s ← first ? a·b : s + a·b; seeded (`seed`, only with `accumulate`), s ← (first ? seed : s) + a·b, the seed of the output's type and lanes (D187); a bank (`rows` R ≥ 2, D191) R rows of such s, a firing into row `row` and `out` row `drain`, seeded each row from its own seed beat on `first` (D194), the module name ending `_r<R>`; otherwise a·b + c | 1 (0, or 1 with `regOut` and pin `en`) | `fire`, `first`; `row`, `drain` at R ≥ 2 | `lanes * width(outType) * max(accumulate, regOut) * rows` |
 | `LaneAccumulate(inType, outType, lanes)` | per lane s ← first ? a : s + a | 1 | `fire`, `first` | `lanes * width(outType)` |
 | `SerialAccumulate(inType, outType, lanes, seed)` | lane k in cycle k, acc ← (first ∧ k = 0) ? x_k : acc + x_k; span = lanes | 1 | `read`, `lane`, `first` | `width(outType)` |
 | `LinkBuffer(depth, lanes, dtype)` | D beats, depth ≥ 1 | 1 | `load`, `wslot`, `rslot` | `depth * lanes * width(dtype)` |
+| `HaloLink(taps, lanes, dtype)` | one stream as T ≥ 2 windows (D206): H = ⌈(T − 1)/W⌉ beats held; with e the held beats' elements, oldest first, then `in`'s, `taps` (T beats of W lanes) tap t lane l = e_(l+t), wires read in `in`'s cycle; on `load` the held beats shift by one, `in` the newest; a job's first H beats only fill (the control's count), so beats in − H outputs; filled from a link by `link.taps`, `link.lanes`, `link.dtype` | 0 | `load` | `(taps + lanes - 2) // lanes * lanes * width(dtype)` |
 
 A wire is no datapath: plain connections with the same dtype and lanes at both ends.
 
@@ -995,16 +997,16 @@ What a design costs in area and energy before any synthesis: the blocks and cont
 | File in `snax_forge/char/` | Holds | From |
 |---|---|---|
 | `<tech>.json` | `tech`, `clock_ns`, `units`, `source`; `flop` (`area_um2`, `leak_uw`, `e_load_fj`, `e_hold_fj`); `ctrl.counter_factor`; `blocks`, per datapath (and `FifoPacker`, `FifoSlicer`) one entry per params, so per width pair: `params`, `lanes_rule` (`copy`, `interpolate`, `slope`, `none`), a narrow fold's `slope` (`comb_um2`, `e_comb_pj`, `leak_comb_uw` per lane) and `points` (`lanes`, `depth`, `comb_um2`, `e_comb_pj`, `leak_comb_uw`; a packer's and a slicer's `flops`, `load_bits`); $e_{\mathit{ctrl}}$ is `counter_factor` × `e_hold_fj` | snax-forge-experiments' `results/char/<tech>/char.json`, X37, X83 · X85, X89, X94, X101 |
-| `<tech>/streamer.csv` | one reader: FIFO depth 2–16 × loops 1–7 × channels 1–16, `area_um2`, `leak_uw`, `e_beat_pj`, `r_refused` (a refused request-cycle's share of a lane's beat) | X52 · X82, X83 · X85, X101, X116 |
+| `<tech>/streamer.csv` | one reader: FIFO depth 2–16 × loops 1–7 × channels 1–16, `area_um2`, `leak_uw`, `e_beat_pj`, `r_refused` (a refused request-cycle's share of a lane's beat) | X52 · X82, X83 · X85, X101, X121 |
 | `<tech>/xbar.csv` | the sparse interconnect: inputs 4–64 × banks 16, 32, 64, `area_um2`, `leak_uw`, `e_access_pj` where inputs ≤ banks | X53 · X54, X83 · X85, X101 |
 | `<tech>/xbar_kinds.json` | the area's factor form's $f_{\mathit{ro}}$ and $f_{\mathit{wo}}$ (0.395299, 0.409746), the crosspoint form's coefficients; the energy's $g_{\mathit{ro}}(b)$, $g_{\mathit{wo}}(b)$ at 16, 32 and 64 banks (`energy.by_banks`; 0.331792, 0.471583 at 32) | X71, X93 |
 | `<tech>/ram_table.csv` | CACTI 7, itrs-lstp cells: depth 32–4096 × width 8–256, `area_um2`, `e_rd_pj`, `e_wr_pj`, `leak_uw` (subthreshold plus gate) | X47 · X100, X48 |
 | `<tech>/cluster_fixed.json` | the cluster's fixed parts (`parts`: `core`, `dma`, `rest`), each its `area_um2`, `leak_uw` and `idle_pj_cycle`, from one synthesized cluster's run window | X103 |
 | `<tech>/dma_copy.json` | the DMA engine's energy per burst of a copy, `engine.e_burst_pj`, the `dma` group alone | X95, X113 |
-| `<tech>/model_fit.json` | the terms fitted at gate level: `refusal` (`r_strm` the readers' mean, `r_xbar`, measured on the blocks, X116), `floor` (`streamers.k_pj` a mover or channel, `crossbar.a_pj` + `b_pj` an input, `dma.pj`, pJ a cycle), `l2.e_l2_pj` (the DMA engine's per L2 ↔ L1 beat) | X111, X112, X116 |
+| `<tech>/model_fit.json` | the terms fitted at gate level: `refusal` (`r_strm` the readers' mean, `r_xbar`, measured on the blocks, X121), `floor` (`streamers.k_pj` a mover or channel, `crossbar.a_pj` + `b_pj` an input, `dma.pj`, pJ a cycle), `l2.e_l2_pj` (the DMA engine's per L2 ↔ L1 beat) | X111, X112, X121 |
 
 - `pixi run import-costs` copies the eight files with `<tech>/SOURCE` naming each file's origin and sha256; `tests/char/` checks them. A lookup gives a block's, a streamer's, the crossbar's and a bank's leakage (µW) beside its area, by the same rule; the crossbar's at the table's leakage per µm² at its inputs and banks.
-- **Block lookup** (`lookup`, D176): the entry at the block's own pair if its inputs differ in width and that pair is measured (`exact_params`), else at its width pair (`pair_params`), then a point at its lanes (`measured`), else by `lanes_rule` (`copy`, `interpolate`, `slope`), depth, `width` or `unseeded`; a `Mac` bank from its rows-1 entry and the `bank` forms (D193). Else the comb part counts 0 (`char.missing`).
+- **Block lookup** (`lookup`, D176): the entry at the block's own pair if its inputs differ in width and that pair is measured (`exact_params`), else at its width pair (`pair_params`; SimdLanes' requant, axpbypcz and threshold at their own types and slots, a CSR pin that is off as unset), then a point at its lanes (`measured`), else by `lanes_rule` (`copy`, `interpolate`, `slope`), depth, `width` or `unseeded`; a `Mac` bank from its rows-1 entry and the `bank` forms (D193); a `HaloLink` comb 0 with no entry (`wires`: its taps are wires, its load a clock gate, so its flops alone). Else the comb part counts 0 (`char.missing`).
 - **Table lookup** (`streamer_cost`, `xbar_cost`, `bank`): linear along one axis at a time; outside the grid linear through the two nearest values, clamped at zero, with `cost.extrapolated`. A writer is priced as a reader.
 
 ### The model
@@ -1035,7 +1037,7 @@ $$E = \sum_b E_b + \sum_g E_{\mathit{ctrl},g} + \sum_p \frac{W_p}{C_p}\thinspace
 
 | Field | Holds |
 |---|---|
-| a group's `cost.units`, `cost.links` | per unit and buffer link (and a packed output's packer, `FifoPacker` by `<unit>.<port>`, a fire per result, its point's `load_bits` loading per push; a sliced input's slicer, `FifoSlicer` by `<unit>.<port>`, a fire per pop (its unit's firings, a seed's once a job), its point's `load_bits` loading per pop): `datapath`, `fires`, `found` (`measured`, `copy`, `interpolate`, `slope`, `width`, `unseeded`, or null), `area` (`comb`, `flops`, `total`, µm²), `energy` (`fire` in pJ, `task` in nJ) |
+| a group's `cost.units`, `cost.links` | per unit and buffer link (and a packed output's packer, `FifoPacker` by `<unit>.<port>`, a fire per result, its point's `load_bits` loading per push; a sliced input's slicer, `FifoSlicer` by `<unit>.<port>`, a fire per pop (its unit's firings, a seed's once a job), its point's `load_bits` loading per pop): `datapath`, `fires`, `found` (`measured`, `copy`, `interpolate`, `slope`, `width`, `unseeded`, `wires`, or null), `area` (`comb`, `flops`, `total`, µm²), `energy` (`fire` in pJ, `task` in nJ) |
 | a group's `cost.ctrl` | `bits`, `area` (`flops`, `comb`, `total`), `energy` |
 | a group's `cost.area`, `cost.energy` | its units', links' and control unit's added up |
 | an accelerator's `cost.streamers` | per port's streamer: its counts (`depth`, `loops`, `channels`, `words`, `beats`), `area`, `e_beat`, `energy`, `extrapolated` |
@@ -1073,7 +1075,7 @@ $$E_j = \sum_c \sum_k n_{c,k}(j)\thinspace e_{c,k} = E_{dp}(j) + E_{ctrl}(j) + E
 | $c_{rd}(j)$, $e_{burst}$ | the DMA's read beats inside L1 (one a burst), and the engine's energy per burst | the crossbar's `copies`; `dma_copy.json` | —, pJ |
 | $R(j)$, $W(j)$ | the banks' reads and writes, added up | the banks' `snap` lines | — |
 | $C(j)$ | the window's cycles, $\mathit{last} - \mathit{first}$ | `run/snapshots.py` | cycles |
-| $r_s$, $r_x$ | a refused request-cycle's fraction of a granted request, in the streamers (each mover's reader's, `streamer.csv`'s `r_refused`) and the crossbar (D203) | `streamer.csv`, `model_fit.json` | — |
+| $r_s$, $r_x$ | a refused request-cycle's fraction of a granted request, in the streamers (each mover's reader's, `streamer.csv`'s `r_refused`) and the crossbar (D210) | `streamer.csv`, `model_fit.json` | — |
 | $p_q$, $e_{l2}$ | part q's idle floor a cycle (D205), the engine's energy per L2 ↔ L1 beat (D204) | `model_fit.json` | pJ |
 
 $$E_{dp}(j) = \sum_u f_u(j)\thinspace S_u\thinspace e_{fire,u} + \sum_{\ell} p_{src(\ell)}(j)\thinspace e_{fire,\ell} + \sum_{s} f_{u(s)}(j)\thinspace e_{fire,s}$$
@@ -1090,7 +1092,7 @@ $$E_{dma}(j) = c_{rd}(j)\thinspace e_{burst} + \frac{R_{l2}(j) + W_{l2}(j)}{S}\t
 
 The banks' accesses beyond the movers' grants and the copies' beats ($S$ each) are the DMA's L2 ↔ L1 transfers, $R_{l2}$ and $W_{l2}$ (D204); a copy's own accesses add to $E_{mem}$ only (D184 · D204). Beside $E_j$, never in it, each window pays its background (D201): $(P_{\mathit{design}} + P_{\mathit{core}} + P_{\mathit{rest}})\thinspace (\mathit{last} - \mathit{first})\thinspace T_{clk}$ of leakage and $e_{\mathit{idle}}\thinspace(\mathit{last} - \mathit{first})$ of the core's and the rest's idle floor (18.79 pJ a cycle on nangate45; the DMA's is $p_{dma}$, D205).
 
-A refusal costs $r_s$ of a beat and $r_x$ of an access and reaches no bank (D203); a held flop and an idle cycle of the datapath and control cost nothing; the streamers, crossbar and DMA pay their floor every cycle. `graph_counts` puts the graph's counts in this form, so each part equals the static estimate's (`tests/estimate/test_dynamic.py`, to 1e-12).
+A refusal costs $r_s$ of a beat and $r_x$ of an access and reaches no bank (D210); a held flop and an idle cycle of the datapath and control cost nothing; the streamers, crossbar and DMA pay their floor every cycle. `graph_counts` puts the graph's counts in this form, so each part equals the static estimate's (`tests/estimate/test_dynamic.py`, to 1e-12).
 
 ### The checks and the known limits
 

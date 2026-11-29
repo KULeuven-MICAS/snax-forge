@@ -26,7 +26,7 @@ def point(name: str, pid: str):
 
 
 def test_the_sets_load_with_unique_ids_and_full_range_data():
-    for name, n in (("forms", 21), ("limits", 36)):
+    for name, n in (("forms", 21), ("limits", 36), ("e2e", 18)):
         _, points = paper.load_set(name)
         assert len(points) == n
         assert all("design.data=full" in p.sets for p in points)
@@ -40,6 +40,18 @@ def test_the_estimate_gives_the_readmes_numbers():
     copy = paper.row_of(*point("forms", "mvt_dma_copy"), run=False)
     assert (copy["est_cycles"], copy["est_copy_cycles"]) == (11951, 10923)
     assert copy["static_nj"] == pytest.approx(755.99, abs=0.01)
+
+
+def test_the_mlps_sets_take_about_the_same_cycles_and_m1_the_least_design():
+    """The README's MLP line at W = 32."""
+    rows = {pid: paper.row_of(*point("e2e", pid), run=False)
+            for pid in ("mlp_shared_w32", "mlp_per_layer_w32", "mlp_chain_w32")}  # fmt: skip
+    assert {pid: r["est_cycles"] for pid, r in rows.items()} == {
+        "mlp_shared_w32": 3154, "mlp_per_layer_w32": 3144, "mlp_chain_w32": 3081}  # fmt: skip
+    design = {pid: r["area_design_um2"] for pid, r in rows.items()}
+    assert design["mlp_shared_w32"] == pytest.approx(247.9e3, rel=1e-3)
+    assert design["mlp_chain_w32"] == pytest.approx(270.4e3, rel=1e-3)
+    assert design["mlp_per_layer_w32"] == pytest.approx(298.4e3, rel=1e-3)
 
 
 def test_the_estimate_does_not_see_the_layout_and_flags_the_bank_bound():

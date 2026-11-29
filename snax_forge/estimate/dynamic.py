@@ -307,7 +307,7 @@ def price(p: Prices, c: Counts) -> Energy:
     for name, (write, channels, e_beat) in p.movers.items():
         r, g = c.movers.get(name, (0, 0))
         b, e = mover_beats(channels, e_beat, p.narrow.get(name, {}), c.lanes.get(name), r)
-        # NB (D203): a refusal costs the mover's r of a beat in the streamers, r_xbar of an access
+        # NB (D210): a refusal costs the mover's r of a beat in the streamers, r_xbar of an access
         paid = (g + p.r_movers.get(name, p.r_strm) * (r - g)) / r if r else 0.0
         beats += b
         strm += e * paid

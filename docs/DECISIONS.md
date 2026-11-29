@@ -7,7 +7,7 @@ Rules (D117):
 - An entry is a choice with a real alternative that someone may want to reverse: direction, ownership, the interfaces between components, the order of work. Implementation details live in the module's docstring and its tests.
 - An entry says what was decided, why, and where the detail lives, in a few short bullets; an edge case only when there is one. A change is written into the entry, not chained after it.
 - Entries merged into one keep all their numbers in its heading, so a cite of any of them still finds it. A number is never changed or reused; the text of a removed entry is in git history.
-- A new decision gets the next free number, under the area it belongs to. Next free number: **D206**.
+- A new decision gets the next free number, under the area it belongs to. Next free number: **D211**.
 
 Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29–D45, D47–D50, D53, D54, D56, D58–D63, D65–D67, D69, D74, D76–D78, D80, D81, D83, D88–D97, D100, D101, D103, D104, D106, D107, D109, D110, D114, D115, D119, D124, D127, D128, D132, D133, D138–D141, D151, D156, D159, D160, D181.
 
@@ -91,7 +91,19 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 
 - **Decided:** `--set design.data=full` draws every input of data.h uniform over its integer dtype, both ends included, at the shapes the kernel's `make_inputs` gives, from the flow's seed; the default `kernel` keeps `make_inputs`' own small values. The design point holds it (written only when `full`), so the flow, `forge` and the bundles agree. Sums and products wrap as NumPy's (D143), on the reference, SNAX-GVSoC and the RTL alike.
 - **Why:** gate-level energy depends on the data, and the cost tables were measured on full-range random inputs; a default left as it was keeps every fixture and bundle byte for byte.
-- **Where:** `dfg/reference.py` (`full_range`); CONTRACTS, "Memory plan and design point".
+- **Where:** `dfg/reference.py` (`full_range`); CONTRACTS, "Memory plan and design point". A kernel's spec may narrow an input's range (D209).
+
+### D208 — Constant weights stored in the layout their form reads
+
+- **Decided:** a kernel's constant matrix is stored in the layout the form of its layer reads along rows: $(D_{\text{out}}, D_{\text{in}})$ with `w @ a` for the row form (a dot per output), $(D_{\text{in}}, D_{\text{out}})$ with `w.T @ a` for the column form (one input over the output lanes). A layout another set needs is a kernel of its own with the same inputs, transposed: `mlp_int` (all three layers row form) and `mlp_int_col3` (layer 3 column form, for the chained set).
+- **Why:** the weights are constants, so their layout costs nothing at run time; int8 cannot be read across the loop order (`mark_transpose` refuses an element narrower than the bank word, D182), and `data_transpose` moves one element a burst at 8/3 cycles, about 175k cycles on the large MLP's layer 1 (256 × 256) against its 8k cycles of multiply-adds at W = 8.
+- **Where:** `kernels/dl/mlp_int.py`, `kernels/dl/mlp_int_col3.py`; `kernels/dl/README.md`.
+
+### D209 — A kernel may give an input's data range
+
+- **Decided:** `KernelSpec.ranges` maps a container to its range, both ends included and inside its dtype; full-range data (D199) draws it uniform over that range, every other input over its whole dtype. `mlp_int`'s biases are drawn from $\pm 2^{15}$, and its `make_inputs` draws the same distributions in the same order, so `kernel` and `full` give the same inputs.
+- **Why:** a bias over the whole int32 range would swamp the sums (σ of 24k–85k), so every requantized activation would sit at 0 or 127.
+- **Where:** `sdfg/spec.py`, `dfg/reference.py` (`full_range`); CONTRACTS, "Memory plan and design point".
 
 ## BRMs and blocks
 
@@ -103,15 +115,21 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 
 ### D82 — A BRM says what one lane computes
 
-- **Decided:** a BRM gives one lane's `function.code`, or a table of codes each fixing design params and naming scalar slots (`simd`'s per `op` and `streams`, with `k`, `k1`, `k2`), matched with `+`, `*`, `min` and `max` commuting. `bind` checks the tasklet, or a fused map's tasklets joined by a local value, against it; the first match gives the instance its params and slots. `unbind` and `join_map` take it back.
+- **Decided:** a BRM gives one lane's `function.code`, or a table of codes each fixing design params and naming scalar slots (`simd`'s per `op` and `streams`, with `k`, `k1`, `k2`, `k3`, `d`, `lo`, `hi`), matched with `+`, `*`, `min` and `max` commuting. `bind` checks the tasklet, or the one a fused map's tasklets compose to, against it; the first match gives the instance its params and slots, a match without swapping inputs before any with. `unbind` and `join_map` take it back.
 - **Why:** one block serves several ops, and binding is checked, not trusted.
 - **Where:** CONTRACTS, "Block runtime model".
 
 ### D143 · D175 — Arithmetic follows NumPy; types follow the program
 
-- **Decided:** each op runs at its operands' result type, signedness from each port's container, then extends or wraps into its target. A kernel's cast (`np.sum(A.astype(OP_TYPE) * B.astype(OP_TYPE))`) is a type: the importer folds DaCe's convert map into its consumer as a value cast setting `opType`, stripped at `bind`. A fold runs at NumPy's type (`np.sum` of a narrower int at `int64`, `@` and `np.dot` at the operands'), the same bits as the hardware's cast before the tree. A literal is weak, as NEP 50 says (relu's `k`). `bind` wants an output as wide as every input.
+- **Decided:** each op runs at its operands' result type, signedness from each port's container, then extends or wraps into its target. A kernel's cast (`np.sum(A.astype(OP_TYPE) * B.astype(OP_TYPE))`) is a type: the importer folds DaCe's convert map into its consumer as a value cast setting `opType`, stripped at `bind`. A fold runs at NumPy's type (`np.sum` of a narrower int at `int64`, `@` and `np.dot` at the operands'), the same bits as the hardware's cast before the tree. A literal is weak, as NEP 50 says (relu's `k`). `bind` wants an output as wide as every input, but a bounded SIMD body (D203).
 - **Why:** model, RTL and reference compute the same bits, and the program alone gives the types.
 - **Where:** CONTRACTS, "SNAX-DFG" and "Block runtime model"; `brm/dtypes.py`; snax-gvsoc's `snax/snax_types.hpp`.
+
+### D203 — A bounded SIMD body may write a narrower output
+
+- **Decided:** a SIMD node may write an output narrower than an input when every value its code can give fits the output's dtype: `check_dtypes` takes the node's code and `value_span` bounds it from each input's whole dtype (`expr.bounds`; a scalar read from a CSR unbounded), so a clamp (requant's `min(max(z // 1024, 0), 127)` into int8) passes and a shift alone does not. A fold's output never narrows. The importer keeps a narrowing `astype` of a transient (a computed value) as its own nest, so the narrow transient is what goes through memory; one of a kernel input still folds into its reader, which `bind` refuses (the datapaths only extend); `bind` drops an output's cast at least as wide as the output and refuses a narrower one.
+- **Why:** the MLP's requant writes int8 from int32 sums and the image passes write uint8 from uint16 sums; folded into its reader, `a.astype(int8)` would move int32 through L1 and need a narrowing input cast, which the datapaths do not have. The range keeps the guard D143's rule gave: an output too narrow for its values is still refused.
+- **Where:** `brm/dtypes.py`, `expr.py` (`bounds`, `strip_casts`), `dfg/import_sdfg.py` (`_fold_converts`); CONTRACTS, "SNAX-DFG" and "Design checks".
 
 ### D149 — Blocks with variants, not chains
 
@@ -119,9 +137,15 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Why:** each block is the one the RTL has, so the cost of each is measured alone.
 - **Where:** CONTRACTS, "Accelerator RTL spec"; `hw/chisel/`.
 
+### D207 — A narrow multiplier, as an option
+
+- **Decided:** `Mac` and `SimdLanes` (mul, and axpby's and axpbypcz's products) take a design-time `narrowMul`: each product is made at its operands' own widths, w_a + w_b bits, then extended to `opType`, where the default extends each operand to `opType` first and multiplies there. It applies only where w_a + w_b fits `opType`, so the product is the same bits as NumPy's at `opType`; elsewhere the block keeps the default. Off by default.
+- **Why:** HLS tools narrow a product themselves; at `i8` the default's 32 × 32 multipliers on sign-extended int8 would cost E7 area for a reason that is not the engine's structure. Off by default, so the char tables, the cluster synthesis and §C's runs stay as measured until E7's int8 probe says whether it should become the default (open item 134). SNAX-GVSoC and the estimate need no change: the product is the same.
+- **Where:** `hw/chisel/` (`Mac`, `SimdLanes`, param `narrowMul`); set per design with `--set design.narrow_mul=true` (TOOL.md); CONTRACTS, "Accelerator RTL spec". No BRM carries it: the BRMs, the estimate and SNAX-GVSoC see the same product.
+
 ### D163 · D187 — A fold's seed is a port
 
-- **Decided:** a fold's result read only by an elementwise nest of the same op (mvt's x₁ + A y₁) is folded in as the fold's seed, a per-job port read on a job's first firing, by `fuse_seed` (inverse `unfuse_seed`). A seed has its output's lanes: one for a lane fold (`TreeAccumulate`, `SerialAccumulate`), W for a `Mac` (BRM `mac`'s `seed` port at design param `seed` 1, first firing `seed + a·b`). Only these three take one; their unseeded RTL and the group's rule are unchanged.
+- **Decided:** a fold's result read only by an elementwise nest of the same op (mvt's x₁ + A y₁, in place, or a layer's z = W a + b into a new container) is folded in as the fold's seed, a per-job port read on a job's first firing, by `fuse_seed` (inverse `unfuse_seed`). A seed has its output's lanes: one for a lane fold (`TreeAccumulate`, `SerialAccumulate`), W for a `Mac` (BRM `mac`'s `seed` port at design param `seed` 1, first firing `seed + a·b`). Only these three take one; their unseeded RTL and the group's rule are unchanged.
 - **Why:** no vecadd after the fold and no "init" port on every block; the column form (mvt's x₂ + Aᵀ y₂) needs no link and no second unit.
 - **Where:** CONTRACTS, "Block runtime model" and "Recipe".
 
@@ -230,6 +254,12 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Decided:** `link` on a forked container buffers the branch to the one reader down a chain (atax's `Mac` behind vmul → vsum): a ring `LinkBuffer` of depth D, recorded on the fork node (`buffers`) and in `accelerator.json` (`fork_links`). A beat is taken when the other heads fire and the buffer has room; the reader pops one a firing. LOWER refuses D < T, the folds' T between the fork and the reader's held input (N/W for atax), which never ends; T ≤ D < T + L stalls, which the estimate shows. A push loads one entry of D. The branch joins its reader's chain to the fork's group, as a fork's direct reader does, so the state between `link A` and the link into that reader is a group of two chains.
 - **Why:** atax's one pass reads A once for t = A x and y = Aᵀ t, but row i's `Mac` firings need t[i], which comes T beats after row i's first beat; the buffer holds those beats instead of a second read. A depth beside the fork node keeps `fork_read` as it is (Ryan, 24 Nov).
 - **Where:** `sandbox/compose.py` (`link`), `lower/tasks.py`, `estimate/cycles.py`; CONTRACTS, "SNAX-DFG", "Accelerator RTL spec" and "Cost model"; snax-gvsoc's `snax/snax_group_rule.py`.
+
+### D206 — A halo link: one stream as a row's shifted windows
+
+- **Decided:** a halo link gives one stream's beat to a unit's T inputs as windows shifted by 0 … T − 1 elements. It holds ⌈(T − 1)/W⌉ beats, the taps are wires, `load` is its one pin, and a job gives beats in − H outputs.
+- **Why:** a row's neighbours start mid-word and a packed stream starts on a word (D12 · D142), so three shifted streams cannot read them; a 3 × 3 window needs line buffers (open item 180).
+- **Where:** `datapath/HaloLink.scala`, SNAX-GVSoC's `SnaxHaloLink`; CONTRACTS, "Accelerator RTL spec".
 
 ### D197 — A held input may come over a link
 
@@ -361,7 +391,7 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 
 ### D177 — The dynamic energy: the model's counts at the static prices
 
-- **Decided:** a run's dynamic energy is D167's six parts with SNAX-GVSoC's counts at the static prices (D154 · D172, D176), per window between counter snapshots (core 0's writes to CSR `0x7C5`, D135; the end). A unit costs firings × span, a link or packer its producer's pushes, a slicer its pops, control its group's busy cycles, a mover its requests by kind (D178), banks the grants, a copy its L1 accesses (D184); a refused request a fraction of a granted one's (D203). Amended by D203–D205. A pipelined run (D179) is its quiet build's one window, the program window (D202).
+- **Decided:** a run's dynamic energy is D167's six parts with SNAX-GVSoC's counts at the static prices (D154 · D172, D176), per window between counter snapshots (core 0's writes to CSR `0x7C5`, D135; the end). A unit costs firings × span, a link or packer its producer's pushes, a slicer its pops, control its group's busy cycles, a mover its requests by kind (D178), banks the grants, a copy its L1 accesses (D184); a refused request a fraction of a granted one's (D210). Amended by D204, D205, D210. A pipelined run (D179) is its quiet build's one window, the program window (D202).
 - **Why:** prices are full-rate granted requests, so static and dynamic differ only where the run differs from the graph; trends, not accuracy.
 - **Where:** CONTRACTS, "Cost model"; `estimate/dynamic.py`, `run/snapshots.py`, `flow/energy.py`.
 
@@ -377,9 +407,9 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Why:** at 10 ns leakage outweighs the dynamic energy of small int8 designs and turns two of §C's picks to the pipelined forms (mvt, bicg), so it is shown, not folded in, until the gate-level runs say how far to trust it.
 - **Where:** CONTRACTS, "Cost model" and "The energy run"; `estimate/cost.py` (`leakage_nj`), `flow/energy.py` (`Background`).
 
-### D203 — A refused request costs a fraction of a granted one
+### D210 — A refused request costs a fraction of a granted one
 
-- **Decided:** in SNAX-GVSoC's energy run a refused request costs $r_s$ of a granted beat in the streamers and $r_x$ of a granted access in the crossbar, and nothing in the banks. Both are measured on the blocks alone (snax-forge-experiments X116): $r_s$ per mover, its reader's `r_refused` in `streamer.csv` (0.07–0.26 on nangate45, falling with FIFO depth and channels; `r_strm` 0.1505, their mean, where a table has none), $r_x$ = 0.0018 (the interconnect's refused requests against the same grants with none refused). `mvt_v4`'s contiguous and padded rows and `bicg_v2` int64 sequential against pipeline are the checks at gate level; R1's fit on the first gave 0.085 and 0 (X111). The static estimate stays conflict-free (D155). A stalled datapath's input changes stay unpriced (open item 137). Amends D177.
+- **Decided:** in SNAX-GVSoC's energy run a refused request costs $r_s$ of a granted beat in the streamers and $r_x$ of a granted access in the crossbar, and nothing in the banks. Both are measured on the blocks alone (snax-forge-experiments X121): $r_s$ per mover, its reader's `r_refused` in `streamer.csv` (0.07–0.26 on nangate45, falling with FIFO depth and channels; `r_strm` 0.1505, their mean, where a table has none), $r_x$ = 0.0018 (the interconnect's refused requests against the same grants with none refused). `mvt_v4`'s contiguous and padded rows and `bicg_v2` int64 sequential against pipeline are the checks at gate level; R1's fit on the first gave 0.085 and 0 (X111). The static estimate stays conflict-free (D155). A stalled datapath's input changes stay unpriced (open item 137). Amends D177.
 - **Why:** priced as a grant, contiguous mvt came out 32 % above its padded twin against the netlist's 10 %; at gate level a refusal costs the stall cycle's clock, which D205's floor already pays.
 - **Where:** CONTRACTS, "Cost model"; `estimate/dynamic.py` (`price`, `Prices.r_movers`), `char/tables.py` (`Terms`, `streamer_refusal`).
 
