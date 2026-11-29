@@ -17,7 +17,7 @@ import snax.forge.elementwise.ElementwiseModel
   * used, `row` the beat mod ROWS and `drain` the row before it, each of the job's last ROWS results its row's sum; and
   * the refusal of a bank on a plain Mac. A seeded bank: row `row` ← (first ? seed : row) + p, random pins and seeds at
   * R = 2, 4 and 16, its module name ending `_acc_seed_r<R>`; and jobs, each row's first firing taking its own seed
-  * beat. With `narrowMul` (D207): its name's `_nm` where a·b narrows and the default's module where it cannot (int32 x
+  * beat. With `narrowMul`: its name's `_nm` where a·b narrows and the default's module where it cannot (int32 x
   * int32 at int32), then every form, the bank and the seed included, on and off against the same model at int8 -> int32
   * (int8 and uint8 operands) and a random type triple that fits.
   */

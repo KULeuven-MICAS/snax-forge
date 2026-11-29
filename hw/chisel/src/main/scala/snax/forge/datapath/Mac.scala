@@ -9,7 +9,7 @@ import snax.forge.IntType
   * and enables only.
   *
   * Per lane the product p = cast_out(cast_op(a) · cast_op(b)): `a` and `b` each extended to `opType` by its own
-  * signedness, multiplied wrapping at `opType`, then extended or wrapped into `outType`. With `narrowMul` (D207) a·b is
+  * signedness, multiplied wrapping at `opType`, then extended or wrapped into `outType`. With `narrowMul` a·b is
   * built at the operands' own widths and then extended to `opType` (`IntType.narrowProduct`), the same bits, where they
   * fit it; the module name then ends in `_nm`.
   *
@@ -46,7 +46,7 @@ import snax.forge.IntType
   * @param rows
   *   the accumulating form's rows of sums, its bank (1: the plain `Mac`, no pin `row` or `drain`)
   * @param narrowMul
-  *   a·b built at the operands' own widths where w_a + w_b fits `opType` (D207); elsewhere the default's
+  *   a·b built at the operands' own widths where w_a + w_b fits `opType`; elsewhere the default's
   */
 class Mac(
   val inTypes:    Seq[String] = Seq("int64", "int64"),
@@ -82,7 +82,7 @@ class Mac(
 
   private val form = if (accumulate) "acc" else if (regOut) "reg" else "plain"
 
-  /** a·b is built narrow: asked for, and it fits `opType` (D207). */
+  /** a·b is built narrow: asked for, and it fits `opType`. */
   val narrow: Boolean = narrowMul && IntType.narrowFits(ins(0), ins(1), opT)
 
   override def desiredName: String =

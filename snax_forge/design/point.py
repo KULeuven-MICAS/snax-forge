@@ -8,7 +8,7 @@ point". The design step writes it once every check has passed; it is not edited 
 rather than lowered. ``schedule`` (one of ``SCHEDULES``, default ``serial``) is how LOWER orders
 the accelerators; a file without it is serial. ``data`` (one of ``DATA``, default ``kernel``,
 written only when another) is where data.h's inputs come from; ``narrow_mul`` (written only when
-true) builds the Mac and SimdLanes products at their operands' widths (D207).
+true) builds the Mac and SimdLanes products at their operands' widths.
 """
 
 from __future__ import annotations

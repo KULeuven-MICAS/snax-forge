@@ -1,4 +1,4 @@
-"""``design.narrow_mul`` (D207): the design point keeps it only when true, and ``accelerator.json``
+"""``design.narrow_mul``: the design point keeps it only when true, and ``accelerator.json``
 then puts ``narrowMul`` true on every Mac and every SimdLanes with a product, and nowhere else;
 a default design's ``accelerator.json`` is as it was. The catalogue's ``narrowMul`` may be left
 out of a block, and a value that is no bool is refused."""

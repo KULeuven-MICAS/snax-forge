@@ -1,0 +1,100 @@
+{
+ "name": "gesummv_v3_1",
+ "id": "gesummv_dot3_axpby_fork_i8_o32",
+ "description": "`gesummv_v3` with both halves `matvec/matvec_v3` (each row a `dot_v3` group, the link a wire) and the axpby at `W_add` lanes, W by default. Fewer lanes save its two int32 multipliers a lane and cost N / W_add beats after the dots.",
+ "kernel": "gesummv_types",
+ "params": {
+  "N": 64,
+  "W": 8,
+  "W_add": 8
+ },
+ "symbols": {
+  "N": "N"
+ },
+ "types": "i8",
+ "steps": [
+  {
+   "transform": "factor_out",
+   "params": {
+    "container": "alpha"
+   }
+  },
+  {
+   "transform": "factor_out",
+   "params": {
+    "container": "beta"
+   }
+  },
+  {
+   "transform": "lift",
+   "params": {
+    "kernel": "matvec",
+    "at": "tmp2_mult_map"
+   }
+  },
+  {
+   "transform": "apply_recipe",
+   "params": {
+    "block": "matvec",
+    "recipe": "matvec/matvec_v3",
+    "params": {
+     "W": "W"
+    }
+   }
+  },
+  {
+   "transform": "lift",
+   "params": {
+    "kernel": "matvec",
+    "at": "tmp5_mult_map"
+   }
+  },
+  {
+   "transform": "apply_recipe",
+   "params": {
+    "block": "matvec_1",
+    "recipe": "matvec/matvec_v3",
+    "params": {
+     "W": "W"
+    }
+   }
+  },
+  {
+   "transform": "bake_scalar",
+   "params": {
+    "container": "alpha",
+    "value": "csr"
+   }
+  },
+  {
+   "transform": "bake_scalar",
+   "params": {
+    "container": "beta",
+    "value": "csr"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "add_map",
+    "factor": "W_add"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "add",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "axpby"
+   }
+  },
+  {
+   "transform": "fork_read",
+   "params": {
+    "container": "x",
+    "group": "gesummv"
+   }
+  }
+ ]
+}

@@ -19,7 +19,7 @@ a broadcast input, one lane its reader moves given to every lane: the port keeps
 unit's lanes and carries ``broadcast``. An instance judged without a graph (brm/instance.py's check) has no
 dtypes: its adapter checks all but the widths. A datapath registered with ``product`` (Mac, and
 SimdLanes at mul, axpby and an axpbypcz with a k) takes ``narrowMul`` true in its params when
-the design point's ``narrow_mul`` is (D207); no other unit, and no default design, has it.
+the design point's ``narrow_mul`` is; no other unit, and no default design, has it.
 """
 
 from __future__ import annotations
@@ -113,7 +113,7 @@ class Datapath:
 
 
 DATAPATHS: dict[str, Datapath] = {}
-NARROW_MUL = "narrowMul"  # the param a product's datapath takes for design.narrow_mul (D207)
+NARROW_MUL = "narrowMul"  # the param a product's datapath takes for design.narrow_mul
 
 
 def fill_node(datapath: str, inst: Instance, graph: Any, node: Any,
