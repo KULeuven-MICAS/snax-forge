@@ -93,7 +93,7 @@ SETS = {
 }  # fmt: skip
 # The MLP's picks (paper/e2e.json) at 256-256-128-16 on full-range data, M3 with layer 3's bank
 # at 8 lanes and 2 rows
-MLP_LARGE = ("design.data=full", "D0=256", "D1=256", "D2=128", "D3=16")
+MLP_LARGE = ("design.data=full", *(f"D{i}={n}" for i, n in enumerate((256, 256, 128, 16))))
 SETS["e2e1"] = [
     Design("mlp_int_col3_v1"),
     *(Design(r, (*MLP_LARGE, f"W={w}")) for r in ("mlp_int_v1", "mlp_int_v2") for w in (8, 32)),
