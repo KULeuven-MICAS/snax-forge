@@ -446,10 +446,17 @@ def fuse_link(g: Graph, first: str, second: str) -> dict[str, Any]:
     matched = []
     while f.kind == "map":
         matched.append([f.attrs["var"], s.attrs["var"], range_text(g, f.attrs["range"])])
-        f, s = (f.body or [])[0], (s.body or [])[0]
-    ((_, write),) = f.outputs.items()
-    (read,) = [m for m in s.inputs.values() if m.data == write.data]
-    return {"container": write.data, "subset": [str(d) for d in read.subset], "writer": f.id,
+        fs, ss = f.body or [], s.body or []
+        f, s = fs[0], ss[0]
+    # either side may be a fused nest, several tasklets side by side: the join is the one
+    # write of the first that the second reads
+    joins = [(w, m, r) for w in fs for m in w.outputs.values()
+             for t in ss for r in t.inputs.values() if r.data == m.data]  # fmt: skip
+    if not joins:
+        raise SandboxError(f"fuse_map {first!r} {second!r}: {second!r} reads nothing {first!r} "
+                           "writes")  # fmt: skip
+    w, write, read = joins[0]
+    return {"container": write.data, "subset": [str(d) for d in read.subset], "writer": w.id,
             "loops": matched}  # fmt: skip
 
 
