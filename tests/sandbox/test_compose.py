@@ -16,6 +16,7 @@ from snax_forge.sandbox import (
     split_map,
     split_reduce,
     unfuse_map,
+    unlink,
 )
 from snax_forge.sandbox.compose import LinkError
 from tests.helpers import graph_dict
@@ -158,13 +159,24 @@ def _join() -> Graph:
     return Graph.from_dict(d)
 
 
-def test_link_refuses_a_join():
-    """link.chain: mul2 into the add's other input makes {mul1, mul2, add} a join, not a chain
-    (SNAX-GVSoC's limit, gen.chain's check made early; chains meet only at a fork)."""
-    g = link(_join(), "t1", 0, "j")
-    with pytest.raises(LinkError) as e:
-        link(g, "t2", 0, "j")
-    assert e.value.code == "link.chain" and "one chain, or chains joined by a fork" in str(e.value)
+def test_link_joins_two_links_into_one_unit():
+    """A join: mul2 into the add's other input makes {mul1, mul2, add} one group, one
+    chain, a tree into the add; the graph still computes out, and unlinking either link takes
+    it back, the other kept."""
+    one = link(_join(), "t1", 0, "j")
+    g = link(one, "t2", 0, "j")
+    nodes = [n for n, _ in g.walk() if n.kind == "accelerated"]
+    assert {n.attrs["instance"]: n.attrs.get("group") for n in nodes} == {
+        "mul1": "j",
+        "mul2": "j",
+        "add": "j",
+    }
+    rng = np.random.default_rng(2)
+    x = {c: rng.integers(-99, 99, 8) for c in ("A", "B", "C", "D")}
+    got = execute(g, {**x, "out": np.zeros(8, np.int64)})["out"]
+    assert np.array_equal(got, x["A"] * x["B"] + x["C"] * x["D"])
+    assert unlink(g, "t2") == one
+    assert unlink(unlink(g, "t1"), "t2") == _join()
 
 
 # =============================================================================

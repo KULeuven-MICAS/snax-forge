@@ -219,14 +219,14 @@ def test_a_reader_checks_the_links(edit, code):
     assert e.value.code == code
 
 
-def test_a_group_is_a_chain_or_chains_a_fork_joins():
+def test_a_group_is_chains_of_links_going_forward():
     """gen.chain: dot 4's units in the other order, the link going back (SNAX-GVSoC's SnaxGroup
-    models a chain in unit order, or chains a fork joins)."""
+    models chains in unit order, each a tree of links into its sink, joined by forks)."""
     acc = dot4()
     (g,) = acc.groups
     with pytest.raises(GenError) as e:
         with_groups(acc, [replace(g, units=g.units[::-1])])
-    assert e.value.code == "gen.chain" and "chains a fork joins" in str(e.value)
+    assert e.value.code == "gen.chain" and "a tree of links into its sink" in str(e.value)
 
 
 def test_dot_serial_is_two_accelerators(tmp_path):

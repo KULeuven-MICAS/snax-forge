@@ -1,0 +1,115 @@
+{
+ "name": "gesummv_v4",
+ "id": "gesummv_dot3_axpby_join_i8_o32",
+ "description": "`gesummv_v3_1` at `W_add` = 1 with both row sums linked into the axpby by wires (a join, D215): one group, one chain into the axpby, no trip through L1. A link passes beats as they are, so the axpby takes one sum a row from each dot row: one lane.",
+ "kernel": "gesummv_types",
+ "params": {
+  "N": 64,
+  "W": 8
+ },
+ "symbols": {
+  "N": "N"
+ },
+ "types": "i8",
+ "steps": [
+  {
+   "transform": "factor_out",
+   "params": {
+    "container": "alpha"
+   }
+  },
+  {
+   "transform": "factor_out",
+   "params": {
+    "container": "beta"
+   }
+  },
+  {
+   "transform": "lift",
+   "params": {
+    "kernel": "matvec",
+    "at": "tmp2_mult_map"
+   }
+  },
+  {
+   "transform": "apply_recipe",
+   "params": {
+    "block": "matvec",
+    "recipe": "matvec/matvec_v3",
+    "params": {
+     "W": "W"
+    }
+   }
+  },
+  {
+   "transform": "lift",
+   "params": {
+    "kernel": "matvec",
+    "at": "tmp5_mult_map"
+   }
+  },
+  {
+   "transform": "apply_recipe",
+   "params": {
+    "block": "matvec_1",
+    "recipe": "matvec/matvec_v3",
+    "params": {
+     "W": "W"
+    }
+   }
+  },
+  {
+   "transform": "bake_scalar",
+   "params": {
+    "container": "alpha",
+    "value": "csr"
+   }
+  },
+  {
+   "transform": "bake_scalar",
+   "params": {
+    "container": "beta",
+    "value": "csr"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "add_map",
+    "factor": 1
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "add",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "axpby"
+   }
+  },
+  {
+   "transform": "fork_read",
+   "params": {
+    "container": "x",
+    "group": "gesummv"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "tmp1_sum",
+    "depth": 0,
+    "group": "gesummv"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "tmp3_sum",
+    "depth": 0,
+    "group": "gesummv"
+   }
+  }
+ ]
+}

@@ -49,8 +49,8 @@ from .helpers import designed, point, validate
 RTL_FIXTURES = REPO / "hw" / "chisel" / "src" / "test" / "resources" / "rtl"
 FORGE = SUB / "forge"
 # forge/'s designs that the specs driving every fixture have no model for: axpby's CSR scalar
-# (ShellScalarSpec checks it through ShellCasesSpec) and padded rows
-NOT_RTL = {"axpy_v1", "rowsum_v2_padded"}
+# (ShellScalarSpec checks it through ShellCasesSpec; gesummv_v4's axpby too) and padded rows
+NOT_RTL = {"axpy_v1", "rowsum_v2_padded", "gesummv_v4"}
 # Each fixture: its recipe and --set values; forge/'s designs at forge/'s sizes, then the ones a
 # Chisel spec needs that forge/ does not hold (their accelerator.json and streamer hjsons beside)
 DESIGNS = {

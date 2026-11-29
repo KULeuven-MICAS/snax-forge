@@ -183,19 +183,17 @@ def forked_ports(graph: Graph) -> dict[str, str]:
 
 
 def group_chains(graph: Graph, members: list[str]) -> list[list[str]]:
-    """A group's chains, each its units from head to sink along its links, in the order of
-    their sinks among ``members``: one chain for a group a fork does not join."""
+    """A group's chains, each the units whose links lead to one sink, in the order of
+    ``members`` (the sink last: links go forward), in the order of their sinks among them: one
+    chain for a group a fork does not join; a chain with a join is a tree."""
     nxt = {k.attrs["from"]: k.attrs["to"] for k in links(graph) if k.attrs["from"] in members}
-    prev = {b: a for a, b in nxt.items()}
-    out = []
-    for u in members:
-        if u in nxt:
-            continue
-        chain = [u]
-        while chain[0] in prev:
-            chain.insert(0, prev[chain[0]])
-        out.append(chain)
-    return out
+
+    def sink(u: str) -> str:
+        while u in nxt:
+            u = nxt[u]
+        return u
+
+    return [[u for u in members if sink(u) == s] for s in members if s not in nxt]
 
 
 def jobs_csr(chains: list[list[str]], chain: list[str]) -> str:

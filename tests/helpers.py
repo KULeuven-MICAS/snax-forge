@@ -54,6 +54,7 @@ FORGE_FIXTURES: dict[str, tuple[str, tuple[str, ...]]] = {
     "mvt_v6": ("mvt_v6", ("M=8",)),  # a fork, a seeded bank, a hold
     "bicg_v4_1": ("bicg_v4_1", ("M=40", "N=32", "R=4")),  # two strips, a carried seed
     "atax_v4": ("atax_v4", ("M=4", "N=8", "W=4", "R=2", "D=4")),  # a held link, a fork's buffer
+    "gesummv_v4": ("gesummv_v4", ("N=16",)),  # a join: two links into one unit
 }
 
 
