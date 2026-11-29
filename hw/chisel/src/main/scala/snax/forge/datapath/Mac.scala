@@ -9,9 +9,9 @@ import snax.forge.IntType
   * and enables only.
   *
   * Per lane the product p = cast_out(cast_op(a) · cast_op(b)): `a` and `b` each extended to `opType` by its own
-  * signedness, multiplied wrapping at `opType`, then extended or wrapped into `outType`. With `narrowMul` a·b is
-  * built at the operands' own widths and then extended to `opType` (`IntType.narrowProduct`), the same bits, where they
-  * fit it; the module name then ends in `_nm`.
+  * signedness, multiplied wrapping at `opType`, then extended or wrapped into `outType`. With `narrowMul` a·b is built
+  * at the operands' own widths and then extended to `opType` (`IntType.narrowProduct`), the same bits, where they fit
+  * it; the module name then ends in `_nm`.
   *
   *   - `accumulate`: on `fire`, s ← `first` ? p : s + p at `outType`; `out` is s. Latency 1, pins `fire` and `first`:
   *     its control unit pushes `out` in the cycle after a job's last beat fires, and may fire the next job's first beat
