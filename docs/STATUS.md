@@ -185,7 +185,7 @@ Dates: 20 Nov, track A's target (fine if it slips); 27 Nov, the softmax gate (so
 
 ## Open Items
 
-Questions not decided yet. Numbers are never reused; a closed item is removed, and where it closed is in git history. Next free number: 183.
+Questions not decided yet. Numbers are never reused; a closed item is removed, and where it closed is in git history. Next free number: 184.
 
 1. BRM dataflow notation: `affine` and `stream` (D70), frozen in M6.
 2. What automated search reads and how a sweep is configured (DSE1, M8).
@@ -289,6 +289,7 @@ Questions not decided yet. Numbers are never reused; a closed item is removed, a
 180. A 3 × 3 window (a 2-D blur or a stencil) reads rows above and below as well as a row's neighbours: the halo link (D206) gives only the neighbours in one row, so the rows need line buffers, a row of beats held per row of the window, not designed yet.
 181. The MLP on a 2-D GeMM array (E2E1's sets are matvecs): at batch 1 a layer is one matvec, so an array of rows pays off only with several inputs batched or a layer's outputs split over its rows. Waits for the array to exist.
 182. A configurable requant: `SimdLanes`' requant bakes d, lo and hi (D161), so one unit serves one shift and clamp, and `share` refuses layers whose shifts differ (D165). A CSR pin per slot (`dCsr`, `loCsr`, `hiCsr`, as `kCsr`) costs a variable shifter (about 160 muxes a lane at int32) and register comparators; other requant forms (round to nearest, a fixed-point multiplier and shift) come with a workload that needs them.
+183. A unit fed by two links (a join): gesummv's axpby taking both row sums from their dot chains, as a FIFO or a wire each, firing when both have a beat, instead of through L1. A group's links form chains with no fork or join (D112 · D145, `link.chain`); a join touches the chain check, LOWER's firing counts (both links at one rate), the Chisel wiring of two links into a unit's inputs and SNAX-GVSoC's group. With it, gesummv's axpby at one lane would run beside the dots: two 32 × 32 multipliers as XLS's, no L1 round trip. Decided after E7's gesummv rows (HCMP1).
 
 ## Sync Reminders
 
