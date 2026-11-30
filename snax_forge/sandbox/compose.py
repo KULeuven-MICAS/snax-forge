@@ -633,6 +633,9 @@ def _ends(g: Graph, container: str) -> tuple[Node, Node]:
                         "(a fused nest's local value is no link)")  # fmt: skip
     if any(n.kind == "link" and n.attrs["container"] == container for n, _ in g.walk()):
         raise LinkError("link.container", f"{what}: already a link")
+    if any(n.kind == "halo" and n.attrs["container"] == container for n, _ in g.walk()):
+        raise LinkError("link.halo", f"{what}: its reader cuts it into a halo's taps; a halo "
+                        "reads from L1 for now (unhalo_read it to link it)")  # fmt: skip
     writers = [n for n, _ in g.walk() if any(m.data == container for m in n.outputs.values())]
     readers = [n for n, _ in g.walk() if any(m.data == container for m in n.inputs.values())]
     if len(writers) != 1 or len(readers) != 1:

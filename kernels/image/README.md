@@ -5,6 +5,7 @@ Image-processing pipelines on uint8 pixels: a few passes over the whole image, e
 | Kernel | What | Types | Runs on the flow |
 |---|---|---|---|
 | `gray_blur_threshold` | grayscale, a 1-2-1 blur along the rows then down the columns, a threshold | uint8 in and out, uint16 and int16 inside | yes |
+| `blur_rows` | the 1-2-1 blur along the rows alone, `gray_blur_threshold`'s second pass (the halo link's own check) | uint8 in and out, uint16 inside | yes |
 
 ## gray_blur_threshold
 

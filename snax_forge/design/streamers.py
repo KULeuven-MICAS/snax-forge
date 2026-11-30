@@ -11,7 +11,9 @@ input that skips the bank's rows is read once a row and held (``is_held``).
 into groups and accelerators; ``links``, ``linked_ports``, ``unplaced`` and ``slot_containers``
 read the links, the containers with no L1 space and those read only through a slot connector;
 ``forks``, ``forked_ports``, ``no_streamer``, ``group_chains`` and ``jobs_csr`` read the forks:
-one streamer for a fork's ports, a group's chains and each one's JOBS CSR. Nothing here checks the pairing: check.py runs first and reports
+one streamer for a fork's ports, a group's chains and each one's JOBS CSR; ``halos``,
+``halo_taps``, ``halo_of`` and ``halo_held`` the halos: one streamer for a halo's taps, H beats
+longer than its unit fires. Nothing here checks the pairing: check.py runs first and reports
 every problem, so ``resolve`` raises on the first thing that does not fit.
 
 Shared movers (a container marked ``hw.share_ports``, sandbox/share_ports.py):
@@ -279,9 +281,35 @@ def linked_ports(graph: Graph) -> set[str]:
 
 
 def no_streamer(graph: Graph) -> set[str]:
-    """Every port without a streamer of its own: on a link, or a fork's but its first (it
-    takes the first's beats)."""
-    return linked_ports(graph) | set(forked_ports(graph))
+    """Every port without a streamer of its own: on a link, a fork's but its first (it takes
+    the first's beats), or a halo's tap but its first (it takes a window of the first's)."""
+    return linked_ports(graph) | set(forked_ports(graph)) | set(halo_taps(graph))
+
+
+def halos(graph: Graph) -> list[Node]:
+    """The halo nodes, in execution order: each one stream cut into its unit's taps."""
+    return [n for n, _ in graph.walk() if n.kind == "halo"]
+
+
+def halo_taps(graph: Graph) -> dict[str, str]:
+    """Each halo's tap but its first, ``"<instance>.<port>"``, to its first: the ports that
+    take a window of the first's stream and have no streamer of their own."""
+    return {f"{h.attrs['instance']}.{p}": f"{h.attrs['instance']}.{h.attrs['ports'][0]}"
+            for h in halos(graph) for p in h.attrs["ports"][1:]}  # fmt: skip
+
+
+def halo_of(graph: Graph, port: str) -> Node | None:
+    """The halo whose first tap is ``port`` (``"<instance>.<port>"``), None when there is
+    none."""
+    return next((h for h in halos(graph)
+                 if f"{h.attrs['instance']}.{h.attrs['ports'][0]}" == port), None)  # fmt: skip
+
+
+def halo_held(taps: int, lanes: int) -> int:
+    """H, the beats a halo of ``taps`` windows over beats of ``lanes`` elements holds:
+    ceil((taps - 1) / lanes). Its stream gives H beats a run more than its unit fires; the
+    first H only fill (SNAX-GVSoC's ``snax_cfg.halo_held``)."""
+    return -(-(taps - 1) // lanes)
 
 
 def unplaced(graph: Graph) -> set[str]:

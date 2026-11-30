@@ -8,7 +8,8 @@ the order the graph first uses them (design/streamers.py's ``accelerators``), ea
 groups in the graph's order: a unit alone, named after its instance, or the units ``link``
 and ``fork_read`` join, named by their ``group``. A group of several chains has a
 ``JOBS_<SINK>`` per chain in place of ``JOBS``, and its forked input is one entry of
-``inputs``, a list of the ports it feeds, the reader's first. Group and accelerator names are unique over the design: they name
+``inputs``, a list of the ports it feeds, the reader's first; a halo's taps but its first are
+no outer inputs (its group's ``halos``). Group and accelerator names are unique over the design: they name
 the control units and the streamer sets. ``Accelerator.define`` names a CSR as the header does.
 
 ``from_dict`` and every construction check what a reader needs (links, outer ports, groups,
@@ -35,6 +36,7 @@ from snax_forge.design.streamers import (
     firing_loops,
     forked_ports,
     group_chains,
+    halo_taps,
     instance_nodes,
     is_broadcast,
     is_held,
@@ -46,6 +48,7 @@ from snax_forge.design.streamers import (
 from snax_forge.design.streamers import forks as graph_forks
 from snax_forge.design.streamers import group_links as shared_links
 from snax_forge.design.streamers import groups as graph_groups
+from snax_forge.design.streamers import halos as graph_halos
 from snax_forge.dfg import Graph, Node
 from snax_forge.dfg.subset import map_range, parse_dim
 from snax_forge.lower.c import accelerators as c_accelerators
@@ -166,30 +169,52 @@ class ForkLink:
 
 
 @dataclass(frozen=True)
+class Halo:
+    """A halo link: the beats reaching ``taps[0]`` (from its reader) cut into
+    windows, tap t lane l the element l + t of the H beats before and this one, one per
+    ``taps`` port of one unit, in tap order."""
+
+    name: str
+    taps: list[str]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"name": self.name, "taps": list(self.taps)}
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> Halo:
+        return cls(d["name"], list(d["taps"]))
+
+
+@dataclass(frozen=True)
 class Group:
     """A connected set of units and links with one JOBS: its own CSRs (START, JOBS,
-    then STATUS, BUSY_COUNTER) and its units'; ``fork_links`` its forks' buffered branches,
-    written only when there is one."""
+    then STATUS, BUSY_COUNTER) and its units'; ``fork_links`` its forks' buffered branches and
+    ``halos`` its halo links, each written only when there is one."""
 
     name: str
     csrs: list[Csr]
     units: list[Unit]
     links: list[Link] = field(default_factory=list)
     fork_links: list[ForkLink] = field(default_factory=list)
+    halos: list[Halo] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         d = {"name": self.name, "csrs": [c.to_dict() for c in self.csrs],
              "units": [u.to_dict() for u in self.units],
              "links": [k.to_dict() for k in self.links]}  # fmt: skip
-        return d | ({"fork_links": [k.to_dict() for k in self.fork_links]}
-                    if self.fork_links else {})  # fmt: skip
+        if self.fork_links:
+            d["fork_links"] = [k.to_dict() for k in self.fork_links]
+        if self.halos:
+            d["halos"] = [h.to_dict() for h in self.halos]
+        return d
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Group:
         return cls(d["name"], [Csr.from_dict(c) for c in d["csrs"]],
                    [Unit.from_dict(u) for u in d["units"]],
                    [Link.from_dict(k) for k in d["links"]],
-                   [ForkLink.from_dict(k) for k in d.get("fork_links", [])])  # fmt: skip
+                   [ForkLink.from_dict(k) for k in d.get("fork_links", [])],
+                   [Halo.from_dict(h) for h in d.get("halos", [])])  # fmt: skip
 
     def chains(self) -> list[list[str]]:
         """Its chains, each its units from head to sink along its links, in the order of their
@@ -526,6 +551,29 @@ def _check_links(acc: Accelerator) -> None:
                                "buffer, depth 1 or more")  # fmt: skip
             if k.to in linked:
                 raise GenError("gen.link_port", f"{what}: port {k.to} is on another link too")
+        for h in g.halos:
+            what = f"accelerator {acc.name}: group {g.name}'s halo {h.name}"
+            ends = [ports.get(x) for x in h.taps]
+            units = {x.split(".")[0] for x in h.taps}
+            if (len(h.taps) < 2 or len(set(h.taps)) != len(h.taps) or len(units) != 1
+                    or any(p is None or p.dir != "in" for p in ends)):  # fmt: skip
+                raise GenError("gen.halo", f"{what}: taps {h.taps}; a halo cuts one stream into "
+                               "two or more in ports of one unit of the group")  # fmt: skip
+            first = ends[0]
+            for x, p in zip(h.taps[1:], ends[1:], strict=True):
+                if (p.dtype, p.lanes) != (first.dtype, first.lanes):
+                    raise GenError("gen.halo", f"{what}: {x} is {p.lanes} lanes of {p.dtype}, "
+                                   f"{h.taps[0]} {first.lanes} of {first.dtype}; every tap is "
+                                   "a window of the same beats")  # fmt: skip
+                if p.d_in > 1 or p.d_out > 1 or p.broadcast or p.hold:
+                    raise GenError("gen.halo", f"{what}: {x} has a slicer, a broadcast or a "
+                                   "hold; a tap takes its window from the halo alone")  # fmt: skip
+                if x in linked:
+                    raise GenError("gen.link_port", f"{what}: port {x} is on a link too")
+                linked.add(x)
+            if first.broadcast or first.hold:
+                raise GenError("gen.halo", f"{what}: {h.taps[0]} is a broadcast or held; a "
+                               "halo's stream gives W lanes a beat")  # fmt: skip
         for f in acc.forks:
             mine = [x.split(".")[0] for x in f if x.split(".")[0] in parent]
             for u in mine[1:]:
@@ -713,6 +761,7 @@ def describe(point: DesignPoint, point_path: str) -> Description:
     g = point.graph
     linked = linked_ports(g)
     forked = forked_ports(g)
+    taps = halo_taps(g)  # a halo's taps but its first: windows of the first's beats
     offsets = iter(range(1 << 16))  # contiguous over the accelerators and groups, in CSR order
     widths = point.platform.acc_csr
     accs = []
@@ -734,10 +783,14 @@ def describe(point: DesignPoint, point_path: str) -> Description:
             branches = [ForkLink(f.attrs["container"], r, d) for f in graph_forks(g)
                         for r, d in f.attrs.get("buffers", {}).items()
                         if r.split(".")[0] in members]  # fmt: skip
+            cut = [Halo(h.attrs["container"], [f"{h.attrs['instance']}.{p}" for p in
+                                                h.attrs["ports"]])
+                   for h in graph_halos(g) if h.attrs["instance"] in members]  # fmt: skip
             groups.append(Group(group_name, [start, *jobs, status, counter], group_units,
-                                group_links, branches))  # fmt: skip
+                                group_links, branches, cut))  # fmt: skip
             for u in members:
-                ports = [p for p in mine[u].ports if f"{u}.{p.name}" not in linked]
+                ports = [p for p in mine[u].ports
+                         if f"{u}.{p.name}" not in linked and f"{u}.{p.name}" not in taps]  # fmt: skip
                 for p in ports:
                     name = f"{u}.{p.name}"
                     if p.direction == "out":

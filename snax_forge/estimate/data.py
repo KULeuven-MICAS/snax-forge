@@ -8,8 +8,8 @@ tailed split.
 ``outer_ports`` gives the bound ports on no link. A port's beats come from the firing loops its
 streamer runs over (design/streamers.py's ``port_loops``), its num_slc as the DFG viewer's
 ``packing``; a packed output's or a sliced input's beats are its words (its innermost loop
-over d_out or d_in). A
-link's and a local value's traffic is not L1 traffic.
+over d_out or d_in), a halo's stream H beats more. A link's and a local value's traffic is not
+L1 traffic.
 """
 
 from __future__ import annotations
@@ -23,6 +23,8 @@ import numpy as np
 from snax_forge import expr
 from snax_forge.design.streamers import (
     firing_loops,
+    halo_held,
+    halo_of,
     instance_of,
     links,
     no_streamer,
@@ -117,13 +119,18 @@ def outer_ports(graph: Graph) -> list[tuple[Node, str, PortData]]:
             counts = [lp.count for lp in mine]
             lanes = stream_lanes(graph, n, inst, p.name)  # one for a broadcast
             d = per_word(graph.containers[m.data].dtype, lanes, WORD_BITS)
-            if d > 1:  # words: the innermost loop of more than one push or pop over d_out, d_in
-                k = next((i for i in range(len(counts) - 1, -1, -1) if counts[i] > 1), None)
-                if k is not None:
-                    counts[k] = -(-counts[k] // d)
+            halo = halo_of(graph, f"{n.attrs['instance']}.{p.name}")
+            if halo is not None:  # one loop of beats and H more, over d_in a word
+                beats = prod(counts) + halo_held(len(halo.attrs["ports"]), halo.attrs["lanes"])
+                beats = -(-beats // d)
+            else:
+                if d > 1:  # words: the innermost loop of more than one push or pop over d
+                    k = next((i for i in range(len(counts) - 1, -1, -1) if counts[i] > 1), None)
+                    if k is not None:
+                        counts[k] = -(-counts[k] // d)
+                beats = prod(counts)
             out.append((n, p.name, PortData(m.data, [(lp.var, lp.count) for lp in mine],
-                                            prod(counts),
-                                            _num_ch(graph, m.data, lanes))))  # fmt: skip
+                                            beats, _num_ch(graph, m.data, lanes))))  # fmt: skip
     return out
 
 

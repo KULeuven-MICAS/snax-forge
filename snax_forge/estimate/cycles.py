@@ -31,6 +31,9 @@ from snax_forge.design.streamers import (
     group_chains,
     group_links,
     group_runs,
+    halo_held,
+    halo_taps,
+    halos,
     instance_nodes,
     instances,
     is_held,
@@ -218,6 +221,7 @@ def _held(graph: Graph, insts: dict[str, Any], nodes: dict[str, list[Node]], end
 def _datapath_blocks(graph: Graph, insts: dict[str, Any], members: list[str],
                      ends: list[tuple[Node, str, str]], firings: dict[str, int],
                      gives: dict[str, int], branches: dict[str, tuple[Node, int]] | None = None,
+                     cut: list[Node] = (), runs: int = 1,
                      ) -> tuple[dict[str, Block], dict[str, Block], dict[str, int]]:  # fmt: skip
     """Per unit and per buffer link (by container) the datapath to cost, its params as the generator
     fills them and its fires (cost.py: a unit's ``firings`` times its span, a buffer's its
@@ -227,10 +231,12 @@ def _datapath_blocks(graph: Graph, insts: dict[str, Any], members: list[str],
     fire per result; a sliced outer input's ``FifoSlicer`` (``_slicers``) too, a fire per pop: its
     unit's firings, a seed's one per job (its unit's results); a fork's buffered branch
     (``branches``) a ``LinkBuffer`` by container, a fire per push, its reader's firings
-    ``LinkBuffer`` ring. The generator is imported here: gen/rtl.py imports this package."""
+    ``LinkBuffer`` ring; a halo (``cut``) a ``HaloLink`` by container, a load per beat of its
+    stream, its unit's firings and H more a run (``runs``). The generator is imported here:
+    gen/rtl.py imports this package."""
     from snax_forge.gen.accelerator import Unit
     from snax_forge.gen.blocks import DATAPATHS, GenError, fill_node
-    from snax_forge.gen.rtl import buffer_params, catalogue, fill, flops
+    from snax_forge.gen.rtl import buffer_params, catalogue, fill, flops, halo_params
 
     cat, nodes, filled, units, links = catalogue(), instance_nodes(graph), {}, {}, {}
     for u in members:
@@ -271,6 +277,15 @@ def _datapath_blocks(graph: Graph, insts: dict[str, Any], members: list[str],
         links[name] = Block("LinkBuffer", buffer_params(depth, end.lanes, end.dtype,
                                                         cat["LinkBuffer"]), firings[unit])  # fmt: skip
         bits[name] = flops("LinkBuffer", links[name].params, cat)
+    for h in cut:  # a halo's link: its held beats, a load per beat of its stream
+        unit, taps = h.attrs["instance"], len(h.attrs["ports"])
+        if unit not in filled:
+            continue
+        end = filled[unit].ports[h.attrs["ports"][0]]
+        loads = firings[unit] + runs * halo_held(taps, end.lanes)
+        links[h.attrs["container"]] = Block("HaloLink", halo_params(taps, end.lanes, end.dtype,
+                                                                    cat["HaloLink"]), loads)  # fmt: skip
+        bits[h.attrs["container"]] = flops("HaloLink", links[h.attrs["container"]].params, cat)
     taken = {frm for _, frm, _ in ends}
     for u, unit in filled.items():  # a packed outer output's packer, by <unit>.<port>
         for p, port in unit.ports.items():
@@ -303,7 +318,8 @@ def _slicers(graph: Graph, insts: dict[str, Any], members: list[str],
              ends: list[tuple[Node, str, str]]) -> dict[str, Block]:  # fmt: skip
     """Each sliced outer input's ``FifoSlicer`` by ``<unit>.<port>``: its ``d_in``, lanes
     and dtype, no fires (``_datapath_blocks`` gives its pops)."""
-    fed, nodes, out = {to for _, _, to in ends} | set(forked_ports(graph)), {}, {}
+    fed = {to for _, _, to in ends} | set(forked_ports(graph)) | set(halo_taps(graph))
+    nodes, out = {}, {}
     for n, _ in graph.walk():
         if n.kind == "accelerated":
             nodes.setdefault(n.attrs["instance"], []).append(n)
@@ -371,9 +387,12 @@ def group_blocks(graph: Graph, job_width: int = 32,
     for name, members in graph_groups(graph).items():
         ends = group_links(graph, members)  # one per pair of ports
         branches = buffered(graph, members)
-        fed = {to for _, _, to in ends} | set(branches)
+        cut = [h for h in halos(graph) if h.attrs["instance"] in members]
+        fed = {to for _, _, to in ends} | set(branches) | set(halo_taps(graph))
         taken = {frm for _, frm, _ in ends}
         slicers = _slicers(graph, insts, members, ends)
+        # NB (D211): a halo's link only fills on its first H beats of a run, before any firing
+        fill = sum(halo_held(len(h.attrs["ports"]), h.attrs["lanes"]) for h in cut)
         rule_units = [{"name": u, "L": insts[u].latency, "ii": insts[u].initiation_interval,
                        "span": insts[u].span,
                        "inputs": sum(f"{u}.{p}" not in fed for p in _ins(insts[u])),
@@ -409,6 +428,7 @@ def group_blocks(graph: Graph, job_width: int = 32,
             if end is None:
                 raise EstimateError("estimate.counter", f"group {name}: the group rule does not "
                                     "end")  # fmt: skip
+            end += fill
             cycles += end
             run_cycles.append(([n.id for n in task.values()], end))
             for u in task:
@@ -419,10 +439,11 @@ def group_blocks(graph: Graph, job_width: int = 32,
             bottleneck += max(values[u]["n"] * max(insts[u].initiation_interval, insts[u].span)
                               for u in task)  # fmt: skip
         ramp = sum(insts[u].latency + insts[u].span - 1 for u in members)
-        ramp += sum(k.attrs["depth"] >= 1 for k, _, _ in ends) + len(fork_links)
+        ramp += sum(k.attrs["depth"] >= 1 for k, _, _ in ends) + len(fork_links) + fill
         ramp *= len(tasks)  # each run fills the group's pipeline again
         inputs = sum(u["inputs"] for u in rule_units)
-        units, bufs, bits = _datapath_blocks(graph, insts, members, ends, firings, gives, branches)
+        units, bufs, bits = _datapath_blocks(graph, insts, members, ends, firings, gives, branches,
+                                             cut, len(tasks))  # fmt: skip
         g = GroupEstimate(name, list(members), cycles, bottleneck, ramp,
                           cycles - bottleneck - ramp, FILL_ONE_INPUT if inputs == 1 else FILL,
                           [k.attrs["container"] for k, _, _ in ends], bits=bits,

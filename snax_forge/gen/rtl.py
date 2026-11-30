@@ -41,7 +41,7 @@ from snax_forge.estimate.cycles import group_cycles
 from snax_forge.lower.c import bank_rows, job_values, job_writes
 from snax_forge.lower.derive import task_list
 
-from .accelerator import ACCELERATOR_JSON, Description, Group, Link, Unit, units
+from .accelerator import ACCELERATOR_JSON, Description, Group, Halo, Link, Unit, units
 from .blocks import GenError
 from .data import arrays
 from .gvsoc import ROOT, cli, load_point, out_dir
@@ -260,6 +260,18 @@ def check_link(acc: Description, link: Link, cat: Mapping[str, Any]) -> None:
     check_params("LinkBuffer", link_params(acc, link, sig), sig["params"])
 
 
+def check_halo(acc: Description, halo: Halo, cat: Mapping[str, Any]) -> None:
+    """A halo link against the catalogue's ``HaloLink``: its taps, and its first tap's lanes
+    and dtype."""
+    if "HaloLink" not in cat:
+        raise GenError("gen.catalogue", f"halo {halo.name}: no HaloLink in the catalogue")
+    unit, port = halo.taps[0].split(".", 1)
+    end = next(u for g in acc.groups for u in g.units if u.name == unit).ports[port]
+    sig = cat["HaloLink"]
+    check_params("HaloLink", halo_params(len(halo.taps), end.lanes, end.dtype, sig),
+                 sig["params"])  # fmt: skip
+
+
 def accelerator_spec(design_point: str | Path, root: str | Path | None = None,
                      cat: Mapping[str, Any] | None = None) -> Description:  # fmt: skip
     """The design point's ``accelerator.json`` (accelerator.py), checked against the catalogue; a
@@ -272,6 +284,8 @@ def accelerator_spec(design_point: str | Path, root: str | Path | None = None,
             check_unit(acc, u, cat)
         for k in g.links:
             check_link(acc, k, cat)
+        for h in g.halos:
+            check_halo(acc, h, cat)
     return acc
 
 

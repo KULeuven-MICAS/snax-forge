@@ -1,0 +1,23 @@
+{
+ "name": "blur_rows_v1",
+ "id": "blur_rows_halo",
+ "description": "The row blur alone as one `simd` unit of W lanes over rows padded to whole words, reading Y once through a halo link that gives its three taps (`halo_read`, D206, D211): `gray_blur_threshold_v1`'s second unit.",
+ "kernel": "blur_rows",
+ "params": {"W": 8, "ROWS": 16, "COLS": 16},
+ "symbols": {"ROWS": "ROWS", "COLS": "COLS"},
+ "steps": [
+  {"transform": "fuse_map", "params": {"first": "convert_to_uint16_map_2", "second": "mult_map"}},
+  {"transform": "fuse_map", "params": {"first": "convert_to_uint16_map_2", "second": "add_map"}},
+  {"transform": "fuse_map", "params": {"first": "convert_to_uint16_map", "second": "convert_to_uint16_map_2"}},
+  {"transform": "fuse_map", "params": {"first": "convert_to_uint16_map_4", "second": "add_map_2"}},
+  {"transform": "fuse_map", "params": {"first": "convert_to_uint16_map", "second": "convert_to_uint16_map_4"}},
+  {"transform": "fuse_map", "params": {"first": "convert_to_uint16_map", "second": "floordiv_map"}},
+  {"transform": "fuse_map", "params": {"first": "convert_to_uint16_map", "second": "convert_to_uint8_map"}},
+  {"transform": "tag_map", "params": {"map": "convert_to_uint16_map", "kind": "temporal"}},
+  {"transform": "split", "params": {"map": "convert_to_uint16_map_1", "factor": "8 * ((W + 7) // 8)"}},
+  {"transform": "tag_map", "params": {"map": "convert_to_uint16_map_1", "kind": "temporal"}},
+  {"transform": "split_map", "params": {"map": "convert_to_uint16_map_1_inner", "factor": "W"}},
+  {"transform": "bind", "params": {"node": "convert_to_uint16_map_1_inner_s", "brm": "simd", "implementation": "chisel_tiled_spatial", "instance": "rowblur"}},
+  {"transform": "halo_read", "params": {"container": "Y"}}
+ ]
+}

@@ -59,6 +59,7 @@ SELECTED = {
     "share": "group", "unshare": "group",
     "share_ports": "container", "unshare_ports": "container",
     "fork_read": "container", "unfork_read": "container",
+    "halo_read": "container", "unhalo_read": "container",
     "lift": "at", "unlift": "name", "apply_recipe": "block", "unapply": "block",
     "name_block": "nodes",
 }  # fmt: skip
