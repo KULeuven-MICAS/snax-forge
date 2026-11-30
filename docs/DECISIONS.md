@@ -7,7 +7,7 @@ Rules (D117):
 - An entry is a choice with a real alternative that someone may want to reverse: direction, ownership, the interfaces between components, the order of work. Implementation details live in the module's docstring and its tests.
 - An entry says what was decided, why, and where the detail lives, in a few short bullets; an edge case only when there is one. A change is written into the entry, not chained after it.
 - Entries merged into one keep all their numbers in its heading, so a cite of any of them still finds it. A number is never changed or reused; the text of a removed entry is in git history.
-- A new decision gets the next free number, under the area it belongs to. Next free number: **D216** (D211–D214 left to E2E1's image pipeline).
+- A new decision gets the next free number, under the area it belongs to. Next free number: **D217** (D211–D214 left to E2E1's image pipeline).
 
 Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29–D45, D47–D50, D53, D54, D56, D58–D63, D65–D67, D69, D74, D76–D78, D80, D81, D83, D88–D97, D100, D101, D103, D104, D106, D107, D109, D110, D114, D115, D119, D124, D127, D128, D132, D133, D138–D141, D151, D156, D159, D160, D181.
 
@@ -258,7 +258,7 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 ### D215 — A unit fed by several links: a join
 
 - **Decided:** `link` takes a transient into a unit that already takes a link, on another of its inputs: the unit fires when every link offers a beat (a wire its producer's output, a buffer its oldest beat), and each producer gives one result a firing of it. A chain is then the units whose links lead to one sink, a tree: one JOBS at its sink, the group done when every sink is. A unit still gives to one link; a fork is of a read (D189). Branches into a join behind a fork must fire alike, which LOWER's fork check refuses otherwise; a branch that gives later (a longer latency, or a buffer, whose beat shows the cycle after its push) holds the other's result and so the fork, a cycle a result per cycle of the gap, which the estimate shows. It is not refused, but for one shape that never ends, which LOWER refuses: a branch that holds no beat (every unit from the fork to the join at latency 0, every link a wire) beside a later branch from the same fork. Its result is its giving firing, which waits for the join, so it holds the fork before the later branch's last firing; a buffer of depth 1 on its link into the join ends it.
-- **Why:** gesummv's two row sums went through L1 into an 8-lane axpby, 3.57 × XLS's area in E7; joined over wires, the axpby takes one sum a row from each dot row at one lane, in the same group, without the round trip (`gesummv_v4`).
+- **Why:** gesummv's two row sums went through L1 into an 8-lane axpby, 3.57 × XLS's area in E7; joined, the axpby takes one sum a row from each dot row at one lane, in the same group, without the round trip (`gesummv_v4`, its links buffers of depth 1 so the axpby sees one value a row, D216).
 - **Where:** `sandbox/compose.py` (`chains_problem`), `design/streamers.py` (`group_chains`), `gen/accelerator.py` (`Group.chains`, `gen.chain`), the Chisel `GroupRule`; CONTRACTS, "SNAX-DFG", "Recipe", "Task list" and "Accelerator RTL spec"; snax-gvsoc's `snax/snax_group_rule.py` and `snax_group.hpp`, and its group cases `join_*`.
 
 ### D206 — A halo link: one stream as a row's shifted windows
@@ -406,6 +406,12 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Decided:** a copy (D182) costs its L1 accesses and the DMA engine's bursts: a DMA beat is one access on its superbank's port, touching all its banks, so a one-element burst is 8 bank reads and 8 bank writes plus one read-only and one write-only crossbar access (D178), and the engine's $e_{burst}$ (106.40 pJ on nangate45, X102: the DMA's and the AXI's energy over a 4096-burst copy, less their idle floor), in the static estimate and in the dynamic energy (D177). The core's loads and stores stay uncosted. X95 measures the copy at gate level, X96 its 8 accesses each way a burst. Amends D167, D177 and D182; amended by D204 (no crossbar access, $e_{burst}$ the DMA alone, 78.08 pJ, X113).
 - **Why:** a copy's traffic is memory and interconnect accesses and the engine's own work, priced from existing tables.
 - **Where:** CONTRACTS, "Cost model"; `estimate/__init__.py` (`copy_bursts`), `estimate/dynamic.py`; snax-gvsoc's `snax_tcdm_xbar.cpp`.
+
+### D216 — A unit behind a wire from a fold pays each partial sum
+
+- **Decided:** the estimate prices a unit's comb once per change of its inputs, not once per firing (`switches`). A fold's output is its accumulator, which changes on every firing; a wire passes each change on, a buffer only its loads, and a unit at latency 0 passes its inputs' changes to its output. So a unit behind a wire from a fold that gives once per T firings pays its comb T times a firing. The packer behind such a unit and the fold's extra drive are not counted. A recipe that links a fold's result into a unit buffers it (`gesummv_v4` at `D` = 1, `dot_v6`, `matvec_v6`); the RTL keeps a wire a wire (gating it by its valid is open item 191).
+- **Why:** JOIN1 measured `gesummv_v4` over wires: PT put the axpby at 1,936 pJ against 282 pJ behind slicers (173 toggles per input net against 31), 6.8 × its price per firing, while the estimate called wires cheaper than buffers. With the rule the estimate gives 2.26 nJ.
+- **Where:** `estimate/cycles.py` (`_switches`), `estimate/cost.py` (`Block.switches`, `block_cost`); CONTRACTS, "Cost model".
 
 ### D201 — Leakage beside the dynamic energy, never in it
 

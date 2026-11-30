@@ -1,11 +1,12 @@
 {
  "name": "gesummv_v4",
  "id": "gesummv_dot3_axpby_join_i8_o32",
- "description": "`gesummv_v3_1` at `W_add` = 1 with both row sums linked into the axpby by wires (a join, D215): one group, one chain into the axpby, no trip through L1. A link passes beats as they are, so the axpby takes one sum a row from each dot row: one lane.",
+ "description": "`gesummv_v3_1` at `W_add` = 1 with both row sums linked into the axpby (a join, D215): one group, one chain into the axpby, no trip through L1. A link passes beats as they are, so the axpby takes one sum a row from each dot row: one lane. `D` = 1 buffers each sum, so the axpby sees one value a row; at `D` = 0 (wires) it switches on every partial sum (D216).",
  "kernel": "gesummv_types",
  "params": {
   "N": 64,
-  "W": 8
+  "W": 8,
+  "D": 1
  },
  "symbols": {
   "N": "N"
@@ -99,7 +100,7 @@
    "transform": "link",
    "params": {
     "container": "tmp1_sum",
-    "depth": 0,
+    "depth": "D",
     "group": "gesummv"
    }
   },
@@ -107,7 +108,7 @@
    "transform": "link",
    "params": {
     "container": "tmp3_sum",
-    "depth": 0,
+    "depth": "D",
     "group": "gesummv"
    }
   }

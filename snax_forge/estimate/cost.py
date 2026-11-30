@@ -79,11 +79,13 @@ def dec3(x: float | None, unit: str = "") -> str | None:
 @dataclass(frozen=True)
 class Block:
     """A unit or buffer link to cost: its catalogue datapath (None when the generator does not
-    fill it), its params as the generator fills them (lanes and depth included), its fires."""
+    fill it), its params as the generator fills them (lanes and depth included), its fires, and
+    how many times its inputs change per fire (more than 1 behind a wire from a fold)."""
 
     datapath: str | None
     params: Mapping[str, Any]
     fires: int
+    switches: float = 1.0
 
 
 @dataclass
@@ -99,6 +101,7 @@ class BlockCost:
     e_fire_pj: float
     task_nj: float
     leak_uw: float = 0.0
+    switches: float = 1.0
 
     @property
     def total_um2(self) -> float:
@@ -108,13 +111,14 @@ class BlockCost:
         return {"datapath": self.datapath, "fires": self.fires, "found": self.found,
                 "area": {"comb": self.comb_um2, "flops": self.flops_um2, "total": self.total_um2},
                 "energy": {"fire": self.e_fire_pj, "task": self.task_nj},
-                "leak": self.leak_uw}  # fmt: skip
+                "leak": self.leak_uw} | (
+                    {"switches": self.switches} if self.switches != 1 else {})  # fmt: skip
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> BlockCost:
         a, e = d["area"], d["energy"]
         return cls(d["datapath"], d["fires"], d["found"], a["comb"], a["flops"], e["fire"],
-                   e["task"], d.get("leak", 0.0))  # fmt: skip
+                   e["task"], d.get("leak", 0.0), d.get("switches", 1.0))  # fmt: skip
 
 
 @dataclass
@@ -420,7 +424,7 @@ def shares(parts: Mapping[str, Part]) -> dict[str, tuple[float | None, float | N
 
 def block_cost(table: Table, block: Block, bits: int, cycles: int) -> BlockCost:
     """One block's cost on ``table`` (CONTRACTS, "Cost model"): its fires, each its comb energy
-    and its bits loading (a packer's or a slicer's, the bits its table point says load per push or
+    once per change of its inputs (``switches``) and its bits loading (a packer's or a slicer's, the bits its table point says load per push or
     pop; a ``LinkBuffer``'s one entry of its ``depth``, a ring); ``cycles`` is not used, a held
     flop costing nothing."""
     p = block.params
@@ -432,10 +436,10 @@ def block_cost(table: Table, block: Block, bits: int, cycles: int) -> BlockCost:
     loading = got.load_bits if got is not None and got.load_bits is not None else bits
     if block.datapath == "LinkBuffer" and p.get("depth", 1) > 1:  # a ring: one entry a push
         loading = bits / p["depth"]
-    e_fire = e_comb + loading * table.e_load_pj
+    e_fire = e_comb * block.switches + loading * table.e_load_pj
     return BlockCost(block.datapath, block.fires, got.found if got is not None else None, comb,
                      bits * table.flop_um2, e_fire, block.fires * e_fire / 1000,
-                     leak + bits * table.flop_leak_uw)  # fmt: skip
+                     leak + bits * table.flop_leak_uw, block.switches)  # fmt: skip
 
 
 def group_cost(table: Table, units: Mapping[str, Block], links: Mapping[str, Block],

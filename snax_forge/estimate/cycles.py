@@ -17,7 +17,7 @@ from __future__ import annotations
 import functools
 import importlib.util
 import inspect
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from math import prod
 from types import ModuleType
 from typing import Any
@@ -247,6 +247,8 @@ def _datapath_blocks(graph: Graph, insts: dict[str, Any], members: list[str],
                          inst.initiation_interval, [], f.op_type, inst.span,
                          dict(f.scalars))  # fmt: skip  # the CSR flags, as gen-rtl fills them
         units[u] = Block(dp, fill(None, filled[u], cat[dp]), firings[u] * inst.span)
+    per = _switches(insts, members, ends, firings)
+    units = {u: replace(b, switches=per[u]) for u, b in units.items()}
     bits = {u: flops(b.datapath, b.params, cat) for u, b in units.items() if u in filled}
     for u, unit in filled.items():
         if bank_rows(insts[u]) > 1:
@@ -286,6 +288,29 @@ def _datapath_blocks(graph: Graph, insts: dict[str, Any], members: list[str],
         links[k] = Block("FifoSlicer", b.params, gives[u] if p == SEED else firings[u])
         bits[k] = slicer_bits(b.params["d_in"])
     return units, links, bits
+
+
+def _switches(insts: dict[str, Any], members: list[str], ends: list[tuple[Node, str, str]],
+              firings: dict[str, int]) -> dict[str, float]:  # fmt: skip
+    """Per unit how many times its inputs change per firing. A unit's output changes on
+    each of its firings (a fold's partial sums included), and at L 0 also whenever its inputs do; a wire (depth 0) passes every change on,
+    a buffer only its loads. So a unit behind a wire from a fold sees each partial sum: T per
+    firing where the fold gives once per T. 1 where its inputs change only when it fires."""
+    wires: dict[str, list[str]] = {}
+    for k, frm, to in ends:
+        if k.attrs["depth"] == 0:
+            wires.setdefault(to.split(".", 1)[0], []).append(frm.split(".", 1)[0])
+    changes: dict[str, float] = {}
+
+    def seen(u: str) -> float:  # the changes on u's wired inputs
+        return max((out(p) for p in wires.get(u, [])), default=0)
+
+    def out(u: str) -> float:
+        if u not in changes:
+            changes[u] = max(firings[u], seen(u)) if insts[u].latency == 0 else firings[u]
+        return changes[u]
+
+    return {u: max(1.0, seen(u) / firings[u]) if firings[u] else 1.0 for u in members}
 
 
 def _bank_bits(graph: Graph, inst: Any, node: Node, unit: Any, flops: int) -> int:
