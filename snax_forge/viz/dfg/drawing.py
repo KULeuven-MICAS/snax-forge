@@ -1,8 +1,9 @@
 """The DFG page's drawing of one step: boxes with ports, edges and outlines, as a flat
 graph the page lays out with ELK. Loops are a chain of boxes from the outermost down; an edge
 from a container passes through exactly the loops its subset uses, a loop it skips on the way
-in marked ``↻``; a link's reader nest is drawn on its writer's chain when their loops match, a
-fork's other readers on its first's, their read one edge that splits at the unit; a
+in marked ``↻``; a link's reader nest is drawn on its writer's chain when their loops match
+(or match the outer ones the writer does not fold over), a fork's other readers on its first's,
+their read one edge that splits at the unit; a container on a link has no slicer or packer; a
 group is drawn as one box holding its hardware and the loops that drive only it, one loop chain
 per configuration, and a block whose boxes all land in groups is named on them instead;
 hardware is keyed by what it is (``unit:<instance>``, ``link:<from>.<port>><to>.<port>``,
@@ -155,6 +156,7 @@ def drawing(g: Graph, tops: Sequence[Node], placed: dict[str, Any] | None = None
     ends = {c: [n for n in nodes.values() if n.kind == "accelerated"
                 for m in (*n.inputs.values(), *n.outputs.values()) if m.data == c]
             for c in linked}  # fmt: skip
+    on_link = dict(linked)  # placed on a link: no slicer or packer, drawn as a link
     linked = {c: ln for c, ln in linked.items() if len(ends[c]) == 2}
 
     # the instances drawn, their nodes, the tasks of a shared one
@@ -176,7 +178,8 @@ def drawing(g: Graph, tops: Sequence[Node], placed: dict[str, Any] | None = None
         mine = {task_of[n.id] for n, _ in under if n.id in task_of}
         top_task[t.id] = mine.pop() if len(mine) == 1 else None
 
-    # a link's reader nest drawn on its writer's chain when their loops match level by level
+    # a link's reader nest drawn on its writer's chain when their loops match level by level,
+    # or match its outer ones when the writer folds over the rest (a sum read once a row)
     alias: dict[str, str] = {}
 
     def find(m: str) -> str:
@@ -197,17 +200,21 @@ def drawing(g: Graph, tops: Sequence[Node], placed: dict[str, Any] | None = None
             continue
         cw, cr = maps_of[w.id], maps_of[r.id]
         linear = all(len(mp.body or []) == 1 for mp in cr)
+        folded = {mp.attrs["var"] for mp in cw[len(cr) :]}
+        out = next((m for m in w.outputs.values() if m.data == c), None)
         if (
-            cw
-            and len(cw) == len(cr)
+            cr
+            and len(cr) <= len(cw)
             and linear
+            and out is not None
+            and not folded & set(out.names)
             and all(
                 (a.attrs["range"], a.attrs.get("loop.kind"))
                 == (b.attrs["range"], b.attrs.get("loop.kind"))
-                for a, b in zip(cw, cr, strict=True)
+                for a, b in zip(cw, cr, strict=False)
             )
         ):
-            for a, b in zip(cw, cr, strict=True):
+            for a, b in zip(cw, cr, strict=False):
                 if find(b.id) != find(a.id):
                     alias[b.id] = find(a.id)
                     also.setdefault(find(a.id), []).append(b.id)
@@ -282,7 +289,7 @@ def drawing(g: Graph, tops: Sequence[Node], placed: dict[str, Any] | None = None
         return bid
 
     def slicer_of(n: Node, port: str, data: str) -> str | None:
-        sl = api.slicer_node(g, n, port, data)
+        sl = None if data in on_link else api.slicer_node(g, n, port, data)
         if sl is None:
             return None
         bid = f"slicer:{n.attrs['instance']}.{port}"
@@ -291,7 +298,7 @@ def drawing(g: Graph, tops: Sequence[Node], placed: dict[str, Any] | None = None
         return bid
 
     def packer_of(n: Node, port: str, data: str) -> str | None:
-        pk = api.packer_node(g, n, port, data)
+        pk = None if data in on_link else api.packer_node(g, n, port, data)
         if pk is None:
             return None
         bid = f"packer:{n.attrs['instance']}.{port}"
@@ -487,17 +494,18 @@ def drawing(g: Graph, tops: Sequence[Node], placed: dict[str, Any] | None = None
                     hops = []
                     if passed:
                         a = max((chain[i] for i in passed), key=lambda b: depth.get(b, 0))
+                way = {"style": "link"} if m.data in on_link else {}  # a link to a folded block
                 for b, skipped, i in hops:  # the subset as known at the loop's entry
                     d.edge(a, ap, b, None, task=task, skip=skipped, data=m.data,
                            sub=api.memlet_text(api._projected(g, m, _vars_before(maps, i))),
-                           node=n.id, port=port)  # fmt: skip
+                           node=n.id, port=port, **way)  # fmt: skip
                     a, ap = b, None
                 tgt, tp = into(n, port, m.data, task)
                 fork = n.kind == "accelerated" and f"{n.attrs['instance']}.{port}" in forked
                 via = ({"via": {"node": tail[0], "port": tail[2]}}
                        if tail is not None and tail[1] == m.data else {})  # fmt: skip
                 d.edge(a, ap, tgt, tp, task=task, skip=skipped_all, data=m.data, **via,
-                       style="seed" if seeded else "fork" if fork else "data",
+                       style="seed" if seeded else "fork" if fork else way.get("style", "data"),
                        sub=api.memlet_text(m), node=n.id, port=port,
                        **({"sel": m.data} if fork else {}),
                        mark=(api.transpose_label(m.data, perm) if perm is not None
@@ -553,7 +561,8 @@ def drawing(g: Graph, tops: Sequence[Node], placed: dict[str, Any] | None = None
                         d.edge(a, ap, dm, port, once=True, style="wire", dt=dt, data=c)
                         a, ap, dt = dm, f"{port}·{task_of[n.id]}", None
                 d.edge(a, ap, out, None, task=task, dt=dt, data=c, sub=api.memlet_text(m),
-                       node=n.id, port=port)  # fmt: skip
+                       node=n.id, port=port,
+                       **({"style": "link"} if c in on_link else {}))  # fmt: skip
     # empty hops: a loop that drives a child no data passes through (not on a link's merged chain)
     for a, b, bp in tree:
         unit = b.split(":", 1)[1] if b.startswith("unit:") else None
@@ -569,7 +578,7 @@ def drawing(g: Graph, tops: Sequence[Node], placed: dict[str, Any] | None = None
     used = {e[k].split("@")[0] for e in d.edges for k in ("from", "to") if "@" in e[k]}
     csr_read = {n.inputs[c].data for n, _ in g.walk() for c in api.csr_connectors(g, n)}
     for c in g.containers:  # what no node uses: a box of its own in the inputs' row
-        if c not in used and c not in linked and c not in local and c not in csr_read:
+        if c not in used and c not in on_link and c not in local and c not in csr_read:
             d.container(c, first=True)
     _rows(d, nodes, alias)
     drives: dict[str, set[str | None]] = {}  # a loop box: the groups of the leaves under it
@@ -580,6 +589,13 @@ def drawing(g: Graph, tops: Sequence[Node], placed: dict[str, Any] | None = None
                     group_of(n) if n.kind == "accelerated" else None)  # fmt: skip
     outlines = _outlines(g, d, by_inst, shared, blocks, nodes, drives)
     drawn = {o["id"] for o in outlines}
+    for key, box in d.nodes.items():  # a link to a folded block: its container in its group
+        if box["kind"] == "container" and box["sel"] in on_link and "parent" not in box:
+            src = on_link[box["sel"]].attrs["from"]
+            w = next((x for x, _ in g.walk() if x.kind == "accelerated"
+                      and x.attrs["instance"] == src), None)  # fmt: skip
+            if w is not None and f"grp:{group_of(w)}" in drawn:
+                box["parent"] = f"grp:{group_of(w)}"
     for acc, mux in (port_muxes or {}).items():  # share_ports: the movers the groups take in turn
         if f"acc:{acc}" in drawn:
             d.box(f"portmux:{acc}", kind="portmux", text="shared_port_mux · PORT_MUX_SEL", sel=acc,
@@ -755,7 +771,12 @@ def _outlines(g: Graph, d: _Drawing, by_inst: dict[str, list[Node]], shared: dic
     acc_of_group = {k: acc for acc, ks in every.items() for k in ks}
     for k, bids in folded.items():
         around = acc_outline.get(acc_of_group.get(k, ""))  # its accelerator's outline, if drawn
-        if len(bids) > 1 and f"grp:{k}" not in {o["id"] for o in out}:
+        mine = next((o for o in out if o["id"] == f"grp:{k}"), None)
+        if mine is not None:  # the group drawn around its other boxes: its folded blocks join it
+            for b in bids:
+                if d.nodes[b].get("parent") in (None, mine["parent"]):
+                    d.nodes[b]["parent"] = mine["id"]
+        elif len(bids) > 1:
             ups = {d.nodes[b].get("parent") for b in bids}
             up = ups.pop() if len(ups) == 1 else None
             out.append({"id": f"grp:{k}", "kind": "group", "text": f"group {k}", "sel": k,

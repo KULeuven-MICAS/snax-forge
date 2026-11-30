@@ -234,7 +234,7 @@ Each has an inverse, and each refuses with the fix named. The loop names follow 
 
 | Transform | Params | Does |
 |---|---|---|
-| `split` | `map`, `factor` | a map over `b:e` becomes an untagged map over `0:(e - b) // factor` (same id) around `<id>_inner` over `0:factor`, the dimension's pieces renumbered (`n` → `n_1`, `n_2`). A length n not a multiple of the factor gives `0:(n + factor - 1) // factor` and `loop.split.valid` n: the lanes past n are padding (D144) |
+| `split` | `map`, `factor` | a map over `b:e` becomes an untagged map over `0:(e - b) // factor` (same id) around `<id>_inner` over `0:factor`, the dimension's pieces renumbered (`n` → `n_1`, `n_2`). A length n not a multiple of the factor gives `0:(n + factor - 1) // factor` and `loop.split.valid` n: the lanes past n are padding (D144). Factor 1 keeps `0:e - b` outside, with no `// 1` |
 | `split_map` | `map`, `factor` | `split`, then `temporal` outside and `spatial` inside, in one step; keeps the ids `<id>` and `<id>_s`, which old recipes bind (D73) |
 | `tag_map` / `untag_map` | `map`, `kind` (`temporal`, `tile`, `spatial`) | tags an untagged map, its variable taking `_t`, `_tile` or `_s`; on a fused nest's level both nests are tagged. `untag_map` refuses a map around a bound unit |
 | `join_map` | `map` | a split map and its inner map, whatever their tags, become the map they were split from |
@@ -315,7 +315,7 @@ The `drawing` is `{nodes, edges, outlines, tasks}`; positions are the page's, ne
 - **The cost's bars**: the area in the six parts and the core and the rest (D200); the energy in the six parts, dynamic. A "with leakage" checkbox, off by default, adds the design's leakage as one striped segment (the cost's `leakage`: its power, its energy over the estimate's cycles at 10 ns, the bar's `parts`; D201), for comparison only.
 - The URL hash holds the whole view: `step=`, `sel=`, `cmp=`, `tech=`, `open=`, `fold=`, `focus=1`, `zoom=` and `zoomc=`.
 - **Bindings** is a tree, `{kind: accelerator | group, name, children}` down to `{kind: entry, index}` into `entries`.
-- **One box per configuration**: every bound group is an outline holding its units, links, slicers and packers (D174, D180) and the loops that drive only it; a closed block (D166) is one box inside its firing loops.
+- **One box per configuration**: every bound group is an outline, lightly tinted, holding its units, links, slicers and packers (D174, D180) and the loops that drive only it; a closed block (D166) is one box inside its firing loops, and inside its group's outline when all its units are in that group. A container on a link has no slicer or packer and is drawn as a link, in its group's outline when its writer is in a closed block. A link's reader loops are drawn on its writer's when they match level by level, or match its outer ones where the writer folds over the rest (a sum read once a row: the reader's map a chip on the row loop).
 
 ## 5. Platform
 
