@@ -69,7 +69,7 @@ object AcceleratorSpec {
   case class ForkLinkSpec(name: String, to: (String, String), depth: Int)
 
   /** A halo link: the beats reaching `taps.head` (from its reader, or a link) cut into windows for one unit's `taps`,
-    * in tap order (`HaloLink`, `<tag>_<name>`, `halos`, written only when there is one); the later taps are in no
+    * in tap order (`HaloLink`, `<tag>_<name>_halo`, `halos`, written only when there is one); the later taps are in no
     * `inputs` and on no link.
     */
   case class HaloSpec(name: String, taps: Seq[(String, String)])

@@ -28,10 +28,10 @@ class Block(name: String, d: Datapaths.Datapath, p: Map[String, ujson.Value]) ex
   * outer ports' data (and a held link's port), by BRM port, and the pins its catalogue entry has live (`fire`, `first`,
   * `read`, `lane`, `en`); per buffer its pins (`load`, `wslot`, `rslot`), group by group.
   *
-  * A halo (`halos`) is a `HaloLink`, `<tag>_<name>` (`<tag>_<name>_halo` beside a buffered link of its name), made
-  * after its group's buffers: its `in` is its first tap's beat, from the wrapper (its reader's or slicer's) or its link
-  * (the producer's output, or its buffer's), zeros while `zero` (the flush), and its taps go to the unit's tap ports in
-  * order; `load` and `zero` from the group's control unit (`io.halos`, in the file's order).
+  * A halo (`halos`) is a `HaloLink`, `<tag>_<name>_halo`, made after its group's buffers: its `in` is its first tap's
+  * beat, from the wrapper (its reader's or slicer's) or its link (the producer's output, or its buffer's), zeros while
+  * `zero` (the flush), and its taps go to the unit's tap ports in order; `load` and `zero` from the group's control
+  * unit (`io.halos`, in the file's order).
   */
 class AccDatapath(spec: AcceleratorSpec) extends Module {
   override def desiredName: String = s"${spec.tag}_datapath"
@@ -66,9 +66,7 @@ class AccDatapath(spec: AcceleratorSpec) extends Module {
         val d     = Datapaths("HaloLink")
         val first = spec.unit(h.taps.head._1).port(h.taps.head._2)
         val p     = d.fillLink(0, first.lanes, first.dtype, h.taps.size)
-        val clash = g.links.exists(l => l.name == h.name && l.depth > 0)
-        val name  = s"${spec.tag}_${h.name}${if (clash) "_halo" else ""}"
-        val b     = Module(new Block(name, d, p)).suggestName(s"halos_${spec.halos.indexOf(h)}_4")
+        val b = Module(new Block(s"${spec.tag}_${h.name}_halo", d, p)).suggestName(s"halos_${spec.halos.indexOf(h)}_4")
         s"halo:${h.name}" -> (d, p, b)
       }
     }.toMap
