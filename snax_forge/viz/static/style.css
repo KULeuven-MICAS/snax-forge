@@ -681,6 +681,7 @@ i.key.c-unit { background: var(--busy-bg); box-shadow: inset 0 0 0 2px var(--bus
 i.key.c-packer { background: color-mix(in srgb, var(--data) 10%, var(--panel)); box-shadow: inset 0 0 0 1.5px var(--data); }
 i.key.c-fold { background: var(--ink); clip-path: polygon(0 0, 100% 0, 75% 100%, 25% 100%); }
 i.key.c-link { background: var(--busy-bg); border: 2px dashed var(--busy); }
+i.key.c-group { background: color-mix(in srgb, var(--busy) 7%, var(--panel)); border: 1px dashed var(--muted); }
 i.key.c-fork { height: 0; border: none; border-top: 3px solid var(--busy); align-self: center; }
 i.key.c-mux { background: var(--muted); clip-path: polygon(0 0, 100% 0, 75% 100%, 25% 100%); opacity: 0.7; }
 i.key.c-portmux { background: var(--data); clip-path: polygon(0 0, 100% 0, 75% 100%, 25% 100%); opacity: 0.7; }
@@ -896,6 +897,7 @@ svg.dfg-edges text.c-title { font-size: 0.85rem; paint-order: stroke; stroke: va
 svg.dfg-edges text.c-title { pointer-events: visiblePainted; cursor: grab; }
 svg.dfg-edges rect.outline-hit { cursor: grab; }
 svg.dfg-edges g rect.outline-fill { fill: transparent; stroke: none; pointer-events: fill; cursor: grab; } /* an outline's inside: selects or drags it */
+svg.dfg-edges .group-box rect.outline-fill { fill: color-mix(in srgb, var(--busy) 7%, transparent); } /* a group's tint: its loops and hardware, whatever block they came from */
 .c-canvas.focus .c-box:not(.lit), .c-canvas.focus path.edge:not(.lit), .c-canvas.focus text.c-label:not(.lit) { opacity: 0.18; }
 .c-canvas.focus .c-box.sel, .c-canvas.focus path.edge.sel { opacity: 1; }
 .c-map.c-loop.c-folded { box-shadow: 4px 4px 0 -1px var(--panel), 4px 4px 0 0 var(--loop); }

@@ -9,7 +9,8 @@ its waits. A ``TaskList`` checks the structural rules when made, without a clust
 run a task: the DMA when the platform has an L2, every streamer, every accelerated instance on
 its own, every linked group), and also that an accelerator task's CSR writes fit: JOBS and every
 JOB_BEATS (c.py's ``job_writes``) at most 2^``acc_csr.job_width`` - 1, and its head firings, JOBS
-times every T of the group, below 2^32, SNAX-GVSoC's limit; a DMA task's ``size`` divides the
+times every T of the group, below 2^32, SNAX-GVSoC's limit; a fork's units fire alike and no
+join behind a fork waits for ever (``join_problem``); a DMA task's ``size`` divides the
 beat and is whole elements of the containers it moves. A ``TaskListError`` names what fails.
 """
 
@@ -426,10 +427,58 @@ def _check_widths(s: Configure, point: DesignPoint, units: list[str]) -> None:
         for r, depth in f.attrs.get("buffers", {}).items():
             if r.split(".")[0] in units:
                 _check_buffer(f, r, depth, units, found, by_unit, s.component, point)
+    mine = [k for k in links(point.graph) if k.attrs["to"] in units]
+    wrong = join_problem(
+        {u: found[u].latency for u in units},
+        [(k.attrs["from"], k.attrs["to"], k.attrs["depth"], k.attrs["container"]) for k in mine],
+        {
+            f.attrs["container"]: [r.split(".")[0] for r in f.attrs["readers"]]
+            for f in forks(point.graph)
+        },
+    )
+    if wrong:
+        raise ValueError(f"{s.component}: {wrong}")
     firings = max(by_unit[u]["n"] for u in units)
     if firings >= HEAD_FIRINGS:
         raise ValueError(f"{s.component}: a unit fires {firings} times, 2^32 or more "
                          "(SNAX-GVSoC counts a run's firings in 32 bits)")  # fmt: skip
+
+
+def join_problem(latency: Mapping[str, int], hops: list[tuple[str, str, int, str]],
+                 forked: Mapping[str, list[str]]) -> str | None:  # fmt: skip
+    """Why a group's joins never end, or None: units' ``latency``, links ``hops`` as (from, to,
+    depth, container), ``forked`` each fork's container to its units. A branch into a join
+    with no stage that holds a beat (every unit before it at latency 0, every link a wire, back
+    to a fork's unit) gives only in the cycle the fork's beat comes; beside a branch from the
+    same fork that holds one, the join waits for that one while the first holds the fork."""
+    # NB (D215): the zero branch's result is its giving firing, which waits for the join, so
+    # it holds its producer and the fork before the later branch's last firing
+    into: dict[str, list[tuple[str, str, int, str]]] = {}
+    for h in hops:
+        into.setdefault(h[1], []).append(h)
+    fork_of = {u: c for c, us in forked.items() for u in us}
+
+    def zero(u: str) -> bool:  # u gives in the cycle a fork's beat comes
+        if latency[u] > 0:
+            return False
+        if u in fork_of and not into.get(u):
+            return True
+        return bool(into.get(u)) and all(d == 0 and zero(a) for a, _, d, _ in into[u])
+
+    def reached(u: str) -> set[str]:  # the forks whose beats reach u
+        return ({fork_of[u]} if u in fork_of else set()).union(
+            *(reached(a) for a, _, _, _ in into.get(u, [])))  # fmt: skip
+
+    for j, ins in into.items():
+        fast = [h for h in ins if h[2] == 0 and zero(h[0])]
+        slow = [h for h in ins if h not in fast]
+        for f in fast:
+            late = [h for h in slow if reached(f[0]) & reached(h[0])]
+            if late:
+                return (f"{f[3]} reaches {j} in the cycle the fork's beat comes (every unit "
+                        f"before it at latency 0, its links wires) and {late[0][3]} later, so the "
+                        f"group never ends; link {f[3]} with a depth of 1")  # fmt: skip
+    return None
 
 
 def _check_buffer(fork: Any, reader: str, depth: int, units: list[str], found: Mapping[str, Any],

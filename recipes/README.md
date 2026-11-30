@@ -43,6 +43,7 @@ An id is the kernel, then words in this order, each from the lists below; a word
 | | `enc` | a group's units encapsulated as one accelerator |
 | | `link` | the halves in one group, half 1's result linked into half 2's held input (D197) |
 | | `fork` | both halves read A (gesummv's x) through one reader, in one group of two chains (`fork_read`, D189), or a buffered branch down one chain (D196) |
+| | `join` | both halves read x through one reader (`fork_read`, D189) and their sums are linked into one unit, a join of links (D215): one group, one chain into it |
 | Requant (the MLP) | (none) | each requant a unit of its own, a and z through L1 |
 | | `rqlink` | each requant linked behind its layer's fold in the layer's group, one lane |
 | Type | (none) | int64 |
@@ -113,6 +114,7 @@ The one-unit kernels take a word for their fold or scalar instead of a form: `tr
 | `blur_rows_v1` | image | `blur_rows_halo` | The row blur alone as one `simd` unit of W lanes over rows padded to whole words, reading Y once through a halo link that gives its three taps (`halo_read`, D206, D211): `gray_blur_threshold_v1`'s second unit. |
 | `gray_blur_threshold_v1` | image | `gray_blur_threshold_halo` | The image pipeline as four `simd` units through L1 (gray, row blur, column blur, threshold), each over its rows padded to whole words at W lanes. The row blur reads y once through a halo link that gives its three taps (`halo_read`, D206, D211); the column blur reads three aligned rows of x. |
 | `gray_blur_threshold_v2` | image | `gray_blur_threshold_halo_link` | I1's units in two groups: gray linked into the row blur's halo (`link y`, the halo's stream from gray, D211), and the column blur linked into the threshold (`link v`), each link D beats deep. Only x and T go through L1. |
+| `gesummv_v4` | gesummv | `gesummv_dot3_axpby_join_i8_o32` | `gesummv_v3_1` at `W_add` = 1 with both row sums linked into the axpby (a join, D215): one group, one chain into the axpby, no trip through L1. A link passes beats as they are, so the axpby takes one sum a row from each dot row: one lane. `D` = 1 buffers each sum, so the axpby sees one value a row; at `D` = 0 (wires) it switches on every partial sum (D216). |
 | `matvec_acc_v1` | matvec | `matvec_acc_dot1seed_enc` | `matvec_v1` with the fold starting from q (`fuse_seed`, D163), so no separate add: `mul` and `sum` encapsulated, the products through L1. |
 | `matvec_acc_v2` | matvec | `matvec_acc_dotserseed_enc` | `matvec_acc_v1` with a serial fold of one lane in place of the tree. |
 | `matvec_acc_v3` | matvec | `matvec_acc_dot2seed` | A seeded `dot_v2` on each row: `mul → link → sum` in one group, the fold starting from q[i]. mvt's half 1 in `mvt_v4` and `mvt_v5`. |

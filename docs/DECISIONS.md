@@ -7,7 +7,7 @@ Rules (D117):
 - An entry is a choice with a real alternative that someone may want to reverse: direction, ownership, the interfaces between components, the order of work. Implementation details live in the module's docstring and its tests.
 - An entry says what was decided, why, and where the detail lives, in a few short bullets; an edge case only when there is one. A change is written into the entry, not chained after it.
 - Entries merged into one keep all their numbers in its heading, so a cite of any of them still finds it. A number is never changed or reused; the text of a removed entry is in git history.
-- A new decision gets the next free number, under the area it belongs to. Next free number: **D212** (D204, D205 and D210 are taken on `ry/cost3`, D215 on by `ry/join1`).
+- A new decision gets the next free number, under the area it belongs to. Next free number: **D217** (D212–D214 left to E2E1's image pipeline).
 
 Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29–D45, D47–D50, D53, D54, D56, D58–D63, D65–D67, D69, D74, D76–D78, D80, D81, D83, D88–D97, D100, D101, D103, D104, D106, D107, D109, D110, D114, D115, D119, D124, D127, D128, D132, D133, D138–D141, D151, D156, D159, D160, D181.
 
@@ -203,7 +203,7 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 
 ### D112 · D145 · D146 · D148 — An accelerator is groups of linked units, described once
 
-- **Decided:** a bound graph nests accelerator ⊃ groups ⊃ units and links. A group is a stand-alone accelerator with its own START, JOBS (one per chain, D189), STATUS, BUSY_COUNTER and control unit, no ERROR CSR (an empty run still ends in a done); links of a depth (0 a wire, ≥ 1 a buffer of that many beats) join its units into chains, streamers on outer ports only. A unit fires JOBS · ∏ T over itself and the folds downstream. `link` merges groups, `encapsulate` puts groups in one accelerator. One `accelerator.json` feeds Emit, the catalogue check and SNAX-GVSoC. Links between accelerators are parked (open item 53).
+- **Decided:** a bound graph nests accelerator ⊃ groups ⊃ units and links. A group is a stand-alone accelerator with its own START, JOBS (one per chain, D189), STATUS, BUSY_COUNTER and control unit, no ERROR CSR (an empty run still ends in a done); links of a depth (0 a wire, ≥ 1 a buffer of that many beats) join its units into chains (a tree where a unit takes several links, D215), streamers on outer ports only. A unit fires JOBS · ∏ T over itself and the folds downstream. `link` merges groups, `encapsulate` puts groups in one accelerator. One `accelerator.json` feeds Emit, the catalogue check and SNAX-GVSoC. Links between accelerators are parked (open item 53).
 - **Why:** a composition is one accelerator with one register window and wrapper, groups run apart, and model and RTL cannot be configured apart.
 - **Where:** CONTRACTS, "SNAX-DFG" and "Accelerator RTL spec".
 
@@ -254,6 +254,12 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Decided:** `link` on a forked container buffers the branch to the one reader down a chain (atax's `Mac` behind vmul → vsum): a ring `LinkBuffer` of depth D, recorded on the fork node (`buffers`) and in `accelerator.json` (`fork_links`). A beat is taken when the other heads fire and the buffer has room; the reader pops one a firing. LOWER refuses D < T, the folds' T between the fork and the reader's held input (N/W for atax), which never ends; T ≤ D < T + L stalls, which the estimate shows. A push loads one entry of D. The branch joins its reader's chain to the fork's group, as a fork's direct reader does, so the state between `link A` and the link into that reader is a group of two chains.
 - **Why:** atax's one pass reads A once for t = A x and y = Aᵀ t, but row i's `Mac` firings need t[i], which comes T beats after row i's first beat; the buffer holds those beats instead of a second read. A depth beside the fork node keeps `fork_read` as it is (Ryan, 24 Nov).
 - **Where:** `sandbox/compose.py` (`link`), `lower/tasks.py`, `estimate/cycles.py`; CONTRACTS, "SNAX-DFG", "Accelerator RTL spec" and "Cost model"; snax-gvsoc's `snax/snax_group_rule.py`.
+
+### D215 — A unit fed by several links: a join
+
+- **Decided:** `link` takes a transient into a unit that already takes a link, on another of its inputs: the unit fires when every link offers a beat (a wire its producer's output, a buffer its oldest beat), and each producer gives one result a firing of it. A chain is then the units whose links lead to one sink, a tree: one JOBS at its sink, the group done when every sink is. A unit still gives to one link; a fork is of a read (D189). Branches into a join behind a fork must fire alike, which LOWER's fork check refuses otherwise; a branch that gives later (a longer latency, or a buffer, whose beat shows the cycle after its push) holds the other's result and so the fork, a cycle a result per cycle of the gap, which the estimate shows. It is not refused, but for one shape that never ends, which LOWER refuses: a branch that holds no beat (every unit from the fork to the join at latency 0, every link a wire) beside a later branch from the same fork. Its result is its giving firing, which waits for the join, so it holds the fork before the later branch's last firing; a buffer of depth 1 on its link into the join ends it.
+- **Why:** gesummv's two row sums went through L1 into an 8-lane axpby, 3.57 × XLS's area in E7; joined, the axpby takes one sum a row from each dot row at one lane, in the same group, without the round trip (`gesummv_v4`, its links buffers of depth 1 so the axpby sees one value a row, D216).
+- **Where:** `sandbox/compose.py` (`chains_problem`), `design/streamers.py` (`group_chains`), `gen/accelerator.py` (`Group.chains`, `gen.chain`), the Chisel `GroupRule`; CONTRACTS, "SNAX-DFG", "Recipe", "Task list" and "Accelerator RTL spec"; snax-gvsoc's `snax/snax_group_rule.py` and `snax_group.hpp`, and its group cases `join_*`.
 
 ### D206 — A halo link: one stream as a row's shifted windows
 
@@ -397,21 +403,45 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 
 ### D177 — The dynamic energy: the model's counts at the static prices
 
-- **Decided:** a run's dynamic energy is D167's six parts with SNAX-GVSoC's counts at the static prices (D154 · D172, D176), per window between counter snapshots (core 0's writes to CSR `0x7C5`, D135; the end). A unit costs firings × span, a link or packer its producer's pushes, a slicer its pops, control its group's busy cycles, a mover its requests by kind (D178), banks the grants, a copy its L1 accesses (D184); a refused request costs a granted one's. A pipelined run (D179) is its quiet build's one window, the program window (D202).
+- **Decided:** a run's dynamic energy is D167's six parts with SNAX-GVSoC's counts at the static prices (D154 · D172, D176), per window between counter snapshots (core 0's writes to CSR `0x7C5`, D135; the end). A unit costs firings × span, a link or packer its producer's pushes, a slicer its pops, control its group's busy cycles, a mover its requests by kind (D178), banks the grants, a copy its L1 accesses (D184); a refused request a fraction of a granted one's (D210). Amended by D204, D205, D210. A pipelined run (D179) is its quiet build's one window, the program window (D202).
 - **Why:** prices are full-rate granted requests, so static and dynamic differ only where the run differs from the graph; trends, not accuracy.
 - **Where:** CONTRACTS, "Cost model"; `estimate/dynamic.py`, `run/snapshots.py`, `flow/energy.py`.
 
 ### D184 — A copy is costed by its L1 accesses
 
-- **Decided:** a copy (D182) costs its L1 accesses and the DMA engine's bursts: a DMA beat is one access on its superbank's port, touching all its banks, so a one-element burst is 8 bank reads and 8 bank writes plus one read-only and one write-only crossbar access (D178), and the engine's $e_{burst}$ (106.40 pJ on nangate45, X102: the DMA's and the AXI's energy over a 4096-burst copy, less their idle floor), in the static estimate and in the dynamic energy (D177). The core's loads and stores stay uncosted. X95 measures the copy at gate level, X96 its 8 accesses each way a burst. Amends D167, D177 and D182.
+- **Decided:** a copy (D182) costs its L1 accesses and the DMA engine's bursts: a DMA beat is one access on its superbank's port, touching all its banks, so a one-element burst is 8 bank reads and 8 bank writes plus one read-only and one write-only crossbar access (D178), and the engine's $e_{burst}$ (106.40 pJ on nangate45, X102: the DMA's and the AXI's energy over a 4096-burst copy, less their idle floor), in the static estimate and in the dynamic energy (D177). The core's loads and stores stay uncosted. X95 measures the copy at gate level, X96 its 8 accesses each way a burst. Amends D167, D177 and D182; amended by D204 (no crossbar access, $e_{burst}$ the DMA alone, 78.08 pJ, X113).
 - **Why:** a copy's traffic is memory and interconnect accesses and the engine's own work, priced from existing tables.
 - **Where:** CONTRACTS, "Cost model"; `estimate/__init__.py` (`copy_bursts`), `estimate/dynamic.py`; snax-gvsoc's `snax_tcdm_xbar.cpp`.
 
+### D216 — A unit behind a wire from a fold pays each partial sum
+
+- **Decided:** the estimate prices a unit's comb once per change of its inputs, not once per firing (`switches`). A fold's output is its accumulator, which changes on every firing; a wire passes each change on, a buffer only its loads, and a unit at latency 0 passes its inputs' changes to its output. So a unit behind a wire from a fold that gives once per T firings pays its comb T times a firing. The packer behind such a unit and the fold's extra drive are not counted. A recipe that links a fold's result into a unit buffers it (`gesummv_v4` at `D` = 1, `dot_v6`, `matvec_v6`); the RTL keeps a wire a wire (gating it by its valid is open item 191).
+- **Why:** JOIN1 measured `gesummv_v4` over wires: PT put the axpby at 1,936 pJ against 282 pJ behind slicers (173 toggles per input net against 31), 6.8 × its price per firing, while the estimate called wires cheaper than buffers. With the rule the estimate gives 2.26 nJ.
+- **Where:** `estimate/cycles.py` (`_switches`), `estimate/cost.py` (`Block.switches`, `block_cost`); CONTRACTS, "Cost model".
+
 ### D201 — Leakage beside the dynamic energy, never in it
 
-- **Decided:** every part's leakage is looked up beside its area (banks from CACTI's itrs-lstp cells, X47 · X100; blocks, streamers and crossbar from their synthesis, X101), and everything placed leaks for the whole run, with no power gating. The estimate's `energy` and the paper's figures stay dynamic; its `leakage` lumps the six parts' over `total_cycles`, shown in the viewer behind a checkbox and in `design.md` with `--leakage`, for comparison. The energy run always reports, per window beside the unchanged dynamic energy, the six parts' leakage, the core's, the rest's and the fixed parts' idle floor (23.6 pJ a cycle). One clock, 10 ns, for illustration: leakage scales with the period.
+- **Decided:** every part's leakage is looked up beside its area (banks from CACTI's itrs-lstp cells, X47 · X100; blocks, streamers and crossbar from their synthesis, X101), and everything placed leaks for the whole run, with no power gating. The estimate's `energy` and the paper's figures stay dynamic; its `leakage` lumps the six parts' over `total_cycles`, shown in the viewer behind a checkbox and in `design.md` with `--leakage`, for comparison. The energy run always reports, per window beside the unchanged dynamic energy, the six parts' leakage, the core's and the rest's, and the core's and the rest's idle floor (18.79 pJ a cycle; the DMA's is in its part since D205). One clock, 10 ns, for illustration: leakage scales with the period.
 - **Why:** at 10 ns leakage outweighs the dynamic energy of small int8 designs and turns two of §C's picks to the pipelined forms (mvt, bicg), so it is shown, not folded in, until the gate-level runs say how far to trust it.
 - **Where:** CONTRACTS, "Cost model" and "The energy run"; `estimate/cost.py` (`leakage_nj`), `flow/energy.py` (`Background`).
+
+### D210 — A refused request costs a fraction of a granted one
+
+- **Decided:** in SNAX-GVSoC's energy run a refused request costs $r_s$ of a granted beat in the streamers and $r_x$ of a granted access in the crossbar, and nothing in the banks. Both are measured on the blocks alone (snax-forge-experiments X121): $r_s$ per mover, its reader's `r_refused` in `streamer.csv` (0.07–0.26 on nangate45, falling with FIFO depth and channels; `r_strm` 0.1505, their mean, where a table has none), $r_x$ = 0.0018 (the interconnect's refused requests against the same grants with none refused). `mvt_v4`'s contiguous and padded rows and `bicg_v2` int64 sequential against pipeline are the checks at gate level; R1's fit on the first gave 0.085 and 0 (X111). The static estimate stays conflict-free (D155). A stalled datapath's input changes stay unpriced (open item 137). Amends D177.
+- **Why:** priced as a grant, contiguous mvt came out 32 % above its padded twin against the netlist's 10 %; at gate level a refusal costs the stall cycle's clock, which D205's floor already pays.
+- **Where:** CONTRACTS, "Cost model"; `estimate/dynamic.py` (`price`, `Prices.r_movers`), `char/tables.py` (`Terms`, `streamer_refusal`).
+
+### D204 — The DMA's L2 ↔ L1 transfers are priced, a copy takes no crossbar access
+
+- **Decided:** a DMA beat between L2 and L1 costs the engine $e_{l2}$ (55.10 pJ, X112 · X122) and a write (load) or a read (store) on each bank of its superbank; in the energy run the banks' accesses beyond the movers' grants and the copies' beats are the transfers, in the static estimate the memory plan's (each L1 container with an L2 home, loaded if read, stored if written, in whole beats). A copy's beats take the DMA's port, not the crossbar, and the engine's $e_{burst}$ is the `dma` group alone (78.08 pJ, X113). Both go to the DMA part, the figures included; the program window is compared on every design. Amends D184.
+- **Why:** at gate level the transfers cost 7–16 nJ a program at int8 and about 57 nJ at int64, the model nothing; the copies' crossbar sits at its floor; the AXI's share is in the rest.
+- **Where:** CONTRACTS, "Cost model"; `estimate/__init__.py` (`transfers`, `parts`), `estimate/dynamic.py`.
+
+### D205 — The idle floor of the parts that stay clocked
+
+- **Decided:** the streamers (0.130 pJ a cycle per streamer and per channel), the crossbar (1.251 + 0.0596 pJ per input) and the DMA (3.358 pJ) pay their idle floor every cycle, in the dynamic energy: an energy-run window over its cycles, the static estimate over `total_cycles`; fitted on every cluster netlist's configuration window (28 of 32 netlists, 12 kernels) and checked by leaving each kernel out of the fit (X112 · X122). Neither an intercept for the streamers nor a price per short transfer is added: on the smallest designs each would move a total by under 3 % (X122). The datapath, control (at most 0.27 pJ a cycle together, clock-gated) and banks have none. The DMA's floor leaves the background (D201), which keeps the core's and the rest's. Amends D154 · D172 for those parts and D201.
+- **Why:** clock and idle logic are dynamic energy; without them the long forms came out 0.57–0.79 of the netlist and dynamic energy did not fall with cycles as at gate level.
+- **Where:** CONTRACTS, "Cost model"; `char/tables.py` (`Terms.floor`), `estimate/__init__.py` (`floor`), `estimate/dynamic.py`, `flow/energy.py` (`Background`).
 
 ## Viewers, reports and docs
 

@@ -3,10 +3,11 @@ package snax.forge.ctrl
 import org.scalatest.flatspec.AnyFlatSpec
 
 /** `GroupDesc` over edges: its topological order, head and owner, two chains on a fork with their outputs and chains,
-  * and the graphs it refuses with SnaxGroupRule's reasons (a fork or a join of links, a cycle, two chains no fork
-  * joins, a fork onto a unit a link feeds or of one unit) or snax_group.cpp's (a link on an outer input, two links on
-  * one input, an input left to a link that none feeds); atax's one group with its held link and fork link, and their
-  * refusals (a held link not a buffer into a bank, a fork link of depth 0, into its own fork or onto a fed input).
+  * gesummv's join (two links into one unit, a tree of one chain) with its firing counts, and the graphs it refuses with
+  * SnaxGroupRule's reasons (a fork of links, two links into one input, a cycle, two chains no fork joins, a fork onto a
+  * unit a link feeds or of one unit) or snax_group.cpp's (a link on an outer input, an input left to a link that none
+  * feeds); atax's one group with its held link and fork link, and their refusals (a held link not a buffer into a bank,
+  * a fork link of depth 0, into its own fork or onto a fed input).
   */
 class GroupDescSpec extends AnyFlatSpec {
 
@@ -36,6 +37,24 @@ class GroupDescSpec extends AnyFlatSpec {
     assert(d.chain == Seq(0, 0, 1))
   }
 
+  it should "give gesummv's join one chain, a tree into the axpby, its producers firing as its consumer counts" in {
+    // mul -> sum and mul_1 -> sum_1, both sums into axpby's a and b; mul.b and mul_1.b forked (x)
+    val units = Seq(
+      unit("mul", 2),
+      unit("sum", 0, Seq(0)),
+      unit("mul_1", 2),
+      unit("sum_1", 0, Seq(0)),
+      unit("axpby", 0, Seq(0, 1))
+    )
+    val links = Seq(Link(0, 1, 0, 0), Link(2, 3, 0, 0), Link(1, 4, 0, 0), Link(3, 4, 1, 1))
+    val d     = GroupDesc("g", units, links, Seq(Seq(0, 2)))
+    assert(d.order == Seq(0, 2, 1, 3, 4) && d.head == 0)
+    assert(d.outputs == Seq(4)           && d.output == 4       && d.chain == Seq(0, 0, 0, 0, 0))
+    assert(d.ins(4) == Seq(2, 3)         && d.outs(1) == Seq(2) && d.outs(3) == Seq(3))
+    // JOBS 3, each sum T 2: the axpby fires 3 times, each sum 3 times its T, each mul as its sum
+    assert(new GroupModel(units, links, Seq(Seq(0, 2))).firings(Seq(3L), Seq(1L, 2L, 1L, 2L, 1L)) == Seq(6, 6, 6, 6, 3))
+  }
+
   private def refused(
     units:     Seq[UnitDesc],
     links:     Seq[Link],
@@ -49,16 +68,16 @@ class GroupDescSpec extends AnyFlatSpec {
 
   private val three = Seq(unit("a", 1), unit("b", 0, Seq(0)), unit("c", 0, Seq(0)))
 
-  it should "refuse a fork, a join, a cycle and two chains" in {
+  it should "refuse a fork of links, two links into one input, a cycle and two chains" in {
     refused(
       three,
       Seq(Link(0, 1, 0, 0), Link(0, 2, 0, 0)),
-      "unit 0 has 2 out-edges (a fork): a chain has neither"
+      "unit 0 has 2 out-edges (a fork of links): a unit gives its results to one link"
     )
     refused(
       Seq(unit("a", 1), unit("b", 1), unit("c", 0, Seq(0, 1))),
-      Seq(Link(0, 2, 0, 0), Link(1, 2, 1, 0)),
-      "unit 2 has 2 in-edges (a join): a chain has neither"
+      Seq(Link(0, 2, 1, 0), Link(1, 2, 1, 1)),
+      "unit 2: two links into its input 1; each input has one"
     )
     refused(
       Seq(unit("a", 1, Seq(1)), unit("b", 0, Seq(0))),
@@ -80,18 +99,13 @@ class GroupDescSpec extends AnyFlatSpec {
     refused(wide, Seq(Link(0, 1, 0, 0)), "fork: unit 2 is not a chain's head of span 1", Seq(Seq(0, 2)))
   }
 
-  it should "refuse a link to no unit, on an outer input or on an input another link feeds, and an unfed input" in {
+  it should "refuse a link to no unit or on an outer input, and an unfed input" in {
     refused(three, Seq(Link(0, 3, 0, 0)), "link 0: no such unit, or a depth below 0")
     refused(three, Seq(Link(0, 1, 0, -1)), "link 0: no such unit, or a depth below 0")
     refused(
       Seq(unit("a", 1), unit("b", 1)),
       Seq(Link(0, 1, 0, 0)),
       "link 0: b's input 0 is not an input left to a link"
-    )
-    refused(
-      three,
-      Seq(Link(0, 1, 0, 0), Link(2, 1, 0, 0)),
-      "link 1: b's input 0 is not an input left to a link, or another link feeds it"
     )
     refused(Seq(unit("a", 1), unit("b", 0, Seq(0))), Nil, "b's input 0: no link feeds it")
   }
