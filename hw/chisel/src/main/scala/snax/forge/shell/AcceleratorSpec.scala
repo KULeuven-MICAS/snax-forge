@@ -68,6 +68,12 @@ object AcceleratorSpec {
     */
   case class ForkLinkSpec(name: String, to: (String, String), depth: Int)
 
+  /** A halo link: the beats reaching `taps.head` (from its reader, or a link) cut into windows for one unit's `taps`,
+    * in tap order (`HaloLink`, `<tag>_<name>`, `halos`, written only when there is one); the later taps are in no
+    * `inputs` and on no link.
+    */
+  case class HaloSpec(name: String, taps: Seq[(String, String)])
+
   case class UnitSpec(
     name:     String,
     brm:      String,
@@ -106,7 +112,8 @@ object AcceleratorSpec {
     csrs:      Seq[CsrSpec],
     units:     Seq[UnitSpec],
     links:     Seq[LinkSpec],
-    forkLinks: Seq[ForkLinkSpec] = Seq.empty
+    forkLinks: Seq[ForkLinkSpec] = Seq.empty,
+    halos:     Seq[HaloSpec]     = Seq.empty
   ) {
     private def own(n: String): CsrSpec = csrs.find(_.name == n).get
 
@@ -218,6 +225,9 @@ object AcceleratorSpec {
           },
           g.obj.get("fork_links").map(_.arr.toSeq).getOrElse(Seq.empty).map { l =>
             ForkLinkSpec(l("name").str, end(l("to").str), l("depth").num.toInt)
+          },
+          g.obj.get("halos").map(_.arr.toSeq).getOrElse(Seq.empty).map { h =>
+            HaloSpec(h("name").str, h("taps").arr.toSeq.map(t => end(t.str)))
           }
         )
       },
@@ -291,6 +301,13 @@ case class AcceleratorSpec(
   def units: Seq[AcceleratorSpec.UnitSpec] = groups.flatMap(_.units)
 
   def unit(name: String): AcceleratorSpec.UnitSpec = units.find(_.name == name).get
+
+  /** Every group's halos; a halo's H, the beats its link holds: ⌈(T − 1) / W⌉, W its first tap's lanes. */
+  lazy val halos:                        Seq[AcceleratorSpec.HaloSpec] = groups.flatMap(_.halos)
+  def held(h: AcceleratorSpec.HaloSpec): Int                           = {
+    val lanes = unit(h.taps.head._1).port(h.taps.head._2).lanes
+    (h.taps.size - 1 + lanes - 1) / lanes
+  }
 
   /** The forked ports a fork link feeds, through its buffer. */
   lazy val buffered: Set[(String, String)] = groups.flatMap(_.forkLinks.map(_.to)).toSet

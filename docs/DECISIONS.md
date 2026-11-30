@@ -259,7 +259,7 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 
 - **Decided:** a halo link gives one stream's beat to a unit's T inputs as windows shifted by 0 … T − 1 elements. It holds ⌈(T − 1)/W⌉ beats, the taps are wires, `load` is its one pin, and a run (START) gives beats in − H outputs (D211).
 - **Why:** a row's neighbours start mid-word and a packed stream starts on a word (D12 · D142), so three shifted streams cannot read them; a 3 × 3 window needs line buffers (open item 180).
-- **Where:** `datapath/HaloLink.scala`, SNAX-GVSoC's `SnaxHaloLink`; CONTRACTS, "Accelerator RTL spec".
+- **Where:** `datapath/HaloLink.scala`, its place and control in `shell/AccDatapath.scala` and `ctrl/GroupRule.scala`; SNAX-GVSoC's `SnaxHaloLink` and `SnaxGroupRule` (`snax/snax_group.hpp`, its twin `snax/snax_group_rule.py`); CONTRACTS, "Accelerator RTL spec".
 
 ### D211 — A halo takes one stream and flushes its last windows itself
 

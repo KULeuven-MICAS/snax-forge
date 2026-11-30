@@ -49,6 +49,12 @@ case class Link(from: Int, to: Int, toInput: Int, depth: Int, hold: Boolean = fa
   */
 case class ForkLink(fork: Int, to: Int, toInput: Int, depth: Int)
 
+/** A halo (SnaxGroupRule's Halo): unit `to`'s window taps cut from one stream by a halo link of `held` H beats, its
+  * first tap's: `input` the unit's outer input j (its reader's or its slicer's), None its one in-edge. Its later taps
+  * are no inputs of the rule's: the datapath wires them from the halo link.
+  */
+case class HaloDesc(to: Int, input: Option[Int], held: Int)
+
 /** A group's description: its units, the links between them and its forks, a graph (SnaxGroupRule's `configure()`). One
   * or more chains, each a path of links from a head to a sink, whose output is outer: a unit with two out-edges or two
   * in-edges (a fork or a join of links), a cycle and chains no fork joins are refused, with SnaxGroupRule's reasons. A
@@ -63,7 +69,8 @@ case class GroupDesc(
   units:     Seq[UnitDesc],
   links:     Seq[Link],
   forks:     Seq[Seq[Int]] = Nil,
-  forkLinks: Seq[ForkLink] = Nil
+  forkLinks: Seq[ForkLink] = Nil,
+  halos:     Seq[HaloDesc] = Nil
 ) {
   require(units.nonEmpty, s"group $name: no unit")
 
@@ -170,6 +177,37 @@ case class GroupDesc(
       s"group $name: fork link $i: unit ${e.to} is not after the fork's units in the chain"
     )
 
+  for (h <- halos) {
+    val what = s"group $name: halo on unit ${h.to}"
+    require(units.indices.contains(h.to), s"$what: no such unit")
+    val u    = units(h.to)
+    require(halos.count(_.to == h.to) == 1, s"$what: a second halo; a unit takes one")
+    require(h.held >= 1, s"$what: held ${h.held}; a halo link holds 1 beat or more")
+    require(
+      u.span == 1  && u.rows == 1,
+      s"$what: span ${u.span}, rows ${u.rows}; a halo's taps are wires read in its load's cycle, into a unit of " +
+        "span 1 and no bank"
+    )
+    h.input match {
+      case None    =>
+        require(
+          ins(h.to).nonEmpty && !links(ins(h.to).head).hold,
+          s"$what: fed by a link, but ${u.name} has no in-edge, or a held one"
+        )
+      case Some(j) =>
+        require(
+          0 <= j && j < u.inputs - (if (u.seeded) 1 else 0),
+          s"$what: input $j is not an outer input of its own (not its seed), nor its link"
+        )
+    }
+  }
+
+  /** Per unit its halo, if any. */
+  def haloOf(k: Int): Option[HaloDesc] = halos.find(_.to == k)
+
+  /** Whether link i feeds a halo's first tap. */
+  def haloEdge(i: Int): Boolean = halos.exists(h => h.input.isEmpty && ins(h.to) == Seq(i))
+
   /** Per unit the fork links into it, by index; whether a held link goes into it (its `take`). */
   val forkIns: Seq[Seq[Int]] = units.indices.map(k => forkLinks.indices.filter(forkLinks(_).to == k))
   val holding: Seq[Boolean]  = units.indices.map(k => ins(k).exists(links(_).hold))
@@ -229,6 +267,14 @@ class UnitEnables(span: Int, rows: Int = 1, carry: Boolean = false, held: Boolea
   val take    = Option.when(held)(Output(Bool()))
 }
 
+/** A halo's enables: `load` (`HaloLink`'s pin: a fill, steady or flush load) and `zero` (a flush load, its input zeros
+  * in the source's place).
+  */
+class HaloEnables extends Bundle {
+  val load = Output(Bool())
+  val zero = Output(Bool())
+}
+
 /** A buffer's enables (`LinkBuffer`'s pins) and its occupancy after the cycle. */
 class LinkEnables(depth: Int) extends Bundle {
   val load      = Output(Bool())
@@ -284,6 +330,13 @@ class LinkEnables(depth: Int) extends Bundle {
   * beats (`<head>_<to>_fork_occupancy`, `_wslot`, `_rslot`): loaded when the fork's units fire, popped by its
   * consumer's firing, which needs occupancy > 0; the fork is held, as when split, while the ring is full and its
   * consumer does not pop.
+  *
+  * A halo on unit k loads its `HaloLink` N + H times a run, N the unit's firings: load i fires the unit when i ≥ H and
+  * pops the source (the first tap's reader or link) when i < N, else `zero` gives the link zeros (the flush). Its fill
+  * loads (`<unit>_halo_fill`, to H) need the source's beat and no room, and do not fire the unit; a firing load is the
+  * firing, which needs the source's beat only while it has beats left. Whether it has is a count of the source's pops
+  * in the unit's own digits (`<unit>_halo_..._counter`, its jobs digit at JOBS: none left), never against N. A link
+  * source is popped by the load, so its producer counts its own results (it never borrows its consumer's test).
   */
 class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
   // NB (D153): a unit counts its results in nested counters, never against n_k; snax-gvsoc's SnaxGroupRule must
@@ -328,6 +381,7 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
     val units     = MixedVec(descs.indices.map(k => desc.enables(k)))
     val links     = MixedVec(desc.buffers.map(i => new LinkEnables(desc.links(i).depth)))
     val forkLinks = Option.when(desc.forkLinks.nonEmpty)(MixedVec(desc.forkLinks.map(f => new LinkEnables(f.depth))))
+    val halos     = Option.when(desc.halos.nonEmpty)(Vec(desc.halos.size, new HaloEnables))
     val busy      = Output(Bool())
     val done      = Output(Bool())
     val last      = Output(Bool())
@@ -370,8 +424,11 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
   /** The units after k, nearest first. */
   private def after(k: Int): Seq[Int] = succ(k).map(s => s +: after(s)).getOrElse(Nil)
 
-  /** Whether k borrows its consumer's test: at L 0 with a wire out. */
-  private def borrows(k: Int): Boolean = descs(k).latency == 0 && desc.outs(k).exists(links(_).depth == 0)
+  /** Whether k borrows its consumer's test: at L 0 with a wire out, not into a halo (whose load, not its unit's firing,
+    * takes k's result).
+    */
+  private def borrows(k: Int): Boolean =
+    descs(k).latency == 0 && desc.outs(k).exists(links(_).depth == 0) && !desc.outs(k).exists(desc.haloEdge)
 
   /** A counter of a T: ⌈log₂ T⌉ bits for a fixed T, job_width for one from a JOB_BEATS. */
   private def counter(t: Option[Int], name: String): UInt =
@@ -402,6 +459,34 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
     val row    = Option.when(u.rows > 1)(RegInit(0.U(log2Ceil(u.rows).W)).suggestName(s"${u.name}_row"))
   }
   private val st = descs.indices.map(new UnitState(_))
+
+  // Per halo: its fill count, and its source's pops counted in its unit's own digits (its d, a digit per later unit with
+  // T != 1, a jobs digit), so the source has beats left while the jobs digit is not JOBS
+  private class HaloState(val h: HaloDesc) {
+    val k       = h.to
+    val name    = descs(k).name
+    val fill    = RegInit(0.U(log2Ceil(h.held + 1).W)).suggestName(s"${name}_halo_fill")
+    val d       = descs(k).fixedT match {
+      case Some(1) => 0.U(1.W)
+      case t       => counter(t, s"${name}_halo_job_beats_counter")
+    }
+    val dInc    = d + 1.U
+    val digits  = after(k).filter(descs(_).fixedT != Some(1)).map { j =>
+      j -> counter(descs(j).fixedT, s"${name}_halo_${descs(j).name}_job_beats_counter")
+    }
+    val g       = RegInit(0.U(jobWidth.W)).suggestName(s"${name}_halo_jobs_counter")
+    val left    = WireDefault(g =/= jobsOf(k)).suggestName(s"${name}_halo_left")
+    val filling = WireDefault(fill =/= h.held.U).suggestName(s"${name}_halo_filling")
+  }
+  private val hs = desc.halos.map(new HaloState(_))
+
+  /** Unit k's halo's state, if it has one; its outer input j's when that is the halo's source. */
+  private def haloAt(k: Int): Option[HaloState] = hs.find(_.k == k)
+  private def source(k: Int, j: Int): Option[HaloState] = haloAt(k).filter(_.h.input.contains(j))
+
+  /** Outer input j of unit k's valid as the firing needs it: a halo's source only while it has beats left. */
+  private def valid(k: Int, j: Int): Bool =
+    source(k, j).map(x => io.in(k)(j).valid || !x.left).getOrElse(io.in(k)(j).valid)
 
   /** Unit k's `first`: its job's first beat (d = 0), a bank's each row's (d < ROWS). */
   private def first(k: Int): Bool = if (descs(k).rows > 1) st(k).d < rowsOf(k) else st(k).d === 0.U
@@ -445,34 +530,49 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
   private class Pass(held: Option[Int => Bool], tag: String) {
     // step()'s forward pass, in topological order: what each unit offers whatever its room
     val inputs, avail, wants, wouldFire, gives, head, offer = Array.fill(n)(WireDefault(false.B))
+    val fills                                               = Array.fill(hs.size)(WireDefault(false.B))
+    hs.zip(fills).foreach { case (x, f) => f.suggestName(s"${x.name}${tag}_halo_fill_load") }
+
+    /** In-edge i's beat: a wire's producer's offer, a buffer's occupancy (a held link's beat kept off its row's first).
+      */
+    def beat(i: Int): Bool =
+      if (links(i).depth == 0) offer(links(i).from)
+      else if (links(i).hold) occupancy(i) =/= 0.U || st(links(i).to).row.get =/= 0.U
+      else occupancy(i) =/= 0.U
     for (k <- desc.order) {
       val u = descs(k)
       val s = st(k)
-      inputs(k)    := (if (u.hold.nonEmpty && !u.seeded) // NB (D190): a held input's beat only on a row's first firing
+      inputs(k) := (if (u.hold.nonEmpty && !u.seeded) // NB (D190): a held input's beat only on a row's first firing
                       io.in(k).zipWithIndex.map { case (p, j) => p.valid || heldOff(k, j) }.reduce(_ && _)
-                    else if (!u.seeded) io.in(k).map(_.valid).foldLeft(true.B)(_ && _)
+                    else if (!u.seeded) io.in(k).indices.map(valid(k, _)).foldLeft(true.B)(_ && _)
                     else if (u.rows == 1) // the seed only on the job's first beat
-                      io.in(k).init.map(_.valid).foldLeft(true.B)(_ && _) && (s.d =/= 0.U || io.in(k).last.valid)
+                      io.in(k).indices.init.map(valid(k, _)).foldLeft(true.B)(_ && _) &&
+                      (s.d =/= 0.U || io.in(k).last.valid)
                     else                  // NB (D194): a seeded bank's seed on each of its job's first ROWS beats
                       io.in(k)
                         .init
                         .zipWithIndex
                         .map { case (p, j) => p.valid || heldOff(k, j) }
-                        .foldLeft(true.B)(_ && _)                         &&
+                        .foldLeft(true.B)(_ && _)                                     &&
                       (!first(k) || io.in(k).last.valid))
       // NB (D197): a held link's beat is needed only on a row's first firing; a fork link's while its ring holds one
-      avail(k)     := desc
+      avail(k)  := desc
         .forkIns(k)
         .foldLeft(desc.ins(k).foldLeft(inputs(k)) { (a, i) =>
-          a && (if (links(i).depth == 0) offer(links(i).from)
-                else if (links(i).hold) occupancy(i) =/= 0.U || s.row.get =/= 0.U
-                else occupancy(i) =/= 0.U)
+          a && (if (desc.haloEdge(i)) beat(i) || !haloAt(k).get.left // NB (D211): none needed in the flush
+                else beat(i))
         })((a, i) => a && forkOccupancy(i) =/= 0.U)
-      wants(k)     := held.fold(busy && left(k) && s.gap === 0.U)(h => busy && left(k) && s.gap === 0.U && !h(k))
-      wouldFire(k) := wants(k)     && avail(k) && (if (u.span == 1) true.B else s.lane === (u.span - 1).U)
-      gives(k)     := wouldFire(k) && (if (u.rows > 1) (s.d +& rowsOf(k)) >= tOf(k) else last(k, s.d, s.dInc))
-      head(k)      := (if (u.latency > 0) s.v(u.latency - 1) else false.B)
-      offer(k)     := (if (u.latency > 0) head(k) else gives(k))
+      def want = held.fold(busy && left(k) && s.gap === 0.U)(h => busy && left(k) && s.gap === 0.U && !h(k))
+      wants(k) := haloAt(k).fold(want)(x => want && !x.filling) // a filling halo's unit does not fire
+      // NB (D211): a fill load takes the source's beat (none once it has no beats left) and needs no room
+      for (x <- haloAt(k)) {
+        val there = x.h.input.map(io.in(k)(_).valid).getOrElse(beat(desc.ins(k).head))
+        fills(hs.indexOf(x)) := busy && x.filling && (there || !x.left)
+      }
+      wouldFire(k) := wants(k) && avail(k) && (if (u.span == 1) true.B else s.lane === (u.span - 1).U)
+      gives(k) := wouldFire(k) && (if (u.rows > 1) (s.d +& rowsOf(k)) >= tOf(k) else last(k, s.d, s.dInc))
+      head(k)  := (if (u.latency > 0) s.v(u.latency - 1) else false.B)
+      offer(k) := (if (u.latency > 0) head(k) else gives(k))
       Seq(avail(k) -> "avail", wants(k) -> "wants", gives(k) -> "gives", offer(k) -> "offer").foreach { case (b, w) =>
         b.suggestName(s"${u.name}${tag}_$w")
       }
@@ -484,11 +584,22 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
 
     /** Whether unit k takes its held link's beat: it fires at row 0. */
     def taken(k: Int): Bool = fire(k) && st(k).row.get === 0.U
+
+    /** Halo x's load (a fill load or its unit's firing) and its source's pop (a load while the source has beats left).
+      */
+    def load(x: Int): Bool = fills(x) || fire(hs(x).k)
+    def pop(x:  Int): Bool = load(x) && hs(x).left
+
+    /** Link i's beat taken: its consumer's firing, a held link's take, a halo's pop. */
+    def consumed(i: Int): Bool = {
+      val e = links(i)
+      if (e.hold) taken(e.to) else if (desc.haloEdge(i)) pop(hs.indexWhere(_.k == e.to)) else fire(e.to)
+    }
     for (k <- desc.order.reverse) {
       val u    = descs(k)
       val take = desc.outs(k).map { i =>
         val e = links(i)
-        if (e.depth == 0) fire(e.to) else occupancy(i) < e.depth.U || (if (e.hold) taken(e.to) else fire(e.to))
+        if (e.depth == 0) consumed(i) else occupancy(i) < e.depth.U || consumed(i)
       }
       room(k) := take.foldLeft(if (outputs.contains(k)) outPort(outputs.indexOf(k)).ready else true.B)(_ && _)
       frozen(k) := (if (u.latency > 0) head(k) else gives(k)) && !room(k)
@@ -524,7 +635,8 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
   for {
     k      <- 0 until n
     (p, j) <- io.in(k).zipWithIndex
-  } p.ready := (if (descs(k).seeded && j == descs(k).inputs - 1 && descs(k).rows > 1) fire(k) && first(k)
+  } p.ready := (if (source(k, j).nonEmpty) pass.pop(hs.indexOf(source(k, j).get)) // NB (D211): the halo's pop
+                else if (descs(k).seeded && j == descs(k).inputs - 1 && descs(k).rows > 1) fire(k) && first(k)
                 else if (descs(k).seeded && j == descs(k).inputs - 1) fire(k) && st(k).d === 0.U
                 else if (descs(k).hold.contains(j)) fire(k) && !heldOff(k, j)
                 else fire(k))
@@ -552,15 +664,23 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
     for (t <- e.take) t    := WireDefault(pass.taken(k)).suggestName(s"${descs(k).name}_take")
   }
 
-  /** A buffer's take: its consumer's firing, a held link's on a row's first. */
-  private def pop(l: Link): Bool = if (l.hold) pass.taken(l.to) else fire(l.to)
+  /** A buffer's take: its consumer's firing, a held link's on a row's first, a halo's pop. */
+  private def pop(i: Int): Bool = pass.consumed(i)
   for ((i, b) <- desc.buffers.zipWithIndex) {
     val e = io.links(b)
     val l = links(i)
     e.load      := give(l.from)
     e.wslot     := (if (l.depth > 1) wslot(i) else 0.U)
     e.rslot     := (if (l.depth > 1) rslot(i) else 0.U)
-    e.occupancy := occupancy(i) + give(l.from) - pop(l)
+    e.occupancy := occupancy(i) + give(l.from) - pop(i)
+  }
+  // A halo's: its load and, in the flush, zeros in its source's place
+  for {
+    ports     <- io.halos
+    x         <- hs.indices
+  } {
+    ports(x).load := pass.load(x)
+    ports(x).zero := pass.load(x) && !hs(x).left
   }
   // A fork link's: a load each beat its fork takes (its first unit fires), a take its consumer's firing
   for {
@@ -575,8 +695,12 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
   }
 
   // The class, judged at the sinks (step()'s busy and waits, then its cls)
-  private val isBusy = (0 until n).map(k => !frozen(k) && (fire(k) || read(k) || st(k).gap =/= 0.U)).reduce(_ || _)
-  private val waits  = (0 until n).map(k => !frozen(k) && wants(k) && !inputs(k)).reduce(_ || _)
+  // NB (D211): a fill load is busy; a fill waiting on its reader (its source with beats left) is stall_in
+  private val isBusy = ((0 until n).map(k => !frozen(k) && (fire(k) || read(k) || st(k).gap =/= 0.U)) ++
+    pass.fills).reduce(_ || _)
+  private val waits  = ((0 until n).map(k => !frozen(k) && wants(k) && !inputs(k)) ++
+    hs.collect { case x if x.h.input.nonEmpty => busy && x.filling && x.left && !io.in(x.k)(x.h.input.get).valid })
+    .reduce(_ || _)
   io.cls := Mux(outputs.map(frozen(_)).reduce(_ || _), 2.U, Mux(isBusy, 0.U, Mux(waits, 1.U, 3.U)))
 
   // The sink's R-th push ends the run (the done formula above): then every unit has fired its n, nothing is in flight
@@ -632,7 +756,7 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
   }
   for (i      <- desc.buffers) {
     val Link(from, _, _, d, _) = links(i)
-    val take                   = pop(links(i))
+    val take                   = pop(i)
     when(give(from)) { wslot(i) := (if (d > 1) Mux(wslot(i) === (d - 1).U, 0.U, wslot(i) + 1.U) else 0.U) }
     when(take) { rslot(i) := (if (d > 1) Mux(rslot(i) === (d - 1).U, 0.U, rslot(i) + 1.U) else 0.U) }
     occupancy(i) := occupancy(i) + give(from) - take
@@ -653,8 +777,29 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
       s.lane                         := 0.U
       s.row.foreach(_ := 0.U)
     }
+    for (x <- hs) {
+      x.fill                                := 0.U
+      if (descs(x.k).fixedT != Some(1)) x.d := 0.U
+      x.digits.foreach(_._2 := 0.U)
+      x.g                                   := 0.U
+    }
   }.otherwise {
-    for (k <- 0 until n) when(fire(k)) {
+    // A halo's fill loads count to H; its source's pops step its digits as its unit's firings step the unit's
+    for ((x, i) <- hs.zipWithIndex) {
+      when(pass.fills(i)) { x.fill := x.fill + 1.U }
+      when(pass.pop(i)) {
+        val wrap = if (descs(x.k).fixedT == Some(1)) true.B else last(x.k, x.d, x.dInc)
+        if (descs(x.k).fixedT != Some(1)) x.d := Mux(wrap, 0.U, x.dInc)
+        val carry = x.digits.foldLeft(wrap) { case (in, (j, digit)) =>
+          val inc = if (heldInto(j)) digit +& rowsOf(j) else digit + 1.U
+          val end = if (heldInto(j)) inc === tOf(j) else last(j, digit, inc)
+          when(in) { digit := Mux(end, 0.U, inc) }
+          in && end
+        }
+        when(carry) { x.g := x.g + 1.U }
+      }
+    }
+    for (k      <- 0 until n) when(fire(k)) {
       val s = st(k)
       if (descs(k).rows > 1) { // NB (D191): a bank gives on its job's last ROWS firings and counts its jobs
         val wrap = last(k, s.d, s.dInc)

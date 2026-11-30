@@ -131,4 +131,23 @@ class GroupDescSpec extends AnyFlatSpec {
       Seq(ForkLink(0, 2, 1, 4))
     )
   }
+
+  it should "take a halo on a reader or a link, and refuse one on no unit, a second, H 0, span 2, a bank or no source" in {
+    def halo(units: Seq[UnitDesc], links: Seq[Link], hs: HaloDesc*) = GroupDesc("g", units, links, halos = hs)
+    def no(units: Seq[UnitDesc], links: Seq[Link], why: String, hs: HaloDesc*) = {
+      val e = intercept[IllegalArgumentException](halo(units, links, hs: _*))
+      assert(e.getMessage.contains(why), e.getMessage)
+    }
+    val blur                                                                   = unit("blur", 2)
+    val linked = Seq(unit("gray", 1), unit("blur", 0, Seq(0)))
+    assert(halo(Seq(blur), Nil, HaloDesc(0, Some(1), 2)).haloOf(0).contains(HaloDesc(0, Some(1), 2)))
+    val d      = halo(linked, Seq(Link(0, 1, 0, 0)), HaloDesc(1, None, 1))
+    assert(d.haloEdge(0) && d.haloOf(0).isEmpty)
+    no(Seq(blur), Nil, "halo on unit 3: no such unit", HaloDesc(3, Some(0), 1))
+    no(Seq(blur), Nil, "a second halo; a unit takes one", HaloDesc(0, Some(0), 1), HaloDesc(0, Some(1), 1))
+    no(Seq(blur), Nil, "held 0; a halo link holds 1 beat or more", HaloDesc(0, Some(0), 0))
+    no(Seq(blur.copy(span = 2)), Nil, "into a unit of span 1 and no bank", HaloDesc(0, Some(0), 1))
+    no(Seq(blur), Nil, "input 2 is not an outer input of its own", HaloDesc(0, Some(2), 1))
+    no(Seq(blur), Nil, "fed by a link, but blur has no in-edge", HaloDesc(0, None, 1))
+  }
 }

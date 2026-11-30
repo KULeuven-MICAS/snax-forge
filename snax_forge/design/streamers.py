@@ -310,8 +310,8 @@ def halo_of(graph: Graph, port: str) -> Node | None:
 
 def halo_held(taps: int, lanes: int) -> int:
     """H, the beats a halo of ``taps`` windows over beats of ``lanes`` elements holds:
-    ceil((taps - 1) / lanes). Its stream gives H beats a run more than its unit fires; the
-    first H only fill (SNAX-GVSoC's ``snax_cfg.halo_held``)."""
+    ceil((taps - 1) / lanes). Its link loads H times a run more than its unit fires: H fill
+    loads first, H flush loads of zeros last (SNAX-GVSoC's ``snax_cfg.halo_held``)."""
     return -(-(taps - 1) // lanes)
 
 

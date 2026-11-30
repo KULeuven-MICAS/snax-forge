@@ -23,7 +23,7 @@ class GroupSettings(val open: Int, bits: Int = 32, val chains: Int = 1, banks: S
 
 /** A group control unit's ports (`GroupCtrl`): its start, a bare strobe, and its settings, the csr's wires; busy, its
   * done pulse and pin; its outer handshakes (with several chains, `out` and `last` the first sink's, `rest` and `lasts`
-  * the others'); each unit's and buffer's enables, and each fork link's; the cycle's class.
+  * the others'); each unit's and buffer's enables, and each fork link's and halo's; the cycle's class.
   */
 class GroupCtrlIO(desc: GroupDesc, jobWidth: Int = 32) extends Bundle {
   private val outs = desc.outputs.size
@@ -35,6 +35,7 @@ class GroupCtrlIO(desc: GroupDesc, jobWidth: Int = 32) extends Bundle {
   val units        = MixedVec(desc.units.indices.map(desc.enables))
   val links        = MixedVec(desc.buffers.map(i => new LinkEnables(desc.links(i).depth)))
   val forkLinks    = Option.when(desc.forkLinks.nonEmpty)(MixedVec(desc.forkLinks.map(f => new LinkEnables(f.depth))))
+  val halos        = Option.when(desc.halos.nonEmpty)(Vec(desc.halos.size, new HaloEnables))
   val busy         = Output(Bool())
   val pulse        = Output(Bool())
   val done         = Output(Bool())
@@ -110,6 +111,10 @@ class GroupCtrl(val desc: GroupDesc, tag: String, jobWidth: Int = 32) extends Mo
   for {
     r <- rule.io.forkLinks
     p <- io.forkLinks
+  } p := r
+  for {
+    r <- rule.io.halos
+    p <- io.halos
   } p     := r
   io.cls  := rule.io.cls
   io.last := rule.io.last

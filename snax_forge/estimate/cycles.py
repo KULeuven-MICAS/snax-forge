@@ -3,8 +3,8 @@
 ``groups(graph)`` gives a ``GroupEstimate`` per group (the units of one ``group``, else of one
 instance, and its links) with the fields CONTRACTS lists; ``cost`` is set later by
 ``estimate``. ``group_cycles`` steps snax-gvsoc's group rule with every outer input valid and the
-outer output ready, a sliced input through its slicer (one cycle a run), the one place
-this is done (gen/rtl.py's ``group_counter`` calls it);
+outer output ready, a sliced input through its slicer (one cycle a run), a halo's fill and
+flush its rule's (H cycles a run), the one place this is done (gen/rtl.py's ``group_counter`` calls it);
 ``group_rule`` loads ``snax/snax_group_rule.py`` from the submodule once, and without it
 ``estimate.submodule`` names the fix. A unit's L, II and span are its implementation's timing
 at its params, its firings and named rates SNAX-LOWER's (``unit_firings``), JOBS and each T what
@@ -78,13 +78,15 @@ def group_rule() -> ModuleType:
 def group_cycles(units: list[dict[str, Any]], links: list[dict[str, Any]],
                  owner: str | list[str], jobs: int | list[int], ts: list[int],
                  forks: list[list[tuple[str, int]]] | None = None,
-                 fork_links: list[dict[str, Any]] | None = None) -> int | None:  # fmt: skip
+                 fork_links: list[dict[str, Any]] | None = None,
+                 halos: list[dict[str, Any]] | None = None) -> int | None:  # fmt: skip
     """The busy cycles of one run of a group, E - s: the group rule (``units`` with ``name``,
     ``L``, ``ii``, ``span`` and ``inputs``, its outer inputs, and optionally ``d_in``, their pops
     per word in port order, absent all 1; ``links`` ``{from, to, to_input, depth}``; ``owner``
     the unit with the outer output, or with several chains each sink in unit order, ``jobs``
     then one per chain, ``forks`` each ``(unit, outer input)`` one reader feeds, and
-    ``fork_links`` a fork's buffered branches ``{fork, to, to_input, depth}``)
+    ``fork_links`` a fork's buffered branches ``{fork, to, to_input, depth}``, ``halos`` each
+    ``{to, input, held}``, the unit's outer input or ``"link"`` feeding its first tap and H)
     stepped with every input valid and every output ready, JOBS ``jobs`` and each unit's T
     ``ts``; 0 for the empty run (a JOBS or a T 0), None for a run that does not end."""
     several = not isinstance(jobs, int)
@@ -94,7 +96,12 @@ def group_cycles(units: list[dict[str, Any]], links: list[dict[str, Any]],
     if fork_links and "fork_links" not in inspect.signature(mod.GroupRule).parameters:
         raise EstimateError("estimate.submodule", "the submodule's group rule has no buffered "
                             "fork branches: update gvsoc/snax-gvsoc (git submodule update)")  # fmt: skip
-    rule = mod.GroupRule(units, links, owner, forks or (), *([fork_links] if fork_links else []))
+    if halos and "halos" not in inspect.signature(mod.GroupRule).parameters:
+        raise EstimateError("estimate.submodule", "the submodule's group rule has no halo: "
+                            "update gvsoc/snax-gvsoc (git submodule update)")  # fmt: skip
+    rule = mod.GroupRule(
+        units, links, owner, forks or (), fork_links or (), *([halos] if halos else [])
+    )
     n = rule.firings_per_run(jobs, ts)
     d_in = [1] * rule.n_valid
     for u, places in zip(units, rule.place, strict=True):
@@ -104,6 +111,20 @@ def group_cycles(units: list[dict[str, Any]], links: list[dict[str, Any]],
     bound = sum(n) * max(u["ii"] * u["span"] for u in units) + sum(u["L"] for u in units) + 16
     _, end = rule.run(jobs, ts, lambda c: [True] * len(d_in), ready, bound, 1, d_in)
     return end
+
+
+def _rule_halos(cut: list[Node], insts: dict[str, Any], fed: set[str], linked: set[str],
+                ) -> list[dict[str, Any]]:  # fmt: skip
+    """The group's halos as the group rule takes them: per halo its unit, the place of its first
+    tap among the unit's outer inputs (its ``in`` ports nothing in ``fed`` feeds), or
+    ``"link"`` when a link feeds it (``linked``), and H."""
+    out = []
+    for h in cut:
+        u, first = h.attrs["instance"], h.attrs["ports"][0]
+        outer = [q for q in _ins(insts[u]) if f"{u}.{q}" not in fed]
+        out.append({"to": u, "input": "link" if f"{u}.{first}" in linked else outer.index(first),
+                    "held": halo_held(len(h.attrs["ports"]), h.attrs["lanes"])})  # fmt: skip
+    return out
 
 
 def buffered(graph: Graph, members: list[str]) -> dict[str, tuple[Node, int]]:
@@ -391,9 +412,7 @@ def group_blocks(graph: Graph, job_width: int = 32,
         fed = {to for _, _, to in ends} | set(branches) | set(halo_taps(graph))
         taken = {frm for _, frm, _ in ends}
         slicers = _slicers(graph, insts, members, ends)
-        # NB (D211): a halo's unit fires after its link's first H beats of a run, and its last H
-        # windows come from H beats the link flushes after its source's last
-        fill = sum(halo_held(len(h.attrs["ports"]), h.attrs["lanes"]) for h in cut)
+        held = sum(halo_held(len(h.attrs["ports"]), h.attrs["lanes"]) for h in cut)
         rule_units = [{"name": u, "L": insts[u].latency, "ii": insts[u].initiation_interval,
                        "span": insts[u].span,
                        "inputs": sum(f"{u}.{p}" not in fed for p in _ins(insts[u])),
@@ -412,6 +431,7 @@ def group_blocks(graph: Graph, job_width: int = 32,
         owner: str | list[str] = owners[0] if len(owners) == 1 else owners
         chains = group_chains(graph, members) if len(owners) > 1 else None
         rule_fork, fork_links = rule_forks(graph, members, insts, fed)
+        rule_halos = _rule_halos(cut, insts, fed, {to for _, _, to in ends})
         tasks = (  # a linked group once per run (several when nests share it)
             runs[name] if len(members) > 1 else [{members[0]: n} for n in nodes[members[0]]]
         )
@@ -425,11 +445,11 @@ def group_blocks(graph: Graph, job_width: int = 32,
             all_jobs = [v for _, k, v in writes if k.startswith("JOBS")]
             jobs: int | list[int] = all_jobs[0] if chains is None else all_jobs
             ts = [values[u][r] if (r := fold_rate(insts[u])) else 1 for u in members]
-            end = group_cycles(rule_units, rule_links, owner, jobs, ts, rule_fork, fork_links)
+            end = group_cycles(rule_units, rule_links, owner, jobs, ts, rule_fork, fork_links,
+                               rule_halos)  # fmt: skip
             if end is None:
                 raise EstimateError("estimate.counter", f"group {name}: the group rule does not "
                                     "end")  # fmt: skip
-            end += fill
             cycles += end
             run_cycles.append(([n.id for n in task.values()], end))
             for u in task:
@@ -440,7 +460,7 @@ def group_blocks(graph: Graph, job_width: int = 32,
             bottleneck += max(values[u]["n"] * max(insts[u].initiation_interval, insts[u].span)
                               for u in task)  # fmt: skip
         ramp = sum(insts[u].latency + insts[u].span - 1 for u in members)
-        ramp += sum(k.attrs["depth"] >= 1 for k, _, _ in ends) + len(fork_links) + fill
+        ramp += sum(k.attrs["depth"] >= 1 for k, _, _ in ends) + len(fork_links) + held
         ramp *= len(tasks)  # each run fills the group's pipeline again
         inputs = sum(u["inputs"] for u in rule_units)
         units, bufs, bits = _datapath_blocks(graph, insts, members, ends, firings, gives, branches,
@@ -451,7 +471,8 @@ def group_blocks(graph: Graph, job_width: int = 32,
                           ctrl_bits=ctrl_bits(rule_units, rule_links, owner,
                                               _fixed_ts(graph, insts, members), job_width,
                                               [{"from": rule_fork[e["fork"]][0][0], "to": e["to"],
-                                                "depth": e["depth"]} for e in fork_links]))  # fmt: skip
+                                                "depth": e["depth"]} for e in fork_links],
+                                              rule_halos))  # fmt: skip
         g.run_cycles = run_cycles
         out.append((g, units, bufs))
     return out

@@ -3,7 +3,7 @@ package snax.forge.shell
 import chisel3._
 import chisel3.util.MixedVec
 
-import snax.forge.ctrl.{ForkLink, GroupCtrl, GroupCtrlIO, GroupDesc, Link, UnitDesc}
+import snax.forge.ctrl.{ForkLink, GroupCtrl, GroupCtrlIO, GroupDesc, HaloDesc, Link, UnitDesc}
 
 /** `<tag>_ctrl`: the groups' control units (`GroupCtrl`, `<tag>_<group>_ctrl`), one per group of `accelerator.json`,
   * each generated from its group's description (`AccCtrl.desc`). Per group from `<tag>_csr` its start, a bare strobe,
@@ -34,11 +34,13 @@ object AccCtrl {
     * its inputs no outer port takes, its bank's rows, its held inputs and whether its seed is carried; per link its
     * ends by unit index, the `to` port's position among its unit's inputs (in port order), its depth and whether it is
     * held (into a held port); per fork of the group its units by index (a fork link's port's not among them), and per
-    * fork link its fork, its port's unit and position, its depth.
+    * fork link its fork, its port's unit and position, its depth; per halo its unit, its first tap's place among the
+    * unit's outer inputs (None when a link feeds it) and its H, its later taps no input of the unit's description.
     */
   def desc(spec: AcceleratorSpec, g: AcceleratorSpec.GroupSpec): GroupDesc = {
     def at(unit: String) = g.units.indexWhere(_.name == unit)
     val forks = spec.forks.filter(_.exists(p => at(p._1) >= 0))
+    val taps  = g.halos.flatMap(_.taps.tail).toSet // windows of the first tap's beats: no input of the rule's
     GroupDesc(
       g.name,
       g.units.map { u =>
@@ -50,7 +52,7 @@ object AccCtrl {
           u.span,
           outer.size,
           u.fixedT,
-          u.inPorts.indices.filterNot(j => outer.contains(u.inPorts(j))),
+          u.inPorts.indices.filterNot(j => outer.contains(u.inPorts(j)) || taps(u.name -> u.inPorts(j))),
           outer.lastOption.contains("seed"), // a fold's seed, its last outer input
           u.rows,
           outer.indices.filter(j => u.port(outer(j)).hold),
@@ -66,6 +68,10 @@ object AccCtrl {
       g.forkLinks.map { f =>
         val to = at(f.to._1)
         ForkLink(forks.indexWhere(_.contains(f.to)), to, g.units(to).inPorts.indexOf(f.to._2), f.depth)
+      },
+      g.halos.map { h =>
+        val (u, p) = h.taps.head
+        HaloDesc(at(u), Some(spec.ins(u).map(_._2).indexOf(p)).filter(_ >= 0), spec.held(h))
       }
     )
   }

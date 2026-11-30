@@ -745,7 +745,7 @@ The header names a CSR `<ACC>_<RW|RO>_[<GROUP>_][<UNIT>_]<NAME>` (`Accelerator.d
 | `LaneAccumulate(inType, outType, lanes)` | per lane s ← first ? a : s + a | 1 | `fire`, `first` | `lanes * width(outType)` |
 | `SerialAccumulate(inType, outType, lanes, seed)` | lane k in cycle k, acc ← (first ∧ k = 0) ? x_k : acc + x_k; span = lanes | 1 | `read`, `lane`, `first` | `width(outType)` |
 | `LinkBuffer(depth, lanes, dtype)` | D beats, depth ≥ 1 | 1 | `load`, `wslot`, `rslot` | `depth * lanes * width(dtype)` |
-| `HaloLink(taps, lanes, dtype)` | one stream as T ≥ 2 windows (D206): H = ⌈(T − 1)/W⌉ beats held; with e the held beats' elements, oldest first, then `in`'s, `taps` (T beats of W lanes) tap t lane l = e_(l+t), wires read in `in`'s cycle; on `load` the held beats shift by one, `in` the newest; a job's first H beats only fill (the control's count), so beats in − H outputs; filled from a link by `link.taps`, `link.lanes`, `link.dtype` | 0 | `load` | `(taps + lanes - 2) // lanes * lanes * width(dtype)` |
+| `HaloLink(taps, lanes, dtype)` | one stream as T ≥ 2 windows (D206): H = ⌈(T − 1)/W⌉ beats held; with e the held beats' elements, oldest first, then `in`'s, `taps` (T beats of W lanes) tap t lane l = e_(l+t), wires read in `in`'s cycle; on `load` the held beats shift by one, `in` the newest; a run loads it N + H times for its unit's N firings (the control's fill and flush, below); filled from a link by `link.taps`, `link.lanes`, `link.dtype` | 0 | `load` | `(taps + lanes - 2) // lanes * lanes * width(dtype)` |
 
 A wire is no datapath: plain connections with the same dtype and lanes at both ends.
 
@@ -758,7 +758,7 @@ One set of modules per design, shared by its accelerators (D168):
 | `<tag>_shell_wrapper` | the ports snax_cluster connects (below) |
 | `<tag>_csr` ⊃ `<tag>_peripherals` | the CSRs by offset (ReqRspManager's protocol, D130), STATUS's done bit, the read answer, the hold of a busy group's writes, PORT_MUX_SEL; the peripherals hold the BUSY_COUNTERs, left out of every reported figure |
 | `<tag>_ctrl` ⊃ `<tag>_<group>_ctrl` | per group: busy, the counters, the done pulse, the pins |
-| `<tag>_datapath` | a submodule per unit, per buffer and per fork link (D196); no valid, ready or counter inside |
+| `<tag>_datapath` | a submodule per unit, per buffer, per fork link (D196) and per halo (D211); no valid, ready or counter inside |
 | `<tag>_<accelerator>_port_mux` | per accelerator whose groups share its movers (D169) |
 
 A group's control unit follows snax-gvsoc's `SnaxGroupRule` (`snax/snax_group.hpp`), with a Python twin (`snax/snax_group_rule.py`) and Chisel's `GroupRule` (D147):
@@ -770,6 +770,7 @@ A group's control unit follows snax-gvsoc's `SnaxGroupRule` (`snax/snax_group.hp
 - **A bank** (D191): R rows of sums, `row` = the beat mod ROWS (ROWS ≤ R); a job of T firings gives ROWS results; a chain's sink only, seeded a beat a row (D194).
 - **A carried seed** (D192) is 0 while the unit's jobs counter is below CARRY; **a held input** (D190) is taken where `row` = 0; a **forked input** (D189) when every head fires.
 - **A held link** (D197) into a bank is popped where `row` = 0 (the unit's `take`), so its producer gives a result every ROWS of the bank's firings; **a fork link** (D196) is a ring of D beats in the control unit (`<head>_<to>_fork_occupancy` and its slots), loaded when the fork's units fire and popped by its consumer's firing, the fork held while the ring is full and its consumer does not pop.
+- **A halo** (D211) on a unit of span 1 and no bank: a `HaloLink` (`<tag>_<container>`) between its first tap's slicer, reader or link and the unit's taps, `load` the control's. Its link loads N + H times a run, N the unit's firings: **fill**, the first H loads take the source's beats and the unit does not fire, with no room needed (`<unit>_halo_fill`); **steady**, each later source beat is loaded as the unit fires once, taking every tap in that cycle; **flush**, after the source's last beat (a source counter, the unit's digits, tells) the control loads H zeros (`in` held at 0), the unit firing on each, the source not popped. So the source gives N beats, popped by the loads (a reader's ready, a link's take), and the run takes H cycles more than N. A fill load is busy, one waiting for its reader stall_in.
 - **Counting** (D153): a register only for what a firing changes, counting up; every counter job_width bits, a fixed T a ⌈log₂ T⌉-bit counter. Done is the sink's JOBS-th push.
 
 ### Cycles
@@ -965,7 +966,7 @@ A group's fields:
 | Field | Holds |
 |---|---|
 | `name`, `units`, `links` | the group (one unit, or linked units, D146) |
-| `cycles` | snax-gvsoc's group rule (`snax_group_rule.py`) stepped by `estimate/cycles.py`'s `group_cycles`, every input valid and every output ready, JOBS (one per chain, D189) and each T as the program writes them, a forked input once, a sliced input through its slicer (one cycle more a run, D180), a halo's H beats once a run: its fill before its unit fires and its flush after the source's last (D211) |
+| `cycles` | snax-gvsoc's group rule (`snax_group_rule.py`) stepped by `estimate/cycles.py`'s `group_cycles`, every input valid and every output ready, JOBS (one per chain, D189) and each T as the program writes them, a forked input once, a sliced input through its slicer (one cycle more a run, D180), a halo's fill and flush in the rule (H cycles more a run, D211) |
 | `bottleneck` | the max over its units of n · max(II, span), summed over the runs when several nests share the group (D165) |
 | `ramp` | the sum over its units of L + span − 1, plus 1 per buffer link and H per halo, once per run |
 | `stall` | `cycles` − `bottleneck` − `ramp` |
@@ -991,6 +992,7 @@ A run's BUSY_COUNTER counts from its group's START until busy drops (section 10)
 | per unit `v` | max(L, 1), none at L 0 |
 | per unit `lane` | ⌈log₂ span⌉ |
 | per buffer link | occupancy ⌈log₂(depth + 1)⌉, `wslot` and `rslot` ⌈log₂ max(depth, 2)⌉; none for a wire or a depth-1 buffer |
+| per halo (D211) | `<u>_halo_fill` ⌈log₂(H + 1)⌉, and its source's count in the unit's own digits (`<u>_halo_job_beats_counter` but at a fixed T of 1, `<u>_halo_<j>_job_beats_counter` per later unit j, `<u>_halo_jobs_counter` job_width); a unit feeding a halo over a wire does not borrow |
 
 ## 14. Cost model
 

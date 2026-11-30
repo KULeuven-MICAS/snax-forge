@@ -31,7 +31,7 @@ object SnaxGroupCases {
   /** A cycle line: the outer inputs' valids (unit by unit; a sliced input's its reader's; a forked input's once, at its
     * first unit's place), each output's ready (`readies`, `ready` the first's); per unit fire and give; per buffer its
     * occupancy after the cycle; with `din`, per sliced input whether its slicer took a word (`took`); with `dout`,
-    * whether the packer sent a word to the writer (`sent`); busy.
+    * whether the packer sent a word to the writer (`sent`); per halo whether its link loaded (`loads`); busy.
     */
   case class Cycle(
     valids:    Seq[Boolean],
@@ -41,7 +41,8 @@ object SnaxGroupCases {
     occupancy: Seq[Int],
     busy:      Boolean,
     sent:      Boolean      = false,
-    took:      Seq[Boolean] = Seq.empty
+    took:      Seq[Boolean] = Seq.empty,
+    loads:     Seq[Boolean] = Seq.empty
   ) {
     def ready: Boolean = readies.head
   }
@@ -53,6 +54,11 @@ object SnaxGroupCases {
     * of `depth` beats into unit `to`.
     */
   case class ForkBufLine(fork: Int, to: String, depth: Int)
+
+  /** A halo line (`halo U input J held H`, or `halo U link held H`): unit `unit`'s taps fed by its outer input `input`
+    * (None: its link) through a halo link of `held` beats; its load column after the occupancies.
+    */
+  case class HaloLine(unit: String, input: Option[Int], held: Int)
 
   /** A case's own data (`lanes`, `data a`, `data b`, `sums`): the head's inputs, element i · lanes + l lane l of the
     * beat it fires i-th, and each job's expected result; `tb.cpp` checks them through the datapaths.
@@ -80,7 +86,8 @@ object SnaxGroupCases {
     dIn:      Seq[(Int, Int)]         = Seq.empty,
     forks:    Seq[Seq[(String, Int)]] = Seq.empty,
     outputs:  Seq[String]             = Seq.empty,
-    forkBufs: Seq[ForkBufLine]        = Seq.empty
+    forkBufs: Seq[ForkBufLine]        = Seq.empty,
+    halos:    Seq[HaloLine]           = Seq.empty
   ) {
     def depths: Seq[Int] = links.map(_.depth)
 
@@ -135,6 +142,7 @@ object SnaxGroupCases {
     var dOut           = 1
     var words          = Seq.empty[BigInt]
     var dIn            = Vector.empty[(Int, Int)]
+    var halos          = Vector.empty[HaloLine]
     for (line <- header) line.split("\\s+").toList match {
       case "unit" :: n :: d :: "latency" :: l :: "ii" :: ii :: "span" :: s :: "t" :: t :: "inputs" :: i :: rest
           if options(rest).nonEmpty =>
@@ -143,6 +151,8 @@ object SnaxGroupCases {
       case "link" :: f :: t :: "depth" :: d :: Nil           => links :+= LinkLine(f, t, d.toInt)
       case "link" :: f :: t :: "depth" :: d :: "hold" :: Nil => links :+= LinkLine(f, t, d.toInt, hold = true)
       case "forkbuf" :: f :: t :: "depth" :: d :: Nil        => forkBufs :+= ForkBufLine(f.toInt, t, d.toInt)
+      case "halo" :: u :: "input" :: j :: "held" :: h :: Nil => halos :+= HaloLine(u, Some(j.toInt), h.toInt)
+      case "halo" :: u :: "link" :: "held" :: h :: Nil       => halos :+= HaloLine(u, None, h.toInt)
       case "jobs" :: j if j.nonEmpty                         => jobs    = j.map(_.toInt)
       case "fork" :: ms if ms.nonEmpty                       =>
         forks :+= ms.map { m =>
@@ -170,10 +180,12 @@ object SnaxGroupCases {
     val cycles = rows.map { line =>
       val cols   = line.split("\\|").map(_.trim.split("\\s+").filter(_.nonEmpty).map(_.toInt).toSeq).toSeq
       val sliced = if (dIn.nonEmpty) 1 else 0
+      val haloed = if (halos.nonEmpty) 1 else 0
       require(
-        cols.size == 2 + units.size + (if (buffers > 0) 1 else 0) + sliced + (if (packed) 1 else 0),
+        cols.size == 2 + units.size + (if (buffers > 0) 1 else 0) + haloed + sliced + (if (packed) 1 else 0),
         s"$path: `$line`"
       )
+      val after  = 1 + units.size + (if (buffers > 0) 1 else 0) // the load column's place
       val head   = cols.head
       val fg     = cols.slice(1, 1 + units.size)
       require(head.size == ins + outs, s"$path: `$line`: $ins valids and $outs readies")
@@ -185,11 +197,28 @@ object SnaxGroupCases {
         if (buffers > 0) cols(1 + units.size) else Seq.empty,
         cols.last.head == 1,
         packed && cols(cols.size - 2).head == 1,
-        if (dIn.nonEmpty) cols(1 + units.size + (if (buffers > 0) 1 else 0)).map(_ == 1) else Seq.empty
+        if (dIn.nonEmpty) cols(after + haloed).map(_ == 1) else Seq.empty,
+        if (halos.nonEmpty) cols(after).map(_ == 1) else Seq.empty
       )
     }
     val own    = Option.when(lanes > 0)(Data(lanes, data("a"), data("b"), data("sums")))
-    Case(CaseFile.name(path), units, links, jobs, start, runs, cycles, own, dOut, words, dIn, forks, outputs, forkBufs)
+    Case(
+      CaseFile.name(path),
+      units,
+      links,
+      jobs,
+      start,
+      runs,
+      cycles,
+      own,
+      dOut,
+      words,
+      dIn,
+      forks,
+      outputs,
+      forkBufs,
+      halos
+    )
   }
 
   /** Every case of the folder `Env` names (`CaseFile.all`). */

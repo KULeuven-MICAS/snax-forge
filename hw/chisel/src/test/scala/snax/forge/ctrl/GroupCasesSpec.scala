@@ -49,7 +49,7 @@ class PackedGroupCtrl(desc: GroupDesc, dOut: Int, dIn: Seq[(Int, Int)] = Seq.emp
   pk.word             := packer.io.out.bits.asUInt
 }
 
-/** `GroupCtrl` alone (no datapath, as UnitCasesSpec drives shapes it has none for) through snax-gvsoc's 71 group cases
+/** `GroupCtrl` alone (no datapath, as UnitCasesSpec drives shapes it has none for) through snax-gvsoc's 79 group cases
   * (`SnaxGroupCases`: dot 2-6 at T 2 and 4, J 1 and 2, dot 5 and 6 at W 1, backpressure, an input gap, JOBS 0, the
   * fold's seed: two folds unseeded, the first or both seeded, a late seed on one fold, on a SerialAccumulate and on a
   * Mac; the output packer, `pack_*`; the input slicer, `slice_*`, among them a seeded Mac's broadcast input sliced 8
@@ -57,19 +57,21 @@ class PackedGroupCtrl(desc: GroupDesc, dOut: Int, dIn: Seq[(Int, Int)] = Seq.emp
   * forked input, a JOBS and a ready per chain's output; the bank, `bank_*`, a Mac's rows with its r held, ROWS on its
   * wire the case's rows, alone and in bicg's two strips; atax's one group, `atax_*`, its t over a held link into the
   * bank and A forked through a fork buffer (also into a chain of its own, which the buffer joins), the buffer's
-  * occupancy after the links'; their data is checked by `tb.cpp`, and dot5_w1_j2's through the wrapper by
-  * ShellEndToEndSpec), cycle for cycle: per cycle the outer valids (a forked input's on each of its units' handshakes,
-  * as the wrapper wires it) and each output's ready poked; each input's ready (its unit's firing, the per-unit join of
-  * CONTRACTS, "Accelerator RTL spec"; a seed's that firing on its job's first beat, the unit's firings counted mod its
-  * T), each unit's fire and give, each buffer's occupancy after the cycle and busy compared; at the run's end its line
-  * from `cls` per busy cycle and the head's firings. Each case runs twice (the rule does not tell the two apart, the
-  * control unit's counters do): with every unit's T fixed (`params.T`), JOBS on its wire; and with every unit of T != 1
-  * open, its T a JOB_BEATS read live from its wire, so dot 2's and dot 3's mul counts against or borrows from a sum
-  * whose T is the csr's. A `pack_*` case (`dout`) runs through `PackedGroupCtrl`: the case's ready is the writer's, the
-  * owner's n-th push in a run is -(n + 1) at the lane's width, and per busy cycle `sent` is the packer's word going
-  * out; at the end the words sent are the case's `words`. A `slice_*` case (`din`) runs through it too, its sliced
-  * inputs through slicers: their valids are the readers', and their ready, the word taken, is compared with the case's
-  * `took`. Without `SNAX_GVSOC_GROUP_CASES` the spec cancels.
+  * occupancy after the links'; the halo, `halo_*`, the row blur's taps from its reader (H 1 and 2, a gap, a slicer,
+  * backpressure) or from gray's link (a wire, a buffer), each halo's load and zero compared, a halo's source ready its
+  * pop; their data is checked by `tb.cpp`, and dot5_w1_j2's through the wrapper by ShellEndToEndSpec), cycle for cycle:
+  * per cycle the outer valids (a forked input's on each of its units' handshakes, as the wrapper wires it) and each
+  * output's ready poked; each input's ready (its unit's firing, the per-unit join of CONTRACTS, "Accelerator RTL spec";
+  * a seed's that firing on its job's first beat, the unit's firings counted mod its T), each unit's fire and give, each
+  * buffer's occupancy after the cycle and busy compared; at the run's end its line from `cls` per busy cycle and the
+  * head's firings. Each case runs twice (the rule does not tell the two apart, the control unit's counters do): with
+  * every unit's T fixed (`params.T`), JOBS on its wire; and with every unit of T != 1 open, its T a JOB_BEATS read live
+  * from its wire, so dot 2's and dot 3's mul counts against or borrows from a sum whose T is the csr's. A `pack_*` case
+  * (`dout`) runs through `PackedGroupCtrl`: the case's ready is the writer's, the owner's n-th push in a run is -(n +
+  * 1) at the lane's width, and per busy cycle `sent` is the packer's word going out; at the end the words sent are the
+  * case's `words`. A `slice_*` case (`din`) runs through it too, its sliced inputs through slicers: their valids are
+  * the readers', and their ready, the word taken, is compared with the case's `took`. Without `SNAX_GVSOC_GROUP_CASES`
+  * the spec cancels.
   */
 class GroupCasesSpec extends AnyFlatSpec with ForgeTester {
 
@@ -91,7 +93,8 @@ class GroupCasesSpec extends AnyFlatSpec with ForgeTester {
       c.forks.map(_.map(m => at(m._1))),
       c.forkBufs.zipWithIndex.map { case (f, i) =>
         ForkLink(f.fork, at(f.to), c.units(at(f.to)).inputs + c.forkBufs.take(i).count(_.to == f.to), f.depth)
-      }
+      },
+      c.halos.map(h => HaloDesc(at(h.unit), h.input, h.held))
     )
     require(
       c.outputs.isEmpty || c.outputs.map(at) == d.outputs,
@@ -125,6 +128,10 @@ class GroupCasesSpec extends AnyFlatSpec with ForgeTester {
     val fired  = Array.fill(c.units.size)(0L) // each unit's firings so far: its job's first beat at 0 mod T
     val mask   = (BigInt(1) << (64 / c.dOut)) - 1
     var pushes = 0                            // the owner's pushes in the run, for the packer's values
+    // per halo its unit's firings in the run (N, its source's beats) and its loads so far: a load pops the source
+    // while fewer than N loads came before it
+    val haloN  = c.halos.map(h => c.cycles.count(_.fire(c.units.indexWhere(_.name == h.unit))))
+    val loads  = Array.fill(c.halos.size)(0)
     val words  = scala.collection.mutable.ArrayBuffer.empty[BigInt]
     for ((cyc, i) <- c.cycles.zipWithIndex) {
       val clue  = s"${c.name}${if (open) " (T from JOB_BEATS)" else ""}: cycle $i"
@@ -149,23 +156,26 @@ class GroupCasesSpec extends AnyFlatSpec with ForgeTester {
       assert(busy == cyc.busy, s"$clue: busy $busy")
       runs.cycle(busy, int(io.cls), cyc.fire.head)
       if (busy) {
-        for (k   <- c.units.indices) {
+        for (k      <- c.units.indices) {
           val e = io.units(k)
           assert(high(e.fire) == cyc.fire(k), s"$clue: ${c.units(k).name} fire")
           assert(high(e.give) == cyc.give(k), s"$clue: ${c.units(k).name} give")
         }
         var at = 0
         for {
-          (u, k) <- c.units.zipWithIndex
-          j      <- 0 until u.inputs
+          (u, k)    <- c.units.zipWithIndex
+          j         <- 0 until u.inputs
         } {
           val seed = u.seed && j == u.inputs - 1
           c.dIn.indexWhere(_._1 == place(at)) match {
             case -1 =>
               // a seed's on its job's first beat (a bank's on each of its first ROWS); a held input's on a
               // row's first
+              val halo = c.halos.indexWhere(h => h.unit == u.name && h.input.contains(j))
               val want =
-                cyc.fire(k) && (!seed || fired(k) % u.t < u.rows) && (!u.hold.contains(j) || fired(k) % u.rows == 0)
+                if (halo      >= 0) cyc.loads(halo) && loads(halo) < haloN(halo)
+                else
+                  cyc.fire(k) && (!seed || fired(k)  % u.t < u.rows) && (!u.hold.contains(j) || fired(k) % u.rows == 0)
               assert(high(io.in(at).ready) == want, s"$clue: input $at's ready, ${u.name}'s firing")
             case s  => // a sliced input: its reader's word taken
               val took = high(io.in(at).ready) && cyc.valids(place(at))
@@ -173,11 +183,17 @@ class GroupCasesSpec extends AnyFlatSpec with ForgeTester {
           }
           at += 1
         }
-        for (k   <- c.units.indices if cyc.fire(k)) fired(k) += 1
+        for (k      <- c.units.indices if cyc.fire(k)) fired(k) += 1
+        for ((h, x) <- c.halos.zipWithIndex) {
+          val e = io.halos.get(x)
+          assert(high(e.load) == cyc.loads(x), s"$clue: ${h.unit}'s halo load")
+          assert(high(e.zero) == (cyc.loads(x) && loads(x) >= haloN(x)), s"$clue: ${h.unit}'s halo zero")
+          if (cyc.loads(x)) loads(x) += 1
+        }
         val occ = c.depths.filter(_ > 0).indices.map(i => io.links(i).occupancy.peek().litValue.toInt) ++
           c.forkBufs.indices.map(i => io.forkLinks.get(i).occupancy.peek().litValue.toInt)
         assert(occ == cyc.occupancy, s"$clue: occupancy $occ")
-        for (p <- pk) {
+        for (p      <- pk) {
           val sent = high(p.sent)
           assert(sent == cyc.sent, s"$clue: sent $sent")
           if (sent) words += p.word.peek().litValue
@@ -198,7 +214,7 @@ class GroupCasesSpec extends AnyFlatSpec with ForgeTester {
       it should "give every group case's cycles and runs" in
         cancel(s"${SnaxGroupCases.Env} is not set (snax-gvsoc's tests/snax/group/cases)")
     case Some(all) =>
-      it should "find the 71 group cases" in assert(all.size == 71, s"${all.size} cases")
+      it should "find the 79 group cases" in assert(all.size == 79, s"${all.size} cases")
       for (c <- all) {
         it should s"give ${c.name}'s cycles and runs" in run(c, open = false)
         it should s"give ${c.name}'s cycles and runs with its T from JOB_BEATS" in run(c, open = true)
