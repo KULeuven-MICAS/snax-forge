@@ -145,7 +145,7 @@ The local RTL check (D123) runs one program on SNAX-GVSoC and, through snax_clus
 | dot_v3 at i16, W = 4 (packed d_out 2) | 323 (132) | 354 (132) | PERFECT |
 | dot_v3 at i32, W = 2 | 486 (260) | 509 (260) | PERFECT |
 
-JOIN1's set (D195), the quick set and gesummv_v4, at JOIN1 R3 (2026-11-30; snax-forge `ry/join1` at `9fceb188`, SNAX-GVSoC `8ddb3c3a`, snax_cluster main at `ed89492c`, the RTL built in image `c5db84ad7bce`), 6 bundles, every `forge data` exact, 5 PERFECT and 1 NEAR; the quick set's five give TIERA4's windows and counters above on both, to the cycle:
+JOIN1's set (D195), the quick set and gesummv_v4 with its links at depth 1, at JOIN1 R4b (2026-11-30; snax-forge `ry/join1` at `36e30d2b`, SNAX-GVSoC `62ffae6a`, snax_cluster main at `ed89492c`, the RTL built in image `c5db84ad7bce`), 6 bundles, every `forge data` exact, 5 PERFECT and 1 NEAR; the quick set's five give TIERA4's windows and counters above on both, to the cycle, and gesummv_v4 R3's windows over wires (878, 896) with its counter one cycle more on both (517 at R3):
 
 | Bundle | SNAX-GVSoC cycles | vsim cycles | Verdict |
 |---|---:|---:|---|
@@ -154,7 +154,7 @@ JOIN1's set (D195), the quick set and gesummv_v4, at JOIN1 R3 (2026-11-30; snax-
 | dot_v4 | 422 (133) | 445 (133) | PERFECT |
 | mvt_v1_2_2 at W = 8 | 4614 (517, 11, 3240, 8) | 4707 (517, 11, 3249, 11) | NEAR 0.2 % (open item 128) |
 | bicg_v4_1 | 1408 (1030) | 1407 (1030) | PERFECT |
-| gesummv_v4 (a join: two links into one unit) | 878 (517) | 896 (517) | PERFECT |
+| gesummv_v4 (a join: two links into one unit, each a buffer of depth 1) | 878 (518) | 896 (518) | PERFECT |
 
 E2E1's set (D195) and the quick set at E2E1 B4 (2026-11-29; snax-forge `ry/e2e1-mlp` at `6b65231e` with the set added, SNAX-GVSoC `9d60efad`, snax_cluster `ry/e2e1-mlp` at main's `baf87858`, the RTL built in image `c5db84ad7bce`), 12 bundles, every `forge data` exact. The e2e1 set is `mlp_int_col3_v1` at its defaults and the six picks of `paper/e2e.json` at 256-256-128-16 on full-range data, 1 PERFECT and 6 NEAR; the quick set's five, 4 PERFECT and 1 NEAR, give TIERA4's windows and counters above on both, to the cycle:
 
