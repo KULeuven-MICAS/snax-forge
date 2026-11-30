@@ -19,7 +19,7 @@ tags a level of a fused nest on both sides, and ``fuse_link``, ``beats``, ``rang
 from __future__ import annotations
 
 import copy
-from itertools import pairwise, product
+from itertools import product
 from typing import Any
 
 from snax_forge import expr
@@ -794,20 +794,15 @@ def fork_sets(g: Graph, members: set[str]) -> list[set[str]]:
 
 def chains_problem(order: list[str], hops: list[tuple[str, str]],
                    forked: list[set[str]]) -> str | None:  # fmt: skip
-    """Why a group's units ``order`` (the graph's order) and links ``hops`` are not one chain,
-    or, with forks (``forked``, the units each joins), not chains a fork joins; None
-    when they are. Without a fork: the links join each unit to the next. With one: each unit
-    has at most one link in and one out, each goes forward, and the forks join every chain."""
-    if not any(len(f) > 1 for f in forked):
-        if sorted(hops) == sorted(pairwise(order)):
-            return None
-        return "a group is one chain, or chains joined by a fork (fork_read)"
+    """Why a group's units ``order`` (the graph's order) and links ``hops`` are not chains,
+    each a tree of links into its sink, joined by forks (``forked``, the units each joins);
+    None when they are. Each unit gives to one link at most and may take several, one an
+    input (a join); each link goes forward, and the links and forks join every unit."""
     at = {u: k for k, u in enumerate(order)}
-    for side in (0, 1):
-        ends = [h[side] for h in hops]
-        twice = sorted({u for u in ends if ends.count(u) > 1})
-        if twice:
-            return f"{twice} {'give to' if side == 0 else 'take from'} two links; a chain has no fork or join of links"
+    froms = [a for a, _ in hops]
+    twice = sorted({u for u in froms if froms.count(u) > 1})
+    if twice:
+        return f"{twice} give to two links; a unit gives its results to one link"
     if any(at[a] >= at[b] for a, b in hops):
         return "a link goes back in the graph's order"
     parent = {u: u for u in order}
@@ -824,7 +819,7 @@ def chains_problem(order: list[str], hops: list[tuple[str, str]],
         for u in f[1:]:
             parent[root(u)] = root(f[0])
     if len({root(u) for u in order}) > 1:
-        return "its chains are not joined by a fork"
+        return "its chains are not joined by a fork (fork_read)"
     return None
 
 

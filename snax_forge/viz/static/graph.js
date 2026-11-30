@@ -56,9 +56,9 @@ function shownNames(n, side) {
 
 function chipsEl(d, n) {
   if (!n.chips || !n.chips.length) return null;
-  return h("div", { class: "c-chips" }, n.chips.map(([node, task]) => (task
+  return h("div", { class: "c-chips" }, n.chips.map(([node, task, v]) => (task
     ? h("span", { class: "c-chip", style: { "--t": taskColour(d, task) }, "data-sel": node, title: `${node} (${task})` }, `${node} · ${task}`)
-    : h("span", { class: "c-chip map", "data-sel": node, title: `${node}: the linked nest's loop, drawn on this chain` }, node))));
+    : h("span", { class: "c-chip map", "data-sel": node, title: `${node}: the linked nest's loop, drawn on this chain${v ? ` (its ${v} is this loop's)` : ""}` }, v ? `${node} · ${v}` : node))));
 }
 
 /** One box as HTML (``data-id`` its drawing id, ``data-sel`` what a click selects). */

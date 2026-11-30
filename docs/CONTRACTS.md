@@ -91,7 +91,7 @@ A tasklet's output memlet may hold `"reduce": {"op": ..., "identity": ...}` (D10
 
 A bound graph nests accelerator ⊃ groups ⊃ units and links (D146, D148):
 
-- A **unit** is an accelerated node. A **group** is a connected set of units and links, one chain or several a fork joins (D189); an unlinked unit is a group of its own, named after its instance; a linked group's units carry its name in `group`.
+- A **unit** is an accelerated node. A **group** is a connected set of units and links, one chain or several a fork joins (D189); a chain is the units whose links lead to one sink, a tree where a unit takes links on several of its inputs (a join, D215); an unlinked unit is a group of its own, named after its instance; a linked group's units carry its name in `group`.
 - By default each group is its own **accelerator**; `encapsulate` puts several into one, sharing one streamer set (section 9). An accelerator's name is no instance's.
 - A **fused map** (`fuse_map`) is one nest of tasklets joined by local values (`loop.local`, `loop.fused`; a record's `first` may be a fused nest itself), kept by `bind` in the node's `locals`; `split_reduce` records its parts in `loop.split_reduce`.
 - **Shared instances** (D165): several nodes may share one instance, run once per node in body order, each its own task on the same streamers; `share` does it for a linked group.
@@ -234,7 +234,7 @@ Each has an inverse, and each refuses with the fix named. The loop names follow 
 
 | Transform | Params | Does |
 |---|---|---|
-| `split` | `map`, `factor` | a map over `b:e` becomes an untagged map over `0:(e - b) // factor` (same id) around `<id>_inner` over `0:factor`, the dimension's pieces renumbered (`n` → `n_1`, `n_2`). A length n not a multiple of the factor gives `0:(n + factor - 1) // factor` and `loop.split.valid` n: the lanes past n are padding (D144) |
+| `split` | `map`, `factor` | a map over `b:e` becomes an untagged map over `0:(e - b) // factor` (same id) around `<id>_inner` over `0:factor`, the dimension's pieces renumbered (`n` → `n_1`, `n_2`). A length n not a multiple of the factor gives `0:(n + factor - 1) // factor` and `loop.split.valid` n: the lanes past n are padding (D144). Factor 1 keeps `0:e - b` outside, with no `// 1` |
 | `split_map` | `map`, `factor` | `split`, then `temporal` outside and `spatial` inside, in one step; keeps the ids `<id>` and `<id>_s`, which old recipes bind (D73) |
 | `tag_map` / `untag_map` | `map`, `kind` (`temporal`, `tile`, `spatial`) | tags an untagged map, its variable taking `_t`, `_tile` or `_s`; on a fused nest's level both nests are tagged. `untag_map` refuses a map around a bound unit |
 | `join_map` | `map` | a split map and its inner map, whatever their tags, become the map they were split from |
@@ -251,7 +251,7 @@ Each has an inverse, and each refuses with the fix named. The loop names follow 
 | `data_transpose` | `node`, `container`, `by` (`dma`; `core` refused, not built yet) | the container copied transposed into `<container>_T` by a `transpose` node before the nest, which reads the copy in loop order (section 2, D182). Its sites are `mark_transpose`'s. Refused: an existing `<container>_T`, a nest reading the container in two orders. No inverse yet: the step is undone by removing it |
 | `share` / `unshare` | `group`, `with` | `group` runs on `with`'s units: the same shape unit by unit (BRM, implementation, params, links and depths), its nodes renamed to `with`'s (D165). Refused naming what differs (`vmul_x2 and vmul_x1 differ: W = 4 against 8`) |
 | `share_ports` / `unshare_ports` | `container`, `accelerator` | the container's writer's and reader's groups go on one accelerator whose movers they share, the k-th widest port of each on mover k (D169); the container is marked `hw.share_ports` |
-| `link` / `unlink` | `container`, `depth`, `group` | a transient between two bound units becomes a link node, their groups merge under `group`, and the transient leaves L1; a held input counts one beat a bank row (D197). On a forked container, a buffer of `depth` on the branch to the reader down a chain, the fork's `buffers` (D196); the link into that reader comes after it. Refused: not one writer and one reader (`link.container`), an end not bound (`link.unbound`), the beats not in the same order (`link.order`), a clashing name (`link.group`), a fork or join of links (`link.chain`), a fork's branch not buffered or not down a chain (`link.fork`) |
+| `link` / `unlink` | `container`, `depth`, `group` | a transient between two bound units becomes a link node, their groups merge under `group`, and the transient leaves L1; a held input counts one beat a bank row (D197). On a forked container, a buffer of `depth` on the branch to the reader down a chain, the fork's `buffers` (D196); the link into that reader comes after it. Refused: not one writer and one reader (`link.container`), an end not bound (`link.unbound`), the beats not in the same order (`link.order`), a clashing name (`link.group`), a unit giving to two links or a link going back (`link.chain`; a second link into another input of a unit is a join, D215), a fork's branch not buffered or not down a chain (`link.fork`) |
 | `fork_read` / `unfork_read` | `container`, `group` | the bound units reading the container (each a chain's head, one port each) get one reader, a fork node recording them and their groups, which merge under `group` (D189). Refused: fewer than two readers, a reader not bound, a seed or two ports of one unit (`fork.container`, `fork.unbound`, `fork.port`), other beats or the same in another order (`fork.order`, naming `interchange_map`), a head fed by a link (`fork.head`), a shared unit (`fork.shared`), a clashing name (`fork.group`); `unfork_read` after the group changed (`fork.changed`) |
 | `lift` / `unlift` | `kernel`, `at` | the region matching a kernel's import becomes a block, `sandbox.block` = `{name, kernel, heads}` (D166) |
 | `apply_recipe` / `unapply` | `recipe`, `region` or `block`, `params`, `name` | another recipe's steps run on the region, its names renamed onto it (`_1`, `_2` on a clash); a param its symbols name is the region's, refused in `params`; one step, one reference check (D166) |
@@ -300,10 +300,10 @@ The `drawing` is `{nodes, edges, outlines, tasks}`; positions are the page's, ne
 | Field | Holds |
 |---|---|
 | node `id` | a container version `A@1`, a map or node id, or a hardware key: `unit:<instance>`, `link:<from>.<port>><to>.<port>`, `fifo:<fork>><instance>.<port>` (a fork's buffered branch, D196), `slicer:<instance>.<port>`, `packer:<instance>.<port>`, `mux:<instance>[.<port>]`, `demux:<instance>.<port>` |
-| node `kind`, `text`, `sub` | container, loop, tasklet, unit, link, slicer, packer, mux, demux, copy or block; its text; a loop's `var · n`, a fold's `over …` |
+| node `kind`, `text`, `sub` | container, loop, tasklet, unit, link, slicer, packer, mux, demux, copy or block; its text; a loop's `var · n`, a tasklet fold's `over …`, a unit's loops by the drawn loops' variables, its own in brackets where its loop is drawn on another's (`per n_t (n_1_t)`, `per n_t · fold over j_1_t`), a link's `a beat per …` (its writer's) |
 | node `sel` | what a click selects (a node, map or container name; a unit its first node) |
 | node `ins`, `outs` | port names in order; none on a container or loop, whose edges get a port each |
-| node `parent`, `chips` | its outline; `[node, task]` per node a unit runs, or a merged loop's other maps |
+| node `parent`, `chips` | its outline; `[node, task]` per node a unit runs, or a merged loop's other maps, `[map, null, var]` with the map's own variable where it is not the loop's |
 | node `layer`, `row`, `port_tasks`, `width_of` | `first` for a kernel input; a front loop's row; a mux's port per task; the unit a mux is as wide as |
 | edge `from`, `from_port`, `to`, `to_port` | its ends |
 | edge `sel` | what a click on it selects when not the edge: a link's edges their link node, a forked read's edges and its FIFO the container (`link`, `unlink`) |
@@ -315,7 +315,7 @@ The `drawing` is `{nodes, edges, outlines, tasks}`; positions are the page's, ne
 - **The cost's bars**: the area in the six parts and the core and the rest (D200); the energy in the six parts, dynamic. A "with leakage" checkbox, off by default, adds the design's leakage as one striped segment (the cost's `leakage`: its power, its energy over the estimate's cycles at 10 ns, the bar's `parts`; D201), for comparison only.
 - The URL hash holds the whole view: `step=`, `sel=`, `cmp=`, `tech=`, `open=`, `fold=`, `focus=1`, `zoom=` and `zoomc=`.
 - **Bindings** is a tree, `{kind: accelerator | group, name, children}` down to `{kind: entry, index}` into `entries`.
-- **One box per configuration**: every bound group is an outline holding its units, links, slicers and packers (D174, D180) and the loops that drive only it; a closed block (D166) is one box inside its firing loops.
+- **One box per configuration**: every bound group is an outline, lightly tinted, holding its units, links, slicers and packers (D174, D180) and the loops that drive only it; a closed block (D166) is one box inside its firing loops, and inside its group's outline when all its units are in that group. A container on a link has no slicer or packer and is drawn as a link, in its group's outline when its writer is in a closed block. A link's reader loops are drawn on its writer's when they match level by level, or match its outer ones where the writer folds over the rest (a sum read once a row: the reader's map a chip on the row loop).
 
 ## 5. Platform
 
@@ -514,7 +514,7 @@ A task list is `name` and `steps`, each with an `op`:
 `lower/derive.py`, per accelerated node in execution order: `load_<C>` for each input not yet in L1 (or `transpose_<C>`), a task per streamer, the accelerator task (`n` and each named rate, D102), one `start` of them all, `store_<C>` for each output written for the last time; at the end one `sync` per non-transient output.
 
 - **Encapsulated**: each task also configures the other groups' movers idle, and its `start` launches every mover.
-- **A linked group** is one task `<node>_<group>`: streamers only on the ports on no link, and one accelerator task whose `values` are each unit's, by unit. The program writes JOBS = n_s / T_s of the chain's last unit s (n_u / ∏ T_v over its first unit u and its folds v, but across a held link, D197), each fold's JOB_BEATS, each bank's ROWS (D191), each carried unit's CARRY (D192), and a `JOBS_<SINK>` per chain (D189). A fork's buffer holds at least the folds' T between the fork and its reader's held input (D196).
+- **A linked group** is one task `<node>_<group>`: streamers only on the ports on no link, and one accelerator task whose `values` are each unit's, by unit. The program writes JOBS = n_s / T_s of the chain's last unit s (n_u / ∏ T_v over its first unit u and its folds v, but across a held link, D197), each fold's JOB_BEATS, each bank's ROWS (D191), each carried unit's CARRY (D192), and a `JOBS_<SINK>` per chain (D189), a chain with a join one JOBS at its sink (D215). A fork's buffer holds at least the folds' T between the fork and its reader's held input (D196). A join behind a fork is refused when one branch into it holds no beat (every unit before it at latency 0, its links wires, back to the fork) and another from the same fork does: the error says to link the first with a depth of 1 (D215).
 - **In place**: a writer never waits for a reader it starts with, allowed only when the reader is a port of its own unit visiting the same addresses in the same order.
 - **A packed output** (D174): its writer's innermost loop of n pushes at stride s = W · b / 8 bytes becomes $(\lceil n / d_{out} \rceil, d_{out}\thinspace s)$; a sliced input's reader (D180) the same with d_in.
 - **A copy** (D182): a `transpose` node is the DMA task `transpose_<dst>`, `l1_to_l1`, one burst of an element a step (`size`). Rank 2 only.
@@ -695,12 +695,12 @@ dot 4's file, snax-gvsoc's fixture:
 
 ### Refused
 
-Each a `GenError`, before anything is written: the entry (`gen.tag`); a unit (`gen.binding`, `gen.datapath`, `gen.controller`, `gen.drain`, `gen.timing`, `gen.args`, `gen.op`, `gen.ports`, `gen.rate`, `gen.lanes`, `gen.dtype`, `gen.seed`, `gen.broadcast`); links and groups (`gen.link`, `gen.link_port`, `gen.outer`, `gen.group`, `gen.fork`, `gen.share`); and until lifted, a group that is not a chain in unit order (`gen.chain`) or a unit of span > 1 on an outer input (`gen.span`).
+Each a `GenError`, before anything is written: the entry (`gen.tag`); a unit (`gen.binding`, `gen.datapath`, `gen.controller`, `gen.drain`, `gen.timing`, `gen.args`, `gen.op`, `gen.ports`, `gen.rate`, `gen.lanes`, `gen.dtype`, `gen.seed`, `gen.broadcast`); links and groups (`gen.link`, `gen.link_port`, `gen.outer`, `gen.group`, `gen.fork`, `gen.share`); and until lifted, a group whose links do not each go forward in unit order, one out of a unit at most, with an outer output on exactly the units no link leaves (`gen.chain`; chains, each a tree of links into its sink, D215) or a unit of span > 1 on an outer input (`gen.span`).
 
 ### Types, groups and firings
 
 - **Types** (D142, D143): a unit's types are its ports' dtypes, fixed at elaboration. Each input is extended to `opType` by its own signedness, and the result extended or wrapped into the output's type; a `Mac` forms the product at `opType`, casts it to `outType` and folds there.
-- **Firings** (D146): a group has one JOBS per chain (D189). A sink gives R = its chain's JOBS results; a unit k before its successor s gives R_k = R_s · T_s, so it fires n_k = R_k · T_k times, every T in beats.
+- **Firings** (D146): a group has one JOBS per chain (D189). A sink gives R = its chain's JOBS results; a unit k before its successor s gives R_k = R_s · T_s (each producer of a join one result a firing of it, D215), so it fires n_k = R_k · T_k times, every T in beats.
 
 ### The CSRs
 
@@ -1011,9 +1011,9 @@ What a design costs in area and energy before any synthesis: the blocks and cont
 
 ### The model
 
-Per unit and per buffer link over one run: n_fire its fires, n_bits its `bits` (section 13); per group n_bits^ctrl its `ctrl_bits` and C_g its `cycles`. A flop that holds costs nothing (clock-gated, D154 · D172):
+Per unit and per buffer link over one run: n_fire its fires, n_bits its `bits` (section 13), s the times its inputs change per fire (1 but for a unit behind a wire from a fold: T, its partial sums per result, D216); per group n_bits^ctrl its `ctrl_bits` and C_g its `cycles`. A flop that holds costs nothing (clock-gated, D154 · D172):
 
-$$E_{\mathit{unit}} = n_{\mathit{fire}}\thinspace(e_{\mathit{comb}} + n_{\mathit{bits}}\thinspace e_{\mathit{load}}), \qquad E_{\mathit{ctrl}} = e_{\mathit{ctrl}}\thinspace n_{\mathit{bits}}^{\mathit{ctrl}}\thinspace C_g$$
+$$E_{\mathit{unit}} = n_{\mathit{fire}}\thinspace(s\thinspace e_{\mathit{comb}} + n_{\mathit{bits}}\thinspace e_{\mathit{load}}), \qquad E_{\mathit{ctrl}} = e_{\mathit{ctrl}}\thinspace n_{\mathit{bits}}^{\mathit{ctrl}}\thinspace C_g$$
 
 $$A_{\mathit{unit}} = A_{\mathit{comb}} + n_{\mathit{bits}}\thinspace A_{\mathit{flop}}, \qquad A_{\mathit{ctrl}} = 2\thinspace n_{\mathit{bits}}^{\mathit{ctrl}}\thinspace A_{\mathit{flop}}$$
 
@@ -1037,7 +1037,7 @@ $$E = \sum_b E_b + \sum_g E_{\mathit{ctrl},g} + \sum_p \frac{W_p}{C_p}\thinspace
 
 | Field | Holds |
 |---|---|
-| a group's `cost.units`, `cost.links` | per unit and buffer link (and a packed output's packer, `FifoPacker` by `<unit>.<port>`, a fire per result, its point's `load_bits` loading per push; a sliced input's slicer, `FifoSlicer` by `<unit>.<port>`, a fire per pop (its unit's firings, a seed's once a job), its point's `load_bits` loading per pop): `datapath`, `fires`, `found` (`measured`, `copy`, `interpolate`, `slope`, `width`, `unseeded`, `wires`, or null), `area` (`comb`, `flops`, `total`, µm²), `energy` (`fire` in pJ, `task` in nJ) |
+| a group's `cost.units`, `cost.links` | per unit and buffer link (and a packed output's packer, `FifoPacker` by `<unit>.<port>`, a fire per result, its point's `load_bits` loading per push; a sliced input's slicer, `FifoSlicer` by `<unit>.<port>`, a fire per pop (its unit's firings, a seed's once a job), its point's `load_bits` loading per pop): `datapath`, `fires`, `found` (`measured`, `copy`, `interpolate`, `slope`, `width`, `unseeded`, `wires`, or null), `area` (`comb`, `flops`, `total`, µm²), `energy` (`fire` in pJ, `task` in nJ), `switches` (s, only when not 1) |
 | a group's `cost.ctrl` | `bits`, `area` (`flops`, `comb`, `total`), `energy` |
 | a group's `cost.area`, `cost.energy` | its units', links' and control unit's added up |
 | an accelerator's `cost.streamers` | per port's streamer: its counts (`depth`, `loops`, `channels`, `words`, `beats`), `area`, `e_beat`, `energy`, `extrapolated` |
@@ -1061,7 +1061,7 @@ $$E_j = \sum_c \sum_k n_{c,k}(j)\thinspace e_{c,k} = E_{dp}(j) + E_{ctrl}(j) + E
 | $n_{c,k}(j)$, $e_{c,k}$ | the count of transactions of kind k in component c in window j, and the price of one | below | —, pJ |
 | $f_u(j)$, $p_u(j)$ | unit u's firings and pushes (results given to its link or outer output) | the group's `snap` lines | — |
 | $S_u$ | unit u's span: the cycles one firing reads lanes in place | the graph | — |
-| $e_{fire}$ | a block's energy per fire: its comb energy plus its bits loading, $e_{comb} + n_{bits}\thinspace e_{load}$ (a `LinkBuffer` of depth D loads one entry, $n_{bits}/D$, D196) | `char.lookup` at its width pair (D176) | pJ |
+| $e_{fire}$ | a block's energy per fire: its comb energy per change of its inputs plus its bits loading, $s\thinspace e_{comb} + n_{bits}\thinspace e_{load}$ (a `LinkBuffer` of depth D loads one entry, $n_{bits}/D$, D196; s as in \"The model\", D216) | `char.lookup` at its width pair (D176) | pJ |
 | $\ell$, $src(\ell)$ | a buffer link or a packed output's packer, and the unit whose pushes it loads | the group's links | — |
 | $b_h(j)$ | group h's busy-flag cycles: its `busy`, `stall_in`, `stall_out` and `flush` added | the group's `snap` line | cycles |
 | $n_h^{ctrl}$, $e_{ctrl}$ | group h's control-unit bits, and their energy per bit and cycle (D154 · D172) | the control model | —, pJ |
@@ -1097,4 +1097,4 @@ A refusal costs $r_s$ of a beat and $r_x$ of an access and reaches no bank (D210
 ### The checks and the known limits
 
 - `tests/estimate/test_cost.py` checks consistency, not accuracy (`tests/estimate/fixtures/dot3_gated.json`); `tests/char/test_tables.py` checks the lookup rule.
-- **Limits**: the control unit's comb area is a 1 : 1 estimate; the static estimate's floor runs over its own cycles only, and it sees no refusals (D155); prices from random data put a datapath on real data high (D177); an accumulator's isolated fire costs 25–30 % more than a back-to-back one; deep LinkBuffers come out about 1.4–1.8× high; comb energy per fire undercounts a unit whose inputs change more often than it fires.
+- **Limits**: the control unit's comb area is a 1 : 1 estimate; the static estimate's floor runs over its own cycles only, and it sees no refusals (D155); prices from random data put a datapath on real data high (D177); an accumulator's isolated fire costs 25–30 % more than a back-to-back one; deep LinkBuffers come out about 1.4–1.8× high; a unit behind a wire from a fold is priced per change of its inputs (D216), but the packer behind it and the fold's extra drive are not (about 0.35 nJ in `gesummv_v4` over wires).

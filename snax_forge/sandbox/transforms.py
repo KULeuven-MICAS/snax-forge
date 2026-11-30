@@ -267,7 +267,10 @@ def _split(g: Graph, map: str, factor: int, what: str, suffix: str) -> tuple[Gra
     )
     start = "" if begin == 0 else f"{begin} + "
     _substitute_body(inner.body, {var: f"{start}{factor} * {var_t} + {var_s}"})
-    firings = f"({length} + {factor - 1}) // {factor}" if tail else f"({length}) // {factor}"
+    if factor == 1:  # one lane: the outer loop is the whole length, without ``// 1``
+        firings = length
+    else:
+        firings = f"({length} + {factor - 1}) // {factor}" if tail else f"({length}) // {factor}"
     split = {"var": var, "range": node.attrs["range"]}  # for join_map
     if tail:  # the lanes past n are padding
         split["valid"] = expr.canonical(length)

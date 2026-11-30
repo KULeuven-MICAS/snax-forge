@@ -117,3 +117,25 @@ def test_simd_lanes_scalar_forms_are_priced(name):
         u for g in e.groups if g.cost for u in g.cost.units.values() if u.datapath == "SimdLanes"
     ]
     assert units and all(u.found and u.comb_um2 > 0 for u in units)
+
+
+def test_a_unit_behind_a_wire_from_a_fold_pays_each_partial_sum():
+    """gesummv_v4's axpby (L 0) sees each of the sums' T = N/W partial sums over wires, so its
+    comb is paid T times a firing; behind buffers (D = 1) once. The sums and muls keep theirs."""
+    wires, buffers = (estimated("gesummv_v4", N=64, W=8, D=d) for d in (0, 1))
+    at = {d: next(g.cost for g in e.groups if "axpby" in g.cost.units)
+          for d, e in ((0, wires), (1, buffers))}  # fmt: skip
+    a0, a1 = at[0].units["axpby"], at[1].units["axpby"]
+    assert (a0.switches, a1.switches) == (8, 1)
+    assert a0.e_fire_pj == pytest.approx(8 * a1.e_fire_pj)  # comb only: a unit at L 0 loads nothing
+    assert all(b.switches == 1 for d in at for u, b in at[d].units.items() if u != "axpby")
+    assert a0.to_dict()["switches"] == 8 and "switches" not in a1.to_dict()
+    assert type(a0).from_dict(a0.to_dict()) == a0
+
+
+def test_a_final_sum_behind_wires_from_lane_folds_pays_each_beat():
+    """dot_v4's final sum takes the lanes' running sums over a wire: one firing a job, T beats
+    of changes on its inputs; dot_v6 (the same at D = 1) once."""
+    for name, want in (("dot_v4", 128), ("dot_v6", 1)):
+        e = estimated(name, N=1024, W=8)
+        assert [g.cost.units["sum"].switches for g in e.groups] == [want], name

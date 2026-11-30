@@ -68,3 +68,37 @@ def test_a_forked_reader_with_a_chain_of_its_own_is_drawn_on_the_first():
     ]
     assert reads == [("x@0", "tmp2_mult_map_1", "data"), ("tmp2_mult_map_1", "unit:mul", "fork"),
                      ("tmp2_mult_map_1", "unit:mul_1", "fork")]  # fmt: skip
+
+
+def test_a_join_hangs_its_reader_on_the_row_loop_and_draws_its_links():
+    """gesummv_v4: both sums linked into the axpby. Open, the axpby's map (a sum read once a
+    row) is a chip on the row loop, not a box of its own, and its reads are links with no slicer;
+    closed, the two blocks and the link containers sit in the group's one outline."""
+    g = steps("gesummv_v4", N=16, W=8)[-1]
+    v = graph_view(Entry(g.name, Path(g.name), g, None), expanded=("matvec", "matvec_1"))
+    boxes = {b["id"]: b for b in v["drawing"]["nodes"]}
+    loops = {k: b.get("chips") for k, b in boxes.items() if b["kind"] == "loop"}
+    assert loops == {
+        "tmp2_mult_map": [["sum_map", None], ["add_map", None, "n_1_t"], ["tmp5_mult_map", None],
+                          ["sum_map_2", None]],
+        "tmp2_mult_map_1": [["sum_map_1", None], ["tmp5_mult_map_1", None], ["sum_map_3", None]],
+    }  # fmt: skip
+    assert not [k for k in boxes if k.startswith("slicer:")]
+    # each unit says what it loops over, by the drawn loops' variables; a link its beats
+    subs = {k: b.get("sub") for k, b in boxes.items() if b["kind"] in ("unit", "link")}
+    assert subs == {
+        "unit:mul": "per n_t, j_1_t", "unit:mul_1": "per n_t, j_1_t",
+        "link:mul.out>sum.a": "a beat per n_t, j_1_t", "link:mul_1.out>sum_1.a": "a beat per n_t, j_1_t",
+        "unit:sum": "per n_t · fold over j_1_t", "unit:sum_1": "per n_t · fold over j_1_t",
+        "link:sum.out>axpby.a": "a beat per n_t", "link:sum_1.out>axpby.b": "a beat per n_t",
+        "unit:axpby": "per n_t (n_1_t)",
+    }  # fmt: skip
+    into = {e["data"]: e["style"] for e in v["drawing"]["edges"] if e["to"] == "unit:axpby"}
+    assert into == {"tmp1_sum": "link", "tmp3_sum": "link"}
+    v = graph_view(Entry(g.name, Path(g.name), g, None))
+    boxes = {b["id"]: b for b in v["drawing"]["nodes"]}
+    assert not [k for k in boxes if k.startswith("slicer:")]
+    assert [o["id"] for o in v["drawing"]["outlines"]] == ["grp:gesummv"]
+    inside = {k for k, b in boxes.items() if b.get("parent") == "grp:gesummv"}
+    assert {"matvec", "matvec_1", "tmp1_sum@1", "tmp3_sum@1", "add_map", "unit:axpby"} <= inside
+    assert {e["style"] for e in v["drawing"]["edges"] if e.get("data") == "tmp1_sum"} == {"link"}

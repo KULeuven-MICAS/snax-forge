@@ -23,7 +23,6 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from functools import partial
-from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -192,19 +191,18 @@ class Group:
                    [ForkLink.from_dict(k) for k in d.get("fork_links", [])])  # fmt: skip
 
     def chains(self) -> list[list[str]]:
-        """Its chains, each its units from head to sink along its links, in the order of their
-        sinks among its units (one for a group a fork does not join)."""
+        """Its chains, each the units whose links lead to one sink, in unit order (the sink
+        last: links go forward), in the order of their sinks among its units (one for a group
+        a fork does not join); a chain with a join is a tree."""
         nxt = {k.from_.split(".")[0]: k.to.split(".")[0] for k in self.links}
-        prev = {b: a for a, b in nxt.items()}
-        out = []
-        for u in self.units:
-            if u.name in nxt:
-                continue
-            chain = [u.name]
-            while chain[0] in prev:
-                chain.insert(0, prev[chain[0]])
-            out.append(chain)
-        return out
+
+        def sink(u: str) -> str:
+            while u in nxt:
+                u = nxt[u]
+            return u
+
+        names = [u.name for u in self.units]
+        return [[u for u in names if sink(u) == s] for s in names if s not in nxt]
 
     def in_order(self) -> list[tuple[Unit | None, Csr]]:
         """Its CSRs in CSR order, each with its unit (None for the group's own): START, JOBS,
@@ -611,32 +609,25 @@ def _check_shared(acc: Accelerator) -> None:
 
 
 def _check_chain(acc: Accelerator, g: Group) -> None:
-    """``gen.chain`` and ``gen.span``, SNAX-GVSoC's limits (module doc): a chain in unit order
-    whose last unit's output alone is outer, or with a fork chains it joins, each
-    going forward in unit order with its sink's output outer."""
+    """``gen.chain`` and ``gen.span``, SNAX-GVSoC's limits (module doc): links each forward in
+    unit order, at most one out of a unit, and an outer output on exactly the units no link
+    leaves: chains, each a tree of links into its sink (a join), joined by forks
+    (``gen.group``)."""
     names = [u.name for u in g.units]
     hops = [(k.from_.split(".")[0], k.to.split(".")[0]) for k in g.links]
     outs = {u.name: [f"{u.name}.{p}" for p, x in u.ports.items() if x.dir == "out"]
             for u in g.units}  # fmt: skip
     linked = {k.from_ for k in g.links}
-    forked = [{x.split(".")[0] for x in f} & set(names) for f in acc.forks]
-    if not any(len(f) > 1 for f in forked):
-        chain = sorted(hops) == sorted(pairwise(names))
-        for i, u in enumerate(g.units):
-            outer = [p for p in outs[u.name] if p not in linked]
-            chain = chain and bool(outer) == (i == len(g.units) - 1)
-    else:
-        at = {u: k for k, u in enumerate(names)}
-        froms, tos = [a for a, _ in hops], [b for _, b in hops]
-        chain = (len(set(froms)) == len(froms) and len(set(tos)) == len(tos)
-                 and all(at[a] < at[b] for a, b in hops))  # fmt: skip
-        for u in names:
-            outer = [p for p in outs[u] if p not in linked]
-            chain = chain and bool(outer) == (u not in froms)
+    at = {u: k for k, u in enumerate(names)}
+    froms = [a for a, _ in hops]
+    chain = len(set(froms)) == len(froms) and all(at[a] < at[b] for a, b in hops)
+    for u in names:
+        outer = [p for p in outs[u] if p not in linked]
+        chain = chain and bool(outer) == (u not in froms)
     if not chain:
         raise GenError("gen.chain", f"accelerator {acc.name}: group {g.name}'s links {hops} over "
-                       f"its units {names}: a group is a chain, or chains a fork joins "
-                       "(fork_read)")  # fmt: skip
+                       f"its units {names}: a group is chains, each a tree of links into its "
+                       "sink, joined by forks (fork_read)")  # fmt: skip
     to = {k.to for k in g.links}
     for u in g.units:
         outer_in = [p for p, x in u.ports.items() if x.dir == "in" and f"{u.name}.{p}" not in to]

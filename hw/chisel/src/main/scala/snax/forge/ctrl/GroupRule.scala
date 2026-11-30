@@ -50,13 +50,17 @@ case class Link(from: Int, to: Int, toInput: Int, depth: Int, hold: Boolean = fa
 case class ForkLink(fork: Int, to: Int, toInput: Int, depth: Int)
 
 /** A group's description: its units, the links between them and its forks, a graph (SnaxGroupRule's `configure()`). One
-  * or more chains, each a path of links from a head to a sink, whose output is outer: a unit with two out-edges or two
-  * in-edges (a fork or a join of links), a cycle and chains no fork joins are refused, with SnaxGroupRule's reasons. A
-  * fork is the units one reader's outer input feeds, the heads of chains, each of span 1; `forkLinks` give a fork's
-  * beat through a buffer to a unit further down a chain, or the head of another, whose chain it joins (a fork may then
-  * have one unit). A held link goes into a bank. From it: each unit's in-edges and out-edges, the units in topological
-  * order (Kahn's, the lowest index first among the units ready; the head first), the units owning the outer outputs,
-  * the sinks in unit order (`output` the first), and each unit's chain, its sink's place among them.
+  * or more chains, each the units whose links lead to a sink, the unit without an out-edge, which owns one outer
+  * output. A unit may take links on several of its inputs (a join, one link an input): its input has a beat when every
+  * one offers, and each producer gives one result a firing of it, so a chain is a tree of links ending at its sink;
+  * branches into a join behind one fork fire alike (LOWER checks it), one with a shorter latency waiting, frozen, for
+  * the other. A unit with two out-edges (a fork of links), two links into one input, a cycle and chains no fork joins
+  * are refused, with SnaxGroupRule's reasons. A fork is the units one reader's outer input feeds, the heads of chains,
+  * each of span 1; `forkLinks` give a fork's beat through a buffer to a unit further down a chain, or the head of
+  * another, whose chain it joins (a fork may then have one unit). A held link goes into a bank. From it: each unit's
+  * in-edges and out-edges, the units in topological order (Kahn's, the lowest index first among the units ready; the
+  * head first), the units owning the outer outputs, the sinks in unit order (`output` the first), and each unit's
+  * chain, its sink's place among them.
   */
 case class GroupDesc(
   name:      String,
@@ -69,7 +73,7 @@ case class GroupDesc(
 
   /** Each input fed inside the group, by a link or a fork link, as (unit, input). */
   private val fed: Seq[(Int, Int)] = links.map(e => e.to -> e.toInput) ++ forkLinks.map(e => e.to -> e.toInput)
-  for ((e, i)      <- links.zipWithIndex) {
+  for ((e, i) <- links.zipWithIndex) {
     require(
       Seq(e.from, e.to).forall(units.indices.contains) && e.depth >= 0,
       s"group $name: link $i: no such unit, or a depth below 0"
@@ -80,12 +84,25 @@ case class GroupDesc(
         s"${e.depth}; a held link is a buffer into a bank"
     )
   }
-  for ((e, i)      <- forkLinks.zipWithIndex)
+  for ((e, i) <- forkLinks.zipWithIndex)
     require(
       forks.indices.contains(e.fork) && units.indices.contains(e.to) && e.depth >= 1,
       s"group $name: fork link $i: no such fork or unit, or a depth below 1; a fork's branch to a unit down a chain " +
         "is a buffer of depth 1 or more"
     )
+
+  /** Per unit its in-edges and its out-edges, by link index. */
+  val ins:  Seq[Seq[Int]] = units.indices.map(k => links.indices.filter(links(_).to == k))
+  val outs: Seq[Seq[Int]] = units.indices.map(k => links.indices.filter(links(_).from == k))
+  for (k           <- units.indices) {
+    require(
+      outs(k).size <= 1,
+      s"group $name: unit $k has ${outs(k).size} out-edges (a fork of links): a unit gives its results to one link"
+    )
+    val into  = ins(k).map(links(_).toInput)
+    val twice = into.zipWithIndex.collectFirst { case (j, a) if into.drop(a + 1).contains(j) => j }
+    require(twice.isEmpty, s"group $name: unit $k: two links into its input ${twice.get}; each input has one")
+  }
   for (((k, j), i) <- fed.zipWithIndex) {
     val what = if (i < links.size) s"link $i" else s"fork link ${i - links.size}"
     require(
@@ -97,19 +114,6 @@ case class GroupDesc(
     (u, k)         <- units.zipWithIndex
     j              <- u.linked
   } require(fed.contains(k -> j), s"group $name: ${u.name}'s input $j: no link feeds it")
-
-  /** Per unit its in-edges and its out-edges, by link index. */
-  val ins:  Seq[Seq[Int]] = units.indices.map(k => links.indices.filter(links(_).to == k))
-  val outs: Seq[Seq[Int]] = units.indices.map(k => links.indices.filter(links(_).from == k))
-  for (k <- units.indices) {
-    val fork = outs(k).size > 1
-    require(
-      outs(k).size <= 1 && ins(k).size <= 1,
-      s"group $name: unit $k has ${if (fork) s"${outs(k).size} out-edges (a fork)"
-        else s"${ins(k).size} in-edges (a join)"}" +
-        ": a chain has neither"
-    )
-  }
 
   /** The units in topological order, the head first. */
   val order: Seq[Int] = {
