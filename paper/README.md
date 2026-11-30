@@ -6,7 +6,7 @@ The data behind the paper's figures, made again by one command. Each set is a JS
 
 | Set | Points | What they vary |
 |---|---|---|
-| `forms.json` | 21 | each tier A kernel's forms at int8, 64 × 64, W = 8: a tree from a shared base, branches by technique (`branch`, `label`) |
+| `forms.json` | 22 | each tier A kernel's forms at int8, 64 × 64, W = 8: a tree from a shared base, branches by technique (`branch`, `label`) |
 | `e2e.json` | 18 | the int8 MLP (`mlp_int`) at 256-256-128-16, batch 1: its three sets M1 shared (`mlp_int_v1`), M2 per layer (`mlp_int_v2`) and M3 chained (`mlp_int_col3_v1`, layer 3's bank at W3 = min(W, 8) lanes and R3 = 16 / W3 rows, since a bank of one row does not bind) at W = 1, 2, 4, 8, 16, 32 |
 | `limits.json` | 36 | at int64, 64 × 64: `mvt_v4` contiguous and padded (one engine against the layout) and `bicg_v2` sequential and pipelined, contiguous and padded (two engines at once); W = 4, 8, 16, 32 on 32 banks, and 16 and 64 banks at W = 8 with L1 kept at 128 KiB; bicg at W = 32 needs 132 crossbar inputs, so its points raise `l1.max_xbar_inputs` to 256 |
 
