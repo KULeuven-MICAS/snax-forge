@@ -29,14 +29,14 @@ Without `--run`, a row keeps its run columns from the CSV while its recipe and s
 | `set`, `id`, `kernel`, `branch`, `label`, `row`, `layout`, `W`, `banks`, `schedule`, `recipe`, `sets` | the set |
 | `est_cycles`, `est_accelerator_cycles`, `est_copy_cycles`, `est_bank_bound`, `xbar_inputs` | the ideal estimate (CONTRACTS, "Estimate"); `est_bank_bound` the largest group's fewest cycles of L1 time; `xbar_inputs` the TCDM crossbar's inputs (streamer channels, cores and AXI) |
 | `static_<part>_nj`, `static_nj`, `area_<part>_um2`, `area_um2`, `area_design_um2`, `leak_uw`, `leak_<part>_uw`, `static_leak_nj` | the cost model's six parts (datapath, control, streamers, crossbar, memory, DMA) and, in area only, the core and the rest of the cluster (CONTRACTS, "Cost model"); `area_um2` all of them, `area_design_um2` the datapath, control, streamers and crossbar; the six parts' leakage power (`leak_uw`, and per part with the core and the rest) and its energy over `est_cycles` |
-| `cycles`, `dynamic_<part>_nj`, `dynamic_nj`, `leak_design_nj`, `leak_core_nj`, `leak_rest_nj`, `idle_nj`, `passed` | with `--run`: the program's window, the energy run's dynamic totals by part, and the background lines (the leakage of the design, the core and the rest, and the idle floor, at the estimate's rates) over the program window, `cycles`; the energy run itself also counts boot and the result check (CONTRACTS, "Profile and trace") |
+| `cycles`, `dynamic_<part>_nj`, `dynamic_nj`, `leak_design_nj`, `leak_core_nj`, `leak_rest_nj`, `idle_nj`, `passed` | with `--run`: the program's window, the energy run's dynamic energy by part over the program's windows (`program`, not boot or the result check), and the background lines (the leakage of the design, the core and the rest, and the idle floor, at the estimate's rates) over the program window, `cycles` (CONTRACTS, "Profile and trace") |
 | `status` | `ok`, or why the point was refused or failed |
 
 ## What the estimate says
 
 From `pixi run paper forms` and `pixi run paper limits` (checked by `tests/paper/`):
 
-- `mvt_column` (`mvt_v5`, sequential): 1028 cycles, 26.18 nJ static, 951 435 µm² with the banks, the DMA, the core and the rest; `mvt_dma_copy`: 11 951 cycles, 803.39 nJ, of which 10 923 cycles and 435.83 nJ (the DMA's bursts) are the copy.
-- `mvt_contiguous_w8` and `mvt_padded_w8`: the same 1028 cycles and 241.08 nJ, as the estimate does not see bank conflicts (D155); at W = 32, 260 cycles against a bank bound of 520.
+- `mvt_column` (`mvt_v5`, sequential): 1028 cycles, 43.41 nJ static, 951 435 µm² with the banks, the DMA, the core and the rest; `mvt_dma_copy`: 11 951 cycles, 754.27 nJ, of which 10 923 cycles and 319.82 nJ (the DMA's bursts) are the copy.
+- `mvt_contiguous_w8` and `mvt_padded_w8`: the same 1028 cycles and 309.37 nJ, as the estimate does not see bank conflicts (D155); at W = 32, 260 cycles against a bank bound of 520.
 - The MLP's three sets take the same cycles within 3 % at each W (the layers run in turn, and the weights set the time): at W = 32, M1 3154 cycles and 248 k µm² of design, M3 3081 and 270 k, M2 3144 and 298 k. M1 has the smallest design at every W. The estimate leaves out the core's 115–175 cycles a task (SNAX-GVSoC at the small size), where M3's two tasks against M1's five do differ.
 - `bicg_pipeline_padded_w32` needs 132 crossbar inputs, past the 128 of SNAX's crossbar (`l1.max_xbar_inputs`): its point raises the limit to 256, SNAX-GVSoC's most (D85), and the estimate prices its crossbar extrapolated. Without the raise it is refused at design.

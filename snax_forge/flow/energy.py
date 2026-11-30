@@ -7,11 +7,14 @@ with ``marks`` its ``obs_marks.json``, or, ``marks`` None, the default build's (
 which writes no mark: one window, the whole run (a pipelined schedule's). ``est`` is the
 design's costed estimate. Each window between two snapshots (run/snapshots.py) is priced at the
 instances' prices (estimate/dynamic.py): its units' firings and pushes, its groups' busy cycles,
-its movers' requests and grants, the crossbar's counts of the DMA's copies inside L1, the DMA's
-bursts. ``static`` is the estimate's own six parts with the counts they were priced on. Beside
-the dynamic energy, each window's ``Background``: the design's leakage, the core's and the
-rest's, and the cluster's idle floor, each over the window's cycles. ``EnergyRun`` round-trips
-through ``to_dict`` / ``from_dict``.
+its movers' requests and grants, the crossbar's counts of the DMA's copies inside L1, the banks'
+reads and writes (the DMA's transfers among them), its cycles. ``static`` is the estimate's own
+six parts with the counts they were priced on. Beside the dynamic energy, each window's
+``Background``: the design's leakage, the core's and the rest's, and the core's and the rest's idle
+floor (the DMA's is in its part), each over the window's cycles. ``program`` is the six parts
+over the program's windows, those between boot and the result check (all of a default build's one
+window), the cycles a profile's ``total_cycles`` counts. ``EnergyRun`` round-trips through
+``to_dict`` / ``from_dict``.
 """
 
 from __future__ import annotations
@@ -36,6 +39,9 @@ from snax_forge.estimate.dynamic import (
 from snax_forge.run import Cluster, RunError
 from snax_forge.run.snapshots import BOOT, WHOLE, Window, snapshots, windows
 
+# The windows outside the program: boot and the result check (lower/c.py's last mark)
+OUTSIDE = (BOOT[0], "check")
+
 if TYPE_CHECKING:
     from snax_forge.dfg import Graph
     from snax_forge.estimate import Estimate
@@ -49,8 +55,8 @@ BACKGROUND = ("leak_design", "leak_core", "leak_rest", "idle")
 @dataclass(frozen=True)
 class Background:
     """What a cycle costs whatever the accelerators do: the leakage (µW) of the design's own six
-    parts (the ADFG's lumped segment), of the core and of the rest of the cluster, the fixed
-    parts' idle floor (pJ a cycle: core, DMA, rest), at the table's clock (ns)."""
+    parts (the ADFG's lumped segment), of the core and of the rest of the cluster, the core's and
+    the rest's idle floor (pJ a cycle; the DMA's is in its part), at the table's clock (ns)."""
 
     design_uw: float
     core_uw: float
@@ -81,7 +87,8 @@ def background_of(est: Estimate) -> Background:
         raise ValueError("the estimate is not costed on a platform: no leakage")
     f = costs.fixed
     return Background(leak["power"], f["core"].leak_uw, f["rest"].leak_uw,
-                      sum(f[k].idle_pj_cycle for k in FIXED_PARTS), leak["clock_ns"])  # fmt: skip
+                      sum(f[k].idle_pj_cycle for k in FIXED_PARTS if k != "dma"),
+                      leak["clock_ns"])  # fmt: skip
 
 
 @dataclass
@@ -100,6 +107,12 @@ class EnergyRun(JsonFile):
     def total(self) -> dict[str, float]:
         """nJ per part over every window."""
         return {k: sum(e.parts[k] for e in self.energies) for k in self.static.parts}
+
+    @property
+    def program(self) -> dict[str, float]:
+        """nJ per part over the program's windows (module doc)."""
+        es = [e for w, e in zip(self.windows, self.energies, strict=True) if w.kind not in OUTSIDE]
+        return {k: sum(e.parts[k] for e in es) for k in self.static.parts}
 
     def background_of(self, w: Window) -> dict[str, float]:
         """nJ per background line over the window's cycles; empty without a background."""
@@ -124,7 +137,8 @@ class EnergyRun(JsonFile):
              "windows": [w.to_dict() | {"energy": e.to_dict()}
                          | ({"background": self.background_of(w)} if self.background else {})
                          for w, e in zip(self.windows, self.energies, strict=True)],
-             "total": self.total, "static": self.static.to_dict()}  # fmt: skip
+             "total": self.total, "program": self.program,
+             "static": self.static.to_dict()}  # fmt: skip
         if self.background is not None:
             d |= {"background": self.background.to_dict(),
                   "background_total": self.background_total}  # fmt: skip
@@ -148,8 +162,8 @@ def mover_specs(cluster: Cluster) -> list[MoverSpec]:
 def counts_of(w: Window, cluster: Cluster) -> Counts:
     """A window's counts as the pricing reads them: per unit its firings and pushes, the groups'
     busy cycles added up and per group (a group's line is written by one of its units), per mover
-    its lanes' grants and stalls (requests) and grants, and the crossbar's counts of the DMA's
-    copies inside L1."""
+    its lanes' grants and stalls (requests) and grants, the crossbar's counts of the DMA's
+    copies inside L1, the banks' reads and writes added up and the window's cycles."""
     movers, per_lane = {}, {}
     for m in cluster.accelerator.movers:
         lanes = [w.counters.inputs[p] for p in m.ports if p in w.counters.inputs]
@@ -161,9 +175,9 @@ def counts_of(w: Window, cluster: Cluster) -> Counts:
     for k, c in w.counters.groups.items():
         g = group.get(k, k)
         groups[g] = groups.get(g, 0) + sum(c.values())
-    return Counts(
-        dict(w.counters.units), w.counters.busy(), movers, w.counters.copies, groups, per_lane
-    )
+    banks = (sum(b[0] for b in w.counters.banks), sum(b[1] for b in w.counters.banks))
+    return Counts(dict(w.counters.units), w.counters.busy(), movers, w.counters.copies, groups,
+                  per_lane, banks, w.cycles)  # fmt: skip
 
 
 def energy_of(lines: Sequence[Line], cluster: Cluster, marks: Sequence[dict[str, Any]] | None,
