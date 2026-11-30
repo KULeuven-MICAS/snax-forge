@@ -300,10 +300,10 @@ The `drawing` is `{nodes, edges, outlines, tasks}`; positions are the page's, ne
 | Field | Holds |
 |---|---|
 | node `id` | a container version `A@1`, a map or node id, or a hardware key: `unit:<instance>`, `link:<from>.<port>><to>.<port>`, `fifo:<fork>><instance>.<port>` (a fork's buffered branch, D196), `slicer:<instance>.<port>`, `packer:<instance>.<port>`, `mux:<instance>[.<port>]`, `demux:<instance>.<port>` |
-| node `kind`, `text`, `sub` | container, loop, tasklet, unit, link, slicer, packer, mux, demux, copy or block; its text; a loop's `var · n`, a fold's `over …` |
+| node `kind`, `text`, `sub` | container, loop, tasklet, unit, link, slicer, packer, mux, demux, copy or block; its text; a loop's `var · n`, a tasklet fold's `over …`, a unit's loops by the drawn loops' variables, its own in brackets where its loop is drawn on another's (`per n_t (n_1_t)`, `per n_t · fold over j_1_t`), a link's `a beat per …` (its writer's) |
 | node `sel` | what a click selects (a node, map or container name; a unit its first node) |
 | node `ins`, `outs` | port names in order; none on a container or loop, whose edges get a port each |
-| node `parent`, `chips` | its outline; `[node, task]` per node a unit runs, or a merged loop's other maps |
+| node `parent`, `chips` | its outline; `[node, task]` per node a unit runs, or a merged loop's other maps, `[map, null, var]` with the map's own variable where it is not the loop's |
 | node `layer`, `row`, `port_tasks`, `width_of` | `first` for a kernel input; a front loop's row; a mux's port per task; the unit a mux is as wide as |
 | edge `from`, `from_port`, `to`, `to_port` | its ends |
 | edge `sel` | what a click on it selects when not the edge: a link's edges their link node, a forked read's edges and its FIFO the container (`link`, `unlink`) |

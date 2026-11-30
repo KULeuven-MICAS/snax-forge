@@ -271,6 +271,24 @@ def drawing(g: Graph, tops: Sequence[Node], placed: dict[str, Any] | None = None
             outs += [c for c in n.outputs if c not in outs]
         return ins, outs
 
+    def shown(mp: Node) -> str:
+        """A loop's variable as drawn: its box's, its own after it when merged onto another's."""
+        own, drawn = mp.attrs["var"], nodes.get(find(mp.id), mp).attrs["var"]
+        return own if own == drawn else f"{drawn} ({own})"
+
+    def per(x: Node) -> list[str]:
+        """The loops a node fires a result under: its loops its output subset uses."""
+        out = set().union(*(m.names for m in x.outputs.values()))
+        return [shown(mp) for mp in maps_of[x.id] if mp.attrs["var"] in out]
+
+    def loops_line(x: Node) -> str:
+        """What a unit loops over: ``per`` the loops it gives a result under, then a fold's."""
+        over = [shown(mp) for mp in maps_of[x.id] if mp.attrs["var"] in _over(x, maps_of[x.id])]
+        line = [f"per {', '.join(per(x))}"] if per(x) else []
+        return " · ".join(
+            line + ([f"fold over {', '.join(over)}"] if over and api.folds(x) else [])
+        )
+
     def unit_box(n: Node) -> str:
         inst = n.attrs["instance"]
         bid = f"unit:{inst}"
@@ -281,9 +299,9 @@ def drawing(g: Graph, tops: Sequence[Node], placed: dict[str, Any] | None = None
                         nodes=[x.id for x in ns], ins=ins, outs=outs)  # fmt: skip
             if api.folds(n):
                 box["fold"] = True
-                overs = [", ".join(_over(x, maps_of[x.id])) for x in ns]
-                if any(overs):
-                    box["sub"] = "over " + " | ".join(dict.fromkeys(overs))
+            lines = [loops_line(x) for x in ns]
+            if any(lines):
+                box["sub"] = " | ".join(dict.fromkeys(x for x in lines if x))
             if inst in shared:
                 box["chips"] = [[x.id, task_of[x.id]] for x in ns]
         return bid
@@ -371,6 +389,8 @@ def drawing(g: Graph, tops: Sequence[Node], placed: dict[str, Any] | None = None
             box = d.box(bid, kind="link", text=api.compact_text(g, ln), sel=ln.id, ins=["in"],
                         outs=["out"], links=[])  # fmt: skip
             box["depth"] = ln.attrs["depth"]
+            if per(w):  # a beat each result its writer gives
+                box["sub"] = f"a beat per {', '.join(per(w))}"
         box = d.nodes[bid]
         if ln.id not in box["links"]:
             box["links"].append(ln.id)
@@ -573,8 +593,10 @@ def drawing(g: Graph, tops: Sequence[Node], placed: dict[str, Any] | None = None
     chips: dict[str, list[str]] = {}  # a box drawn on another's (a fork's reader) takes its chips
     for bid, maps in also.items():
         chips.setdefault(find(bid), []).extend(maps)
-    for bid, maps in chips.items():
-        d.nodes[bid]["chips"] = [[m, None] for m in dict.fromkeys(maps)]
+    for bid, maps in chips.items():  # each with its own variable where it is not the box's
+        var = nodes[bid].attrs["var"]
+        d.nodes[bid]["chips"] = [[m, None] + ([nodes[m].attrs["var"]] if nodes[m].attrs["var"] != var else [])
+                                 for m in dict.fromkeys(maps)]  # fmt: skip
     used = {e[k].split("@")[0] for e in d.edges for k in ("from", "to") if "@" in e[k]}
     csr_read = {n.inputs[c].data for n, _ in g.walk() for c in api.csr_connectors(g, n)}
     for c in g.containers:  # what no node uses: a box of its own in the inputs' row
