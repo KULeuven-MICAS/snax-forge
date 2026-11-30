@@ -149,13 +149,15 @@ def drawing(g: Graph, tops: Sequence[Node], placed: dict[str, Any] | None = None
                 for r, depth in n.attrs.get("buffers", {}).items()}  # fmt: skip
     halo_tap = {f"{n.attrs['instance']}.{p}": (n, t) for n, _ in g.walk() if n.kind == "halo"
                 for t, p in enumerate(n.attrs["ports"])}  # fmt: skip
+    first_tap = {(n.attrs["instance"], n.attrs["container"]): n.attrs["ports"][0]
+                 for n, _ in g.walk() if n.kind == "halo"}  # fmt: skip
     nested = [_maps_to(t) for t in tops]
     top_of = {n.id: t.id for t, under in zip(tops, nested, strict=True) for n, _ in under}
     maps_of = {n.id: maps for under in nested for n, maps in under}
     nodes = {n.id: n for under in nested for n, _ in under}
     # a link with an end in a folded block is drawn as its container, between the blocks
     ends = {c: [n for n in nodes.values() if n.kind == "accelerated"
-                for m in (*n.inputs.values(), *n.outputs.values()) if m.data == c]
+                and any(m.data == c for m in (*n.inputs.values(), *n.outputs.values()))]
             for c in linked}  # fmt: skip
     linked = {c: ln for c, ln in linked.items() if len(ends[c]) == 2}
 
@@ -315,6 +317,8 @@ def drawing(g: Graph, tops: Sequence[Node], placed: dict[str, Any] | None = None
             d.box(hid, kind="link", sel=h.id, ins=["in"], outs=list(h.attrs["ports"]), links=[],
                   text=f"{h.attrs['container']} · halo, {len(h.attrs['ports'])} taps")  # fmt: skip
             d.edge(hid, port, ub, port, once=True, style="link", sel=h.id)
+            if data in linked:  # its stream from a link: lanes, no slicer
+                return hid, "in"
             sl = slicer_of(n, h.attrs["ports"][0], data)
             if sl is None:
                 return hid, "in"
@@ -460,6 +464,15 @@ def drawing(g: Graph, tops: Sequence[Node], placed: dict[str, Any] | None = None
                 if m.data in linked:
                     ln = linked[m.data]
                     w = writer_of.get(m.data)
+                    tap = halo_tap.get(f"{n.attrs.get('instance')}.{port}")
+                    if tap is not None:  # into the halo: the link to its first tap, wires out
+                        hb = into(n, port, m.data, task)
+                        if tap[1] == 0 and w is not None:
+                            wp = next((p for p, x in w.outputs.items() if x.data == m.data), "out")
+                            d.edge(link_box(ln, w, wp, n, port), "out", *hb, once=True,
+                                   style="link", data=m.data, sub=api.memlet_text(m), node=n.id,
+                                   port=port, sel=ln.id)  # fmt: skip
+                        continue
                     wp = (
                         next((p for p, x in w.outputs.items() if x.data == m.data), "out")
                         if w
@@ -533,7 +546,8 @@ def drawing(g: Graph, tops: Sequence[Node], placed: dict[str, Any] | None = None
                     ln = linked[m.data]
                     r = readers_of.get(m.data)
                     rp = (
-                        next((p for p, x in r.inputs.items() if x.data == m.data), "in")
+                        first_tap.get((r.attrs.get("instance"), m.data))
+                        or next((p for p, x in r.inputs.items() if x.data == m.data), "in")
                         if r
                         else "in"
                     )

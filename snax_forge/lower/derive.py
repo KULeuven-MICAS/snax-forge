@@ -37,7 +37,6 @@ from snax_forge.design.streamers import (
     accelerators,
     firing_loops,
     group_runs,
-    halo_held,
     halo_of,
     instances,
     no_streamer,
@@ -118,18 +117,16 @@ def packed_values(values: dict[str, Any], d: int) -> dict[str, Any]:
 
 def halo_values(values: dict[str, Any], halo: Node, dtype: str, what: str) -> dict[str, Any]:
     """A halo's stream: its first tap's beats as one loop, each beat W elements on from
-    the one before, and H beats more, which its link only fills with (CONTRACTS, "Task
-    list"). A first tap whose beats do not follow each other is a ``LowerError``."""
+    the one before (CONTRACTS, "Task list"); the link flushes its last H windows itself. A
+    first tap whose beats do not follow each other is a ``LowerError``."""
     bounds = values["temporal_bounds"]
-    lanes, taps = halo.attrs["lanes"], len(halo.attrs["ports"])
-    step = lanes * np.dtype(dtype).itemsize
+    step = halo.attrs["lanes"] * np.dtype(dtype).itemsize
     starts = addresses({**values, "spatial_strides": []}, [])[:, 0]
     if len(starts) > 1 and not np.array_equal(np.diff(starts), np.full(len(starts) - 1, step)):
         raise LowerError(f"{what}: the halo's beats start at {starts[:4].tolist()}...; a halo's "
                          f"stream takes one beat after another, {step} bytes apart")  # fmt: skip
     beats = int(np.prod(bounds)) if bounds else 1
-    return {**values, "temporal_bounds": [beats + halo_held(taps, lanes)],
-            "temporal_strides": [step]}  # fmt: skip
+    return {**values, "temporal_bounds": [beats], "temporal_strides": [step]}
 
 
 def addresses(values: dict[str, Any], spatial_bounds: list[int]) -> np.ndarray:

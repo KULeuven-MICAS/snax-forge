@@ -1,11 +1,12 @@
 """halo_read and unhalo_read on the row blur, ``Y[j]``, ``Y[j + 1]``, ``Y[j + 2]`` at W lanes.
 
 Accepted when the first tap's beats follow each other over the whole run (the padded row is the
-container's row): the halo node names the unit, its ports in tap order and W, the container
-gets the rows its stream reads past its end, the reference run still equals NumPy, and
-``unhalo_read`` gives the graph back. Refused, each naming its fix: a row that does not run on
-into the next, an unbound reader, a container that is not there or already a halo's, taps that
-are not one element apart, and a link on the container.
+container's row): the halo node names the unit, its ports in tap order and W, the reference run
+still equals NumPy, and ``unhalo_read`` gives the graph back. Refused, each naming its fix: a
+row that does not run on into the next, an unbound reader, a container that is not there or
+already a halo's, taps that are not one element apart. A link into a halo gives its first tap:
+the image pipeline's y from gray (I2); a link into a unit reading the container on several
+ports without a halo, a halo_read after the link and an unhalo_read under it are refused.
 """
 
 from __future__ import annotations
@@ -47,13 +48,12 @@ def numpy_blur(y: np.ndarray) -> np.ndarray:
 
 
 def test_the_halo_names_the_unit_its_taps_and_lanes():
-    # the pad lanes of Y[j + 2] run 2 past the last row already: one row more after Y's end
-    assert padded_shape(blur(6, 16, 8), "Y") == (7, 16)
     g = halo_read(blur(6, 16, 8), "Y")
     (h,) = [n for n, _ in g.walk() if n.kind == "halo"]
     assert h.attrs == {"container": "Y", "instance": "blur", "ports": ["a", "b", "c"], "lanes": 8}
-    # H = 1 beat of 8 past the last: one row more after Y's end
-    assert padded_shape(g, "Y") == (7, 16)
+    # the pad lanes of Y[j + 2] run 2 past the last row: one row more after Y's end (the halo
+    # flushes those windows in hardware, the reference reads them as pads)
+    assert padded_shape(g, "Y") == padded_shape(blur(6, 16, 8), "Y") == (7, 16)
     y = np.random.default_rng(3).integers(0, 256, (6, 16), dtype=np.uint8)
     got = execute(g, {"Y": y, "X": np.zeros((6, 14), np.uint8)})["X"]
     assert np.array_equal(got, numpy_blur(y))
@@ -90,9 +90,18 @@ def test_halo_read_refuses(graph, container, code, text):
     assert e.value.code == code
 
 
-def test_a_halo_and_a_link_do_not_share_a_container():
-    """The image pipeline's y, gray's output, read by the row blur through its halo."""
+def test_a_link_gives_a_halo_its_first_tap():
+    """The image pipeline's y, gray's output, read by the row blur through its halo (I2)."""
+    from snax_forge.design.streamers import link_ends, linked_ports
+
     g = steps("gray_blur_threshold_v1")[-1]
-    with pytest.raises(LinkError) as e:
-        link(g, "y", 1, "image")
-    assert e.value.code == "link.halo"
+    linked = link(g, "y", 1, "rows")
+    (k,) = [n for n, _ in linked.walk() if n.kind == "link"]
+    assert link_ends(linked, k) == ("gray.out", "rowblur.a")
+    assert {"rowblur.b", "rowblur.c"}.isdisjoint(linked_ports(linked))
+    with pytest.raises(LinkError, match="reads it on \\['c', 'b', 'a'\\]; a link gives one port"):
+        link(unhalo_read(g, "y"), "y", 1, "rows")
+    with pytest.raises(HaloError, match="unlink it first"):
+        unhalo_read(linked, "y")
+    with pytest.raises(HaloError, match="unlink it, halo_read, then link it"):
+        halo_read(linked, "y")

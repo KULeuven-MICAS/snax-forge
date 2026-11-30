@@ -3,15 +3,16 @@
 ``halo_read(container)`` takes the bound unit that reads ``container`` on T >= 2 input ports
 whose beats are the same but each shifted by one more element along the lanes (a stencil's
 neighbours: the 1-2-1 blur's ``Y[j]``, ``Y[j + 1]``, ``Y[j + 2]``), and adds a halo node
-recording the unit, its ports in tap order (shift 0 first) and its lanes W. One streamer then
-reads the first tap's beats as one stream, H = ceil((T - 1) / W) beats longer, and a halo
-link cuts each beat and the H before it into the T taps (design/streamers.py's ``halo_taps``;
-CONTRACTS, "Recipe"). The first tap's beats must follow each other in the container (one
-stream over the whole run: a row the lanes do not fill is split by a word's elements first, so
-its padded row is the container's row). No memlet changes,
-so the reference check is unchanged. ``unhalo_read(container)`` takes the halo node off. The
-sites take the container's name or the unit's node; a refusal is a ``HaloError``
-(``halo.<rule>``) naming its fix.
+recording the unit, its ports in tap order (shift 0 first) and its lanes W. One stream then
+gives the first tap's beats, from a streamer or from a ``link`` made after this step, and a
+halo link cuts each beat and the H = ceil((T - 1) / W) before it into the T taps, flushing H
+beats of its own after the last (design/streamers.py's ``halo_taps``; CONTRACTS, "Recipe").
+The first tap's beats must follow each other in the container (one stream over the whole run:
+a row the lanes do not fill is split by a word's elements first, so its padded row is the
+container's row). No memlet changes, so the reference check is unchanged.
+``unhalo_read(container)`` takes the halo node off, before any link on it. The sites take the
+container's name or the unit's node; a refusal is a ``HaloError`` (``halo.<rule>``) naming its
+fix.
 """
 
 from __future__ import annotations
@@ -39,8 +40,10 @@ def _reader(g: Graph, container: str, what: str) -> tuple[Node, list[str]]:
         raise HaloError("halo.container", f"{what}: no container of that name")
     for n, _ in g.walk():
         if n.kind in ("halo", "fork", "link") and n.attrs["container"] == container:
-            raise HaloError("halo.container", f"{what}: it is already a {n.kind}'s ({n.id}); a "
-                            "halo reads a container no fork or link takes")  # fmt: skip
+            fix = ("unlink it, halo_read, then link it" if n.kind == "link"
+                   else "a halo reads a container no fork takes")  # fmt: skip
+            raise HaloError("halo.container", f"{what}: it is already a {n.kind}'s ({n.id}); "
+                            f"{fix}")  # fmt: skip
     found = [(n, [p for p, m in n.inputs.items() if m.data == container])
              for n, _ in g.walk() if any(m.data == container for m in n.inputs.values())]  # fmt: skip
     if len(found) != 1 or found[0][0].kind != "accelerated":
@@ -134,6 +137,9 @@ def unhalo_read(g: Graph, container: str) -> Graph:
     """The inverse of halo_read: the halo node gone."""
     if _unhalo_site(g, container)["container"] != container:  # a halo node's id
         raise HaloError("halo.container", f"unhalo_read {container!r}: no halo of that container")
+    if any(n.kind == "link" and n.attrs["container"] == container for n, _ in g.walk()):
+        raise HaloError("halo.container", f"unhalo_read {container!r}: a link gives the halo its "
+                        "beats; unlink it first")  # fmt: skip
     g = _copy(g)
     (node,) = [n for n, _ in g.walk() if n.kind == "halo" and n.attrs["container"] == container]
     body, i, _ = _locate(g, node.id)

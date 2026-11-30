@@ -162,13 +162,16 @@ def links(graph: Graph) -> list[Node]:
 
 def link_ends(graph: Graph, link: Node) -> tuple[str, str]:
     """A link's ``from`` and ``to`` as ``"<instance>.<port>"``: the writer's port and the
-    reader's whose memlets name its container."""
+    reader's whose memlets name its container (into a halo, its first tap)."""
     a, ends = link.attrs, []
+    first = {h.attrs["instance"]: h.attrs["ports"][0] for h in halos(graph)
+             if h.attrs["container"] == a["container"]}  # fmt: skip
     for inst, side in ((a["from"], "outputs"), (a["to"], "inputs")):
         # the instance's node whose memlet names the container: one of several when nodes share
         # the instance, each with its own link (mvt's tmp0_prod and tmp2_prod)
-        (port,) = {p for n in accelerated(graph) if n.attrs["instance"] == inst
-                   for p, m in getattr(n, side).items() if m.data == a["container"]}  # fmt: skip
+        ports = {p for n in accelerated(graph) if n.attrs["instance"] == inst
+                 for p, m in getattr(n, side).items() if m.data == a["container"]}  # fmt: skip
+        (port,) = {first[inst]} if side == "inputs" and inst in first else ports
         ends.append(f"{inst}.{port}")
     return ends[0], ends[1]
 

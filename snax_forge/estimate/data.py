@@ -8,7 +8,7 @@ tailed split.
 ``outer_ports`` gives the bound ports on no link. A port's beats come from the firing loops its
 streamer runs over (design/streamers.py's ``port_loops``), its num_slc as the DFG viewer's
 ``packing``; a packed output's or a sliced input's beats are its words (its innermost loop
-over d_out or d_in), a halo's stream H beats more. A link's and a local value's traffic is not
+over d_out or d_in), a halo's stream one loop of them. A link's and a local value's traffic is not
 L1 traffic.
 """
 
@@ -23,7 +23,6 @@ import numpy as np
 from snax_forge import expr
 from snax_forge.design.streamers import (
     firing_loops,
-    halo_held,
     halo_of,
     instance_of,
     links,
@@ -119,10 +118,8 @@ def outer_ports(graph: Graph) -> list[tuple[Node, str, PortData]]:
             counts = [lp.count for lp in mine]
             lanes = stream_lanes(graph, n, inst, p.name)  # one for a broadcast
             d = per_word(graph.containers[m.data].dtype, lanes, WORD_BITS)
-            halo = halo_of(graph, f"{n.attrs['instance']}.{p.name}")
-            if halo is not None:  # one loop of beats and H more, over d_in a word
-                beats = prod(counts) + halo_held(len(halo.attrs["ports"]), halo.attrs["lanes"])
-                beats = -(-beats // d)
+            if halo_of(graph, f"{n.attrs['instance']}.{p.name}") is not None:  # one loop of beats
+                beats = -(-prod(counts) // d)
             else:
                 if d > 1:  # words: the innermost loop of more than one push or pop over d
                     k = next((i for i in range(len(counts) - 1, -1, -1) if counts[i] > 1), None)

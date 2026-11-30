@@ -391,7 +391,8 @@ def group_blocks(graph: Graph, job_width: int = 32,
         fed = {to for _, _, to in ends} | set(branches) | set(halo_taps(graph))
         taken = {frm for _, frm, _ in ends}
         slicers = _slicers(graph, insts, members, ends)
-        # NB (D211): a halo's link only fills on its first H beats of a run, before any firing
+        # NB (D211): a halo's unit fires after its link's first H beats of a run, and its last H
+        # windows come from H beats the link flushes after its source's last
         fill = sum(halo_held(len(h.attrs["ports"]), h.attrs["lanes"]) for h in cut)
         rule_units = [{"name": u, "L": insts[u].latency, "ii": insts[u].initiation_interval,
                        "span": insts[u].span,

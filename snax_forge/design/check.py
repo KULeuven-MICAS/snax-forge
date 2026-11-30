@@ -856,7 +856,7 @@ def _connect_halo(design: Design) -> Iterable[Problem]:
 
 def _memory_halo(design: Design) -> Iterable[Problem]:
     """A halo's container lies in L1 as contiguous rows (no pitch): its stream runs on across
-    rows, the first tap's beats and the H beats past them one run of addresses."""
+    rows, the first tap's beats one run of addresses."""
     if design.memory is None:
         return
     for h in halos(design.graph):
@@ -1073,10 +1073,13 @@ def _memory_residency(design: Design) -> Iterable[Problem]:
         if not cont.transient and not lays.get(c):
             yield Problem("memory.residency", f"container {c}", "lives in no memory")
     linked = linked_ports(design.graph)
+    taps = halo_taps(design.graph)
     for n in accelerated(design.graph):
         slots = slot_connectors(n)
         for conn, mlet in {**n.inputs, **n.outputs}.items():
             if f"{n.attrs['instance']}.{conn}" in linked:  # a link: no L1, no streamer
+                continue
+            if f"{n.attrs['instance']}.{conn}" in taps:  # its halo's first tap is checked
                 continue
             if conn in slots:  # a CSR's value: the core reads it where it lives
                 continue

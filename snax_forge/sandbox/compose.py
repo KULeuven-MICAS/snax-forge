@@ -633,9 +633,6 @@ def _ends(g: Graph, container: str) -> tuple[Node, Node]:
                         "(a fused nest's local value is no link)")  # fmt: skip
     if any(n.kind == "link" and n.attrs["container"] == container for n, _ in g.walk()):
         raise LinkError("link.container", f"{what}: already a link")
-    if any(n.kind == "halo" and n.attrs["container"] == container for n, _ in g.walk()):
-        raise LinkError("link.halo", f"{what}: its reader cuts it into a halo's taps; a halo "
-                        "reads from L1 for now (unhalo_read it to link it)")  # fmt: skip
     writers = [n for n, _ in g.walk() if any(m.data == container for m in n.outputs.values())]
     readers = [n for n, _ in g.walk() if any(m.data == container for m in n.inputs.values())]
     if len(writers) != 1 or len(readers) != 1:
@@ -733,7 +730,16 @@ def link(g: Graph, container: str, depth: int, group: str) -> Graph:
                             f"fork; link {f.attrs['container']} first (a buffer on its "
                             "branch)")  # fmt: skip
     (wp,) = [p for p, m in w.outputs.items() if m.data == container]
-    (rp,) = [p for p, m in r.inputs.items() if m.data == container]
+    rps = [p for p, m in r.inputs.items() if m.data == container]
+    halo = next((n for n, _ in g.walk() if n.kind == "halo" and n.attrs["container"] == container),
+                None)  # fmt: skip
+    if halo is not None:  # the link gives the halo's stream: its first tap's beats
+        rp = halo.attrs["ports"][0]
+    elif len(rps) > 1:
+        raise LinkError("link.halo", f"{what}: {r.id} reads it on {rps}; a link gives one port, "
+                        "so cut its reads into a halo's taps first (halo_read)")  # fmt: skip
+    else:
+        (rp,) = rps
     wb, rb = beats(g, w, wp), beats(g, r, rp)
     if wb != rb:
         raise LinkError("link.order", f"{what}: {w.id}.{wp} gives {len(wb)} beats of "

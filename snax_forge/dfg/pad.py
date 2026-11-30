@@ -9,9 +9,8 @@ identity of the fold that reads the container (``fold_op``) at its dtype, else 0
 need different pads raise ``DfgError``); ``code_on_pads`` is what a unit writes into its
 output's pad lanes, its code on its inputs' pads, None when it cannot say. ``tailed_split``,
 ``valid_count`` and ``split_factor`` read a split's record. A pad lane read at an offset runs
-on into the next row (row-major), and past the container's end at the last row; a halo's stream
-(sandbox/halo.py) reads H beats past its last one: the padded shape has whole rows more after
-the end for either. The reference executor reads a pad lane as ``pad_value`` and never writes
+on into the next row (row-major), and past the container's end at the last row: the padded
+shape has whole rows more after the end for it. The reference executor reads a pad lane as ``pad_value`` and never writes
 one, checking it stays inside the padded container; the memory plan lays a container out over
 its padded shape, and data.h fills the pads.
 """
@@ -124,11 +123,9 @@ def padded_shape(graph: Graph, c: str) -> tuple[int, ...]:
                     if var in names:
                         padded[d] = max(padded[d], -(-shape[d] // w) * w)
     # elements past the padded end: a pad lane's read at an offset (a stencil's j + 2 runs on
-    # into the next row, past the last row at the end) and a halo's H beats past its stream's last
-    extra = max([_spill(graph, c, padded, node, outer) for node, outer in _users(graph, c)]
-                + [-(-(len(h.attrs["ports"]) - 1) // h.attrs["lanes"]) * h.attrs["lanes"]
-                   for h, _ in graph.walk()
-                   if h.kind == "halo" and h.attrs["container"] == c], default=0)  # fmt: skip
+    # into the next row, past the last row at the end)
+    extra = max((_spill(graph, c, padded, node, outer) for node, outer in _users(graph, c)),
+                default=0)  # fmt: skip
     if extra > 0:  # whole rows after the container's end
         padded[0] += -(-extra // prod(padded[1:])) if len(padded) > 1 else extra
     return tuple(padded)
