@@ -149,7 +149,7 @@ def test_the_energy_run_round_trips_and_reports():
     assert "| 2 | run | run acc | 30 |" in text
     assert "| static |  | one run of the accelerator | 16 |" in text
     assert "| crossbar: requests | 204 | 192 |" in text
-    assert "## Leakage and the idle floor" in text and "| all | 140 | 2.830 |" in text
+    assert "## Leakage and the idle floor" in text and "| all | 140 | 2.816 |" in text
 
 
 def test_the_program_leaves_out_boot_and_the_result_check():
@@ -274,7 +274,7 @@ def test_a_refusal_costs_its_fraction_and_every_cycle_its_floor():
     assert 0.1 < p.r_strm < 0.2 and 0 <= p.r_xbar < 0.01
     assert p.r_movers and all(0.05 < r < 0.3 for r in p.r_movers.values())
     assert set(p.floor) == {"streamers", "crossbar", "dma"} and p.floor["dma"] == pytest.approx(
-        3.378, abs=0.001
+        3.358, abs=0.001
     )
     assert got.parts["dma"] == pytest.approx(p.floor["dma"] * w.cycles / 1000)
     dma_out = e.windows[3]

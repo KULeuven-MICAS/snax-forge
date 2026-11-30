@@ -103,9 +103,9 @@ def test_the_fixed_parts_and_the_dma_engine(costs):
     t = costs.terms
     assert (round(t.r_strm, 3), round(t.r_xbar, 4)) == (0.151, 0.0018)
     assert t.floor(22, 16) == pytest.approx(
-        {"streamers": 2.778, "crossbar": 2.343, "dma": 3.378}, abs=0.001
+        {"streamers": 2.867, "crossbar": 2.204, "dma": 3.358}, abs=0.001
     )
-    assert t.e_l2_pj == pytest.approx(54.48, abs=0.01)
+    assert t.e_l2_pj == pytest.approx(55.10, abs=0.01)
 
 
 def test_a_readers_refusal(costs):
