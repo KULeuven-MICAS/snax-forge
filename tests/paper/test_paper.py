@@ -26,7 +26,7 @@ def point(name: str, pid: str):
 
 
 def test_the_sets_load_with_unique_ids_and_full_range_data():
-    for name, n in (("forms", 21), ("limits", 36), ("e2e", 18)):
+    for name, n in (("forms", 21), ("limits", 36), ("e2e", 30)):
         _, points = paper.load_set(name)
         assert len(points) == n
         assert all("design.data=full" in p.sets for p in points)
@@ -52,6 +52,16 @@ def test_the_mlps_sets_take_about_the_same_cycles_and_m1_the_least_design():
     assert design["mlp_shared_w32"] == pytest.approx(247.9e3, rel=1e-3)
     assert design["mlp_chain_w32"] == pytest.approx(270.4e3, rel=1e-3)
     assert design["mlp_per_layer_w32"] == pytest.approx(298.4e3, rel=1e-3)
+
+
+def test_the_chained_image_pipeline_takes_half_the_cycles_and_less_design():
+    """The README's image line at W = 32: I2's two groups against I1's four, in turn."""
+    rows = {pid: paper.row_of(*point("e2e", pid), run=False)
+            for pid in ("img_stage_w32", "img_chain_w32")}  # fmt: skip
+    assert {pid: r["est_cycles"] for pid, r in rows.items()} == {
+        "img_stage_w32": 2033, "img_chain_w32": 1019}  # fmt: skip
+    assert rows["img_stage_w32"]["area_design_um2"] == pytest.approx(387.1e3, rel=1e-3)
+    assert rows["img_chain_w32"]["area_design_um2"] == pytest.approx(268.6e3, rel=1e-3)
 
 
 def test_the_estimate_does_not_see_the_layout_and_flags_the_bank_bound():
