@@ -57,8 +57,9 @@ NOT_RTL = {
     "gesummv_v4",
     "blur_rows_v1_w1",
     "gray_blur_threshold_v2",
-    # a tiled layout changes no accelerator.json: matmul_v4's fixture serves it
+    # a tiled or interleaved layout changes no accelerator.json: matmul_v4's fixture serves it
     "matmul_v4_tiled",
+    "matmul_v4_interleaved",
 }
 # Each fixture: its recipe and --set values; forge/'s designs at forge/'s sizes, then the ones a
 # Chisel spec needs that forge/ does not hold (their accelerator.json and streamer hjsons beside)

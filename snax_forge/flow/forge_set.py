@@ -65,6 +65,7 @@ def designs(*recipes: str | Design) -> list[Design]:
 
 PADDED = "memory.passes.layout=padded_rows"  # each row a word longer
 TILED = "memory.passes.layout=tiled"  # an array's operands in its beat's tiles
+INTERLEAVED = "memory.passes.layout=interleaved"  # A's and B's tiles in each other's gaps
 SEQUENTIAL = "design.schedule=sequential"
 # One point per integration feature, the forge/ folders' at the recipes' sizes
 QUICK = designs(Design("vecadd_v1_1", ("W=1",)),  # sliced inputs, a packed output
@@ -107,7 +108,7 @@ SETS["join1"] = [*QUICK, Design("gesummv_v4")]
 # GEMM1's own while it is open: the quick set, the two arrays (16 x 24 x 32), the inner one
 # tiled, and gemm with its product on the inner array
 SETS["gemm1"] = [*QUICK, *designs("matmul_v4", Design("matmul_v4", (TILED,)), "matmul_v3",
-                                  "gemm_v3")]  # fmt: skip
+                                  "gemm_v3", Design("matmul_v4", (INTERLEAVED,)))]  # fmt: skip
 SETS["e2e1"] = [
     Design("mlp_int_col3_v1"),
     *(Design(r, (*MLP_LARGE, f"W={w}")) for r in ("mlp_int_v1", "mlp_int_v2") for w in (8, 32)),
