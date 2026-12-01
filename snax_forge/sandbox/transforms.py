@@ -386,7 +386,7 @@ class _Site:
     pattern: Node
     smap: Node
     temporal: list[Node]
-    copies: tuple[Node, ...] = ()  # spatial maps between the firing loops and the lanes (D217)
+    copies: tuple[Node, ...] = ()  # spatial maps between the firing loops and the lanes
 
 
 def _bind_params(g: Graph, node: str) -> dict[str, Any]:
@@ -415,7 +415,7 @@ class _Bound:
 
 def _bind_site(g: Graph, node: str, what: str) -> _Site:
     """The match: the node is the only node of a spatial map, or a fused nest's spatial map;
-    the spatial maps just around that are its copies (D217), every map further out temporal."""
+    the spatial maps just around that are its copies, every map further out temporal."""
     body, i, outer = _locate(g, node)
     if body[i].kind == "map":  # a fused nest's spatial map (fuse_map): its tasklets as one
         smap, found = body[i], fused_tree(body[i])
@@ -1055,7 +1055,7 @@ def _check_order(
     """The memlet over the temporal maps and the lanes gives the nest's order.
 
     ``smap`` None: a folding output, one lane, over the temporal maps its
-    memlet uses (one beat per T firings). Each copy's order is its own (D217): checked on the
+    memlet uses (one beat per T firings). Each copy's order is its own: checked on the
     first copy, the others moved by their copy variables.
     """
     env: dict[str, Any] = dict(g.bound_symbols)

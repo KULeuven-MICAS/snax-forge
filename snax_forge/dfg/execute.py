@@ -15,7 +15,7 @@ permuted (``np.transpose``), into its output. Pad lanes (dfg/pad.py) are read as
 innermost firing loops its port's memlet does not depend on (dot's T = N / W); bind and
 SNAX-LOWER use it too. An index outside its container, two iterations writing one element
 without a fold, or a spatial map around an accelerated node outside its firing loops raise
-``ExecutionError``; the spatial maps just around it are its copies (D217), each run as a task.
+``ExecutionError``; the spatial maps just around it are its copies, each run as a task.
 """
 
 from __future__ import annotations

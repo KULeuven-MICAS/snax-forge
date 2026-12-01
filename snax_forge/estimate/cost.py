@@ -86,6 +86,7 @@ class Block:
     params: Mapping[str, Any]
     fires: int
     switches: float = 1.0
+    copies: int = 1  # identical copies firing in lockstep, each priced alike
 
 
 @dataclass
@@ -425,8 +426,7 @@ def shares(parts: Mapping[str, Part]) -> dict[str, tuple[float | None, float | N
 def block_cost(table: Table, block: Block, bits: int, cycles: int) -> BlockCost:
     """One block's cost on ``table`` (CONTRACTS, "Cost model"): its fires, each its comb energy
     once per change of its inputs (``switches``) and its bits loading (a packer's or a slicer's, the bits its table point says load per push or
-    pop; a ``LinkBuffer``'s one entry of its ``depth``, a ring); ``cycles`` is not used, a held
-    flop costing nothing."""
+    pop; a ``LinkBuffer``'s one entry of its ``depth``, a ring), each times its ``copies``; ``cycles`` is not used, a held flop costing nothing."""
     p = block.params
     got = None
     if block.datapath is not None:
@@ -437,9 +437,10 @@ def block_cost(table: Table, block: Block, bits: int, cycles: int) -> BlockCost:
     if block.datapath == "LinkBuffer" and p.get("depth", 1) > 1:  # a ring: one entry a push
         loading = bits / p["depth"]
     e_fire = e_comb * block.switches + loading * table.e_load_pj
-    return BlockCost(block.datapath, block.fires, got.found if got is not None else None, comb,
-                     bits * table.flop_um2, e_fire, block.fires * e_fire / 1000,
-                     leak + bits * table.flop_leak_uw, block.switches)  # fmt: skip
+    k = block.copies  # a fire of all copies, each its own comb and bits
+    return BlockCost(block.datapath, block.fires, got.found if got is not None else None, k * comb,
+                     k * bits * table.flop_um2, k * e_fire, block.fires * k * e_fire / 1000,
+                     k * (leak + bits * table.flop_leak_uw), block.switches)  # fmt: skip
 
 
 def group_cost(table: Table, units: Mapping[str, Block], links: Mapping[str, Block],

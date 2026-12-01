@@ -47,7 +47,7 @@ def test_every_step_equals_the_kernel_reference(name):
 
 
 def test_a_spatial_map_around_an_accelerated_node_runs_its_copies():
-    """D217: vecadd's firing loop tagged spatial makes its 16 firings 16 copies of one firing
+    """vecadd's firing loop tagged spatial makes its 16 firings 16 copies of one firing
     each; the copies run one by one and give the same C."""
     d = as_dict("vecadd_accelerated")
     d["body"][0]["attrs"]["loop.kind"] = "spatial"

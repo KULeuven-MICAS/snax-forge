@@ -17,7 +17,7 @@ from typing import Any
 
 from snax_forge.brm import SEED
 from snax_forge.common import CodedError, fresh
-from snax_forge.design.streamers import group_of
+from snax_forge.design.streamers import copy_loops, group_of
 from snax_forge.dfg import Graph, Node
 
 from .compose import _path, beats, chains_problem, fork_sets
@@ -61,6 +61,10 @@ def _readers(g: Graph, container: str, what: str) -> list[tuple[Node, str]]:
 def _check(g: Graph, container: str, group: str, what: str) -> list[tuple[Node, str]]:
     found = _readers(g, container, what)
     first, port = found[0]
+    copied = {n.id: [lp.count for lp in copy_loops(g, n)] for n, _ in found}
+    if len({tuple(c) for c in copied.values()}) > 1:  # NB (D217): one copy structure a group
+        raise ForkError("fork.copies", f"{what}: its readers' copies differ ({copied}); a fork "
+                        "joins units copied alike")  # fmt: skip
     want = beats(g, first, port)
     for n, p in found[1:]:
         got = beats(g, n, p)
