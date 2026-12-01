@@ -561,10 +561,10 @@ def drawing(g: Graph, tops: Sequence[Node], placed: dict[str, Any] | None = None
                 for i in passed:
                     hops.append((chain[i], [maps[j].attrs["var"] for j in range(prev + 1, i)], i))
                     prev = i
-                if not passed:
-                    skipped_all = [mp.attrs["var"] for mp in maps]
-                else:
-                    skipped_all = []
+                # the last hop, into the leaf, skips the loops after the last one passed: a
+                # trailing temporal loop reuses the read in time, a copy loop shares it in space
+                start = passed[-1] + 1 if passed else 0
+                skipped_all = [mp.attrs["var"] for mp in maps[start:]]
                 seeded = port == SEED
                 perm = n.attrs.get(TRANSPOSE, {}).get(c)
                 a, ap = src, None
