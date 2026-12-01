@@ -60,7 +60,7 @@ GRAMMAR: dict[str, dict[str, list[tuple[Fields, Fields]]]] = {
             ({"mark", "bank", "reads", "writes", "conflicts"}, set()),
             ({"mark", "copy_reads", "copy_writes"}, set()),
             ({"mark", "busy", "stall_in", "stall_out", "flush"}, set()),
-            ({"mark", "unit", "firings", "pushes"}, set()),
+            ({"mark", "unit", "firings", "pushes"}, {"copies"}),  # copies: a copied unit's
             ({"mark", "mover", "busy", "stall_xbar", "stall_fifo", "idle"}, set()),
         ),
         "dma": forms(
