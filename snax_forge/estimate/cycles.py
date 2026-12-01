@@ -25,6 +25,7 @@ from typing import Any
 from snax_forge.brm import SEED
 from snax_forge.common import CodedError, repo_root
 from snax_forge.design.streamers import (
+    copies,
     firing_loops,
     forked_ports,
     forks,
@@ -38,6 +39,7 @@ from snax_forge.design.streamers import (
     instances,
     is_held,
     packed,
+    port_copies,
     port_dtype,
     sliced,
     stream_lanes,
@@ -263,7 +265,8 @@ def _datapath_blocks(graph: Graph, insts: dict[str, Any], members: list[str],
     for u in members:
         inst = insts[u]
         dp = (inst.impl.binding or {}).get("datapath")
-        units[u] = Block(dp, {}, firings[u] * inst.span)
+        k = copies(graph, nodes[u])  # the unit's copies, priced alike
+        units[u] = Block(dp, {}, firings[u] * inst.span, copies=k)
         if dp not in DATAPATHS or dp not in cat:
             continue
         try:
@@ -273,7 +276,7 @@ def _datapath_blocks(graph: Graph, insts: dict[str, Any], members: list[str],
         filled[u] = Unit(u, inst.brm.name, dp, f.ports, dict(f.params), inst.latency,
                          inst.initiation_interval, [], f.op_type, inst.span,
                          dict(f.scalars))  # fmt: skip  # the CSR flags, as gen-rtl fills them
-        units[u] = Block(dp, fill(None, filled[u], cat[dp]), firings[u] * inst.span)
+        units[u] = Block(dp, fill(None, filled[u], cat[dp]), firings[u] * inst.span, copies=k)
     per = _switches(insts, members, ends, firings)
     units = {u: replace(b, switches=per[u]) for u, b in units.items()}
     bits = {u: flops(b.datapath, b.params, cat) for u, b in units.items() if u in filled}
@@ -290,7 +293,8 @@ def _datapath_blocks(graph: Graph, insts: dict[str, Any], members: list[str],
             continue
         end = filled[unit].ports[port]
         links[name] = Block("LinkBuffer", buffer_params(depth, end.lanes, end.dtype,
-                                                        cat["LinkBuffer"]), gives[unit])  # fmt: skip
+                                                        cat["LinkBuffer"]), gives[unit],
+                            copies=units[unit].copies)  # fmt: skip
         bits[name] = flops("LinkBuffer", links[name].params, cat)
     for r, (fork, depth) in (branches or {}).items():  # a fork's FIFO, one push a beat
         unit, port = r.split(".", 1)
@@ -317,7 +321,8 @@ def _datapath_blocks(graph: Graph, insts: dict[str, Any], members: list[str],
             d_out = packed(port.dtype, port.lanes, True, WORD_BITS)
             if d_out > 1:
                 params = {"d_out": d_out, "lanes": port.lanes, "dtype": port.dtype}
-                links[f"{u}.{p}"] = Block("FifoPacker", params, gives[u])
+                links[f"{u}.{p}"] = Block("FifoPacker", params, gives[u],
+                                          copies=port_copies(graph, nodes[u], p))  # fmt: skip
                 bits[f"{u}.{p}"] = packer_bits(d_out, port.lanes, port.dtype)
     for k, b in _slicers(graph, insts, members, ends).items():  # a sliced outer input's
         u, p = k.split(".", 1)
@@ -376,9 +381,10 @@ def _slicers(graph: Graph, insts: dict[str, Any], members: list[str],
             dtype = port_dtype(graph, nodes[u], p)
             lanes = stream_lanes(graph, nodes[u][0], insts[u], p)  # one for a broadcast
             d_in = sliced(dtype, lanes, False, WORD_BITS)
-            if d_in > 1:
+            if d_in > 1:  # one a distributed port's copy
                 out[f"{u}.{p}"] = Block("FifoSlicer", {"d_in": d_in, "lanes": lanes,
-                                                       "dtype": dtype}, 0)  # fmt: skip
+                                                       "dtype": dtype}, 0,
+                                        copies=port_copies(graph, nodes[u][0], p))  # fmt: skip
     return out
 
 

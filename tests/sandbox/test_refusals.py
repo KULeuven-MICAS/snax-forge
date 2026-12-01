@@ -219,6 +219,20 @@ def _the_bind_site_names_a_spatial_tag():
     bind(g, "sum", "accumulate", "chisel_adder_tree", "acc", {"W": 4})
 
 
+def _a_link_joins_units_copied_alike():
+    from snax_forge.sandbox import Recipe, apply_recipe
+
+    d = json.loads(recipe_path("matmul_v4").read_text())
+    k = next(i for i, st in enumerate(d["steps"]) if st["params"].get("map") == "sum_map")
+    d["steps"][k:] = [  # the sum's nest split for its lanes only: no copies
+        {"transform": "tag_map", "params": {"map": "sum_map", "kind": "temporal"}},
+        {"transform": "tag_map", "params": {"map": "sum_map_1", "kind": "temporal"}},
+        {"transform": "split_map", "params": {"map": "sum_map_2", "factor": "K_u"}},
+        *d["steps"][-2:],
+    ]
+    apply_recipe(Recipe.from_dict(d), imported("matmul", types="i8"))
+
+
 def _refused_the_tasklet_instead_of_its_map():
     bind(interchanged(), "sum", **LANE)
 
@@ -297,6 +311,7 @@ CASES = [
     pytest.param(_the_graph_check_refuses_an_accelerator_named_as_an_instance, DfgError, "accelerator 'sum' is also an instance's name", id='the_graph_check_refuses_an_accelerator_named_as_an_instance'),
     pytest.param(_the_graph_check_refuses_an_accelerator_that_is_no_name, DfgError, 'not a valid name', id='the_graph_check_refuses_an_accelerator_that_is_no_name'),
     pytest.param(_the_bind_site_names_a_spatial_tag, SandboxError, "map 'sum_map' around it is spatial but outside a firing loop; its copies sit inside every firing loop: interchange_map it inward", id='the_bind_site_names_a_spatial_tag'),
+    pytest.param(_a_link_joins_units_copied_alike, SandboxError, r"c_mult has copies \[8, 8\], sum \[\]; a link joins units copied alike", id='a_link_joins_units_copied_alike'),
     pytest.param(_refused_the_tasklet_instead_of_its_map, SandboxError, 'binds the spatial map around a folding tasklet, not the tasklet: bind its map', id='refused_the_tasklet_instead_of_its_map'),
     pytest.param(_refused_a_front_op_in_the_tasklet, SandboxError, "sum computes '2 \\* in1' before the fold, a front op; a lane_accumulate folds its one input as it is: bind mac", id='refused_a_front_op_in_the_tasklet'),
     pytest.param(_refused_the_reduced_loop_spatial, SandboxError, "sum folds over 'sum_map_1' \\(n_s\\), which is spatial; a lane_accumulate folds each lane over the temporal maps around it, a fold across the lanes binds accumulate", id='refused_the_reduced_loop_spatial'),

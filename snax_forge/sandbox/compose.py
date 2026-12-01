@@ -25,7 +25,14 @@ from typing import Any
 from snax_forge import expr
 from snax_forge.brm.brm import BrmError
 from snax_forge.common import CodedError, fresh
-from snax_forge.design.streamers import LoopError, bank_loops, firing_loops, instance_of, is_held
+from snax_forge.design.streamers import (
+    LoopError,
+    bank_loops,
+    copy_loops,
+    firing_loops,
+    instance_of,
+    is_held,
+)
 from snax_forge.dfg import Container, Graph, Memlet, Node, Reduction, loops
 from snax_forge.dfg.graph import SEEDED
 from snax_forge.dfg.subset import dim_names, map_range, parse_dim
@@ -740,6 +747,11 @@ def link(g: Graph, container: str, depth: int, group: str) -> Graph:
                         "so cut its reads into a halo's taps first (halo_read)")  # fmt: skip
     else:
         (rp,) = rps
+    wc, rc = ([lp.count for lp in copy_loops(g, n)] for n in (w, r))
+    if wc != rc:  # NB (D217): the copies wrap the whole group, every unit alike
+        raise LinkError("link.copies", f"{what}: {w.id} has copies {wc}, {r.id} {rc}; a link "
+                        "joins units copied alike: split and move their spatial maps the same "
+                        "way")  # fmt: skip
     wb, rb = beats(g, w, wp), beats(g, r, rp)
     if wb != rb:
         raise LinkError("link.order", f"{what}: {w.id}.{wp} gives {len(wb)} beats of "
