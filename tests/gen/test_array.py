@@ -101,3 +101,12 @@ def test_a_beat_map_with_a_gap_is_refused():
          "params": {}, "timing": {"latency": 0, "ii": 1, "span": 1}, "csrs": []}  # fmt: skip
     with pytest.raises(GenError, match="leaves gaps in the beat"):
         Unit.from_dict(d)
+
+
+def test_an_output_shared_by_copies_is_refused():
+    d = {"name": "mul", "brm": "simd", "datapath": "SimdLanes", "copies": [2],
+         "ports": {"out": {"port": "out", "dir": "out", "dtype": "int8", "lanes": 2,
+                           "beat": {"copies": [0], "lane": 1}}},
+         "params": {}, "timing": {"latency": 0, "ii": 1, "span": 1}, "csrs": []}  # fmt: skip
+    with pytest.raises(GenError, match="is shared by copies"):
+        Unit.from_dict(d)

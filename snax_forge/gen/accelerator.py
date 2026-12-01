@@ -115,6 +115,14 @@ class Unit:
             ):
                 raise GenError("gen.beat", f"unit {self.name}: port {p} needs a beat map with one "
                                f"stride per copy level ({list(self.copies)})")  # fmt: skip
+            if (
+                port.beat is not None
+                and port.dir == "out"
+                and any(st == 0 and n > 1 for st, n in zip(port.beat[0], self.copies, strict=True))
+            ):
+                raise GenError("gen.beat", f"unit {self.name}: output {p} is shared by copies "
+                               f"{list(self.copies)} (beat {port.beat}); each copy writes its "
+                               "own elements, so its memlet must use every copy variable")  # fmt: skip
             if port.beat is not None:
                 pos = sorted(set(port.beat_positions(list(self.copies))))
                 if pos != list(range(len(pos))):
