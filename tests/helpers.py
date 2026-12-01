@@ -58,6 +58,11 @@ FORGE_FIXTURES: dict[str, tuple[str, tuple[str, ...]]] = {
     "blur_rows_v1_w1": ("blur_rows_v1", ("W=1",)),  # a halo on a reader through a slicer, H = 2
     # a halo fed by a link, and a second linked group
     "gray_blur_threshold_v2": ("gray_blur_threshold_v2", ()),
+    # the inner array: two copy levels, shared inputs, a 64-lane int32 output
+    "matmul_v4": ("matmul_v4", ("M=16", "N=16", "K=16")),
+    "matmul_v4_tiled": ("matmul_v4", ("M=16", "N=16", "K=16", "memory.passes.layout=tiled")),
+    # the outer array: a broadcast sliced per channel, a copied bank (R = 2: N a multiple of R · W)
+    "matmul_v3": ("matmul_v3", ("M=16", "N=16", "K=16", "R=2")),
 }
 
 
