@@ -126,7 +126,7 @@ pixi run sandbox recipes/matmul/matmul_v4.json
 pixi run view-dfg out/sandbox/matmul_v3/ out/sandbox/matmul_v4/ --platform platforms/snax_forge.json
 ```
 
-http://127.0.0.1:8766/ lists both recipes' steps. A spatial map around a bound node is drawn as `copies`, and the unit's line ends with them (`mul · a * b @ int32 · K_u 8`, "per m_1_t, n_1_t, k_1_t · copies m_2_s 8 × n_2_s 8"). The same works in the editor (`pixi run edit-dfg --recipe recipes/matmul/matmul_v4.json`), with `M_u`, `N_u` and `K_u` as the recipe's params.
+http://127.0.0.1:8766/ lists both recipes' steps. A dashed line is a hop of the loop tree no read passes through, labelled with the outputs written over both its loops (`→ c_prod` between m and n at step 0, `→ C` between the copy levels once bound); `↻ v` on a read marks a loop it is reused across. A spatial map around a bound node is drawn as `copies`, and the unit's line ends with them (`mul · a * b @ int32 · K_u 8`, "per m_1_t, n_1_t, k_1_t · copies m_2_s 8 × n_2_s 8"). The same works in the editor (`pixi run edit-dfg --recipe recipes/matmul/matmul_v4.json`), with `M_u`, `N_u` and `K_u` as the recipe's params.
 
 ## 8. Not yet
 
