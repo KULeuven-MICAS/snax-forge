@@ -64,6 +64,7 @@ def designs(*recipes: str | Design) -> list[Design]:
 
 
 PADDED = "memory.passes.layout=padded_rows"  # each row a word longer
+TILED = "memory.passes.layout=tiled"  # an array's operands in its beat's tiles
 SEQUENTIAL = "design.schedule=sequential"
 # One point per integration feature, the forge/ folders' at the recipes' sizes
 QUICK = designs(Design("vecadd_v1_1", ("W=1",)),  # sliced inputs, a packed output
@@ -91,6 +92,8 @@ SETS = {
                       # the halo on a link, a second linked group, axpbypcz and the threshold's
                       # CSR
                       "gray_blur_threshold_v2",
+                      "matmul_v4",  # copies over two levels, a 2-D spatial streamer
+                      "matmul_v3",  # a copied bank, a broadcast sliced per channel
                       Design("vsum_v1_1", ("types=i8", "W=8")),
                       Design("dot_v3", ("types=i16", "W=4")),
                       Design("dot_v3", ("types=i32", "W=2")))],
@@ -101,6 +104,10 @@ MLP_LARGE = ("design.data=full", *(f"D{i}={n}" for i, n in enumerate((256, 256, 
 IMAGE_LARGE = ("design.data=full", "ROWS=128", "COLS=128")
 # JOIN1's own while it is open: the quick set and the join
 SETS["join1"] = [*QUICK, Design("gesummv_v4")]
+# GEMM1's own while it is open: the quick set, the two arrays (16 x 24 x 32), the inner one
+# tiled, and gemm with its product on the inner array
+SETS["gemm1"] = [*QUICK, *designs("matmul_v4", Design("matmul_v4", (TILED,)), "matmul_v3",
+                                  "gemm_v3")]  # fmt: skip
 SETS["e2e1"] = [
     Design("mlp_int_col3_v1"),
     *(Design(r, (*MLP_LARGE, f"W={w}")) for r in ("mlp_int_v1", "mlp_int_v2") for w in (8, 32)),
