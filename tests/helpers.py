@@ -61,6 +61,11 @@ FORGE_FIXTURES: dict[str, tuple[str, tuple[str, ...]]] = {
     # the inner array: two copy levels, shared inputs, a 64-lane int32 output
     "matmul_v4": ("matmul_v4", ("M=16", "N=16", "K=16")),
     "matmul_v4_tiled": ("matmul_v4", ("M=16", "N=16", "K=16", "memory.passes.layout=tiled")),
+    # A's and B's tiles in each other's gaps, the DMA's 2-D copies into them
+    "matmul_v4_interleaved": (
+        "matmul_v4",
+        ("M=16", "N=16", "K=16", "memory.passes.layout=interleaved"),
+    ),
     # the outer array: a broadcast sliced per channel, a copied bank (R = 2: N a multiple of R · W)
     "matmul_v3": ("matmul_v3", ("M=16", "N=16", "K=16", "R=2")),
 }
