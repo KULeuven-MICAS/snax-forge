@@ -325,7 +325,9 @@ def _datapath_blocks(graph: Graph, insts: dict[str, Any], members: list[str],
                 bits[f"{u}.{p}"] = packer_bits(d_out, port.lanes, port.dtype)
     for k, b in _slicers(graph, insts, members, ends).items():  # a sliced outer input's
         u, p = k.split(".", 1)
-        links[k] = Block("FifoSlicer", b.params, gives[u] if p == SEED else firings[u])
+        links[k] = Block(
+            "FifoSlicer", b.params, gives[u] if p == SEED else firings[u], copies=b.copies
+        )  # one a channel of a distributed port's copies
         bits[k] = slicer_bits(b.params["d_in"])
     return units, links, bits
 

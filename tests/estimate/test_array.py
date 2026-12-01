@@ -64,3 +64,13 @@ def test_a_copied_unit_is_priced_per_copy():
     mac, macs = one.cost.units["mac"], eight.cost.units["mac"]
     assert macs.total_um2 == 8 * mac.total_um2
     assert macs.e_fire_pj == 8 * mac.e_fire_pj
+
+
+def test_a_distributed_port_s_slicers_are_priced_per_copy():
+    # A one element a row, sliced 8 from a word: one slicer in the column form, one a channel
+    # (a copy) in the outer array, all popping on the same firings
+    (one,), (eight,) = (est(n).groups for n in ("matmul_v2", "matmul_v3"))
+    sl, sls = one.cost.links["mac.a"], eight.cost.links["mac.a"]
+    assert sl.datapath == sls.datapath == "FifoSlicer"
+    assert sls.total_um2 == 8 * sl.total_um2
+    assert sls.e_fire_pj == 8 * sl.e_fire_pj
