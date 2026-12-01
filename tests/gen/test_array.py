@@ -110,3 +110,22 @@ def test_an_output_shared_by_copies_is_refused():
          "params": {}, "timing": {"latency": 0, "ii": 1, "span": 1}, "csrs": []}  # fmt: skip
     with pytest.raises(GenError, match="is shared by copies"):
         Unit.from_dict(d)
+
+
+def test_a_copied_fold_folds_over_its_firing_loops(generated):
+    """A fold's T counts the firing loops its output skips, not its copies: the inner array's
+    sum folds K / 8 = 4 beats and the outer array's bank K * ROWS = 96 (both a JOB_BEATS, K a
+    symbol), so JOBS * T is the unit's firings, the blocks of C or its strips."""
+    tmp, path, name = generated
+    u = units(tmp)
+    point = DesignPoint.load(tmp / path)
+    (task,) = task_list(point).accel_steps()
+    if name == "matmul_v4":
+        assert "T" not in u["sum"]["params"]
+        assert [c["name"] for c in u["sum"]["csrs"]] == ["JOB_BEATS"]
+        assert task.values["sum"]["n"] == (M // 8) * (N // 8) * (K // 8)
+        assert task.values["sum"]["T"] == K // 8
+    else:
+        assert "T" not in u["mac"]["params"]
+        assert [c["name"] for c in u["mac"]["csrs"]] == ["JOB_BEATS", "ROWS"]
+        assert task.values["T"] == K * 3
