@@ -10,11 +10,11 @@ gemm is $C = \alpha A B + \beta C$ (`kernels/polybench/gemm_types.py`, A and B a
 |---|---|---|---:|---:|---:|
 | `matmul_v1_2` | `matmul_dot3_i8_o32_dmaT` | one `dot_v3` of 8, B copied transposed by the DMA first | 3 585 | 40 153 | 184.1 |
 | `matmul_v2` | `matmul_colbank_i8_o32` | the column form: one `Mac` of 8 lanes on C's columns, a bank of 3 rows | 1 538 | 66 926 | 54.8 |
-| `matmul_v3` | `matmul_outer_i8_o32` | the outer array: `matmul_v2`'s `Mac` copied over 8 rows of C | 194 | 375 584 | 34.9 |
-| `matmul_v4` | `matmul_inner_i8_o32` | the inner array: a `dot_v3` of 8 copied over 8 × 8 outputs | 25 | 582 202 | 20.6 |
+| `matmul_v3` | `matmul_outer_i8_o32` | the outer array: `matmul_v2`'s `Mac` copied over 8 rows of C | 194 | 379 077 | 35.4 |
+| `matmul_v4` | `matmul_inner_i8_o32` | the inner array: a `dot_v3` of 8 copied over 8 × 8 outputs | 25 | 582 541 | 20.6 |
 | `gemm_v1` | `gemm_colbank_scale_add_i8_o32` | gemm as written: αA, βC and the add as `simd` units, the product `matmul_v2` | 1 698 | 263 337 | 94.0 |
 | `gemm_v2` | `gemm_colbank_axpby_i8_o32` | `factor_out` alpha, the product `matmul_v2`, one axpby | 1 586 | 186 124 | 68.8 |
-| `gemm_v3` | `gemm_inner_axpby_i8_o32` | `gemm_v2` with the product on `matmul_v4` | 73 | 699 705 | 30.9 |
+| `gemm_v3` | `gemm_inner_axpby_i8_o32` | `gemm_v2` with the product on `matmul_v4` | 73 | 700 044 | 31.0 |
 
 `matmul_v1` (int64, no copy) takes 1 537 cycles; at int8 the row form's lanes run down B's columns, which a streamer cannot read narrower than a word, so `matmul_v1_2` pays 2 048 cycles of DMA copy (24 · 32 elements at 8/3 cycles each) before 1 537 of work.
 
@@ -77,8 +77,8 @@ A's row is the same for the two copies of a row (shared over j_s, distributed ov
 | 4–6 | three `interchange_map`s: the order i_o, j_o, k_o (temporal), then i_s, j_s (copies), k_s (lanes) | 0 + 24 576 | 0 | 4.1 |
 | 7 | `bind` the product: `simd`, 8 lanes, 8 × 8 copies | 24 + 12 288 | 2 037 673 | 779.7 |
 | 8–13 | the same splits and interchanges on the sum's nest | 24 + 12 288 | 2 037 673 | 779.7 |
-| 14 | `bind` the sum: `accumulate`, an adder tree of 8, 8 × 8 copies | 49 | 4 131 493 | 140.6 |
-| 15 | `link c_prod` at depth 0: the product wired into the tree, one group | 25 | 582 202 | 20.6 |
+| 14 | `bind` the sum: `accumulate`, an adder tree of 8, 8 × 8 copies | 49 | 4 114 075 | 140.3 |
+| 15 | `link c_prod` at depth 0: the product wired into the tree, one group | 25 | 582 541 | 20.6 |
 
 At step 7 the product alone writes `tmp_prod` to L1, 512 int32 a firing for the 64 copies, so 256 channels of streamer (far outside the tables, extrapolated); the link at step 15 removes that container from L1 and with it most of the design. The bound graph:
 
@@ -114,8 +114,8 @@ Ports: 8 + 1 + 32 = 41 for the outer array, 8 + 8 + 32 = 48 for the inner, below
 ## 6. What the numbers say
 
 - **Space buys time, almost linearly.** 8, 64 and 512 multiply-adds a cycle give 1 538, 194 and 25 cycles: 16 · 24 · 32 = 12 288 multiply-adds over each, plus one or two cycles of fill. The import's 24 576 unmapped cycles count the product and the sum apart, a cycle an iteration.
-- **Energy falls as the array grows.** 54.8, 34.9, 20.6 nJ: fewer cycles of the idle floor and fewer reads (B once per row block, not per row). The datapath's own share: 24.5 nJ for the column form and 24.0 for the outer array, the same multiply-adds, but 11.0 for the inner array, whose tree sums 8 products before one accumulate where a `Mac` accumulates every product.
-- **Area is what pays.** 67k, 376k, 582k µm²; in the inner array the streamers are a third (191k) and the datapath 231k.
+- **Energy falls as the array grows.** 54.8, 35.4, 20.6 nJ: fewer cycles of the idle floor and fewer reads (B once per row block, not per row). The datapath's own share: 24.5 nJ for the column form and for the outer array, the same multiply-adds, but 11.0 for the inner array, whose tree sums 8 products before one accumulate where a `Mac` accumulates every product.
+- **Area is what pays.** 67k, 379k, 583k µm²; in the inner array the streamers are a third (191k) and the datapath 231k.
 - **In gemm** the array's 25 cycles sit beside the axpby's 48 (C's 384 elements through 8 lanes): `gemm_v3` takes 73 cycles, two thirds in the epilogue. A wider axpby, or the axpby linked behind the array's sums, is the next lever.
 
 ## 7. How to look at it
