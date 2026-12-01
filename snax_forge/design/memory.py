@@ -2,7 +2,7 @@
 
 ``plan`` gives each container a layout per memory it lives in (``lower.layout.Layout``), made by
 three passes registered by name (``register_memory_pass``): residency (``default_residency``),
-layout (``contiguous_layout``, ``padded_rows_layout``) and placement
+layout (``contiguous_layout``, ``padded_rows_layout``, ``tiled_layout``) and placement
 (``contiguous_placement``), around the pins of the ``MemorySpec``. The plan, the passes, the
 pins and ``memory.json`` are CONTRACTS, "Memory plan and design point". Beyond it: a container
 read only through slot connectors (a CSR's value, which the core writes) lives in L2 when the
@@ -355,9 +355,42 @@ def padded_rows_layout(
     return out
 
 
+def tiled_layout(
+    ctx: MemoryContext, residency: dict[str, list[str]]
+) -> dict[str, dict[str, Layout]]:
+    """``contiguous``, but a container that every node touching it reads or writes as one block
+    a beat, the same block of two or more dimensions (an array's lanes and copies,
+    ``port_tile``), is stored in tiles of that block (``Layout.tiled``): GeMMX's layout,
+    each beat a run of whole words. A tile's row must be whole L1 words and the padded shape
+    whole tiles; a container that misses either stays contiguous. In every memory it lives in,
+    so the DMA copies one block and data.h writes it tiled."""
+    from .streamers import port_tile
+
+    out = contiguous_layout(ctx, residency)
+    tiles: dict[str, set[tuple[int, ...] | None]] = {}
+    for node, _ in ctx.graph.walk():
+        for conn, m in {**node.inputs, **node.outputs}.items():
+            t = port_tile(ctx.graph, node, conn) if node.kind == "accelerated" else None
+            tiles.setdefault(m.data, set()).add(t)
+    word = ctx.word_bytes("l1")
+    for c, ts in tiles.items():
+        if len(ts) != 1 or not out.get(c):
+            continue
+        (t,) = ts
+        padded, elem = ctx.padded(c), ctx.elem_bytes(c)
+        if t is None or sum(x > 1 for x in t) < 2 or (t[-1] * elem) % word:
+            continue
+        if any(p % x for p, x in zip(padded, t, strict=True)):
+            continue
+        lay = replace(Layout.tiled(0, padded, t, elem), shape=ctx.shape(c))
+        out[c] = dict.fromkeys(out[c], lay)
+    return out
+
+
 register_memory_pass("residency", "default", default_residency)
 register_memory_pass("layout", "contiguous", contiguous_layout)
 register_memory_pass("layout", "padded_rows", padded_rows_layout)
+register_memory_pass("layout", "tiled", tiled_layout)
 register_memory_pass("placement", "contiguous", contiguous_placement)
 
 

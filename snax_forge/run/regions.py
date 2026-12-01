@@ -36,10 +36,12 @@ class Region:
     strides: tuple[int, ...]
     dtype: str
     size: int | None = None  # an L2 region's array bytes (CONTRACTS, "Profile and trace")
+    tile: tuple[int, ...] = ()  # a tiled layout's tile and the strides inside it
+    tile_strides: tuple[int, ...] = ()
 
     @property
     def layout(self) -> Layout:
-        return Layout(self.base, self.shape, self.strides)
+        return Layout(self.base, self.shape, self.strides, self.tile, self.tile_strides)
 
     @property
     def itemsize(self) -> int:
@@ -76,12 +78,15 @@ class Region:
     def to_dict(self) -> dict[str, Any]:
         return {"container": self.container, "memory": self.memory, "base": self.base,
                 "shape": list(self.shape), "strides": list(self.strides), "dtype": self.dtype,
-                "size": self.size}  # fmt: skip
+                "size": self.size} | ({"tile": list(self.tile),
+                                       "tile_strides": list(self.tile_strides)}
+                                      if self.tile else {})  # fmt: skip
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Region:
         return cls(d["container"], d["memory"], d["base"], tuple(d["shape"]),
-                   tuple(d["strides"]), d["dtype"], d.get("size"))  # fmt: skip
+                   tuple(d["strides"]), d["dtype"], d.get("size"), tuple(d.get("tile", ())),
+                   tuple(d.get("tile_strides", ())))  # fmt: skip
 
 
 def regions_of(point: Any, elf_symbols: dict[str, Any] | None) -> list[Region]:
@@ -100,7 +105,7 @@ def regions_of(point: Any, elf_symbols: dict[str, Any] | None) -> list[Region]:
             else:
                 base, size = lay.base, None
             out.append(Region(name, mem, base, tuple(lay.shape), tuple(lay.strides),
-                              containers[name].dtype, size))  # fmt: skip
+                              containers[name].dtype, size, lay.tile, lay.tile_strides))  # fmt: skip
     return out
 
 

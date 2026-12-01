@@ -626,6 +626,39 @@ def beat_map(graph: Graph, node: Node, port: str, lanes: list[int]) -> tuple[lis
     return [at.get(level, 0) for level in range(len(cl))], at.get(-1, 0)
 
 
+def port_tile(graph: Graph, node: Node, port: str) -> tuple[int, ...] | None:
+    """The block of ``port``'s container a beat takes, per dimension: its lanes along their
+    range and each copy loop that indexes the dimension with a step of one element, times its
+    count; None when the beat is not such a block (a strided range or copy)."""
+    m = (node.inputs | node.outputs)[port]
+    cl = copy_loops(graph, node)
+    symbols = graph.bound_symbols
+    what = f"node {node.id}.{port}"
+    names = [lp.var for lp in cl]
+    every = [*(o.attrs["var"] for o in next(o for n, o in graph.walk() if n is node)
+               if o.kind == "map"), *names]  # fmt: skip
+    out = []
+    for d in m.subset:
+        parts = parse_dim(d, what)
+        try:
+            co = expr.linear(parts[0], names)[1]
+            n = 1
+            if len(parts) == 3:
+                if parts[2] != 1:
+                    return None
+                n = int(expr.evaluate(expr.linear(f"({parts[1]}) - ({parts[0]})", every)[0],
+                                      symbols))  # fmt: skip
+        except (expr.ExprError, ValueError):
+            return None
+        for lp in cl:
+            if co[lp.var]:
+                if co[lp.var] * lp.step != n:  # the copies must sit side by side
+                    return None
+                n *= lp.count
+        out.append(n)
+    return tuple(out)
+
+
 def port_words(dtype: str, shape: list[int], write: bool, width_bits: int) -> tuple[int, int, int]:
     """(d_out, d_in, num_ch) of a port whose beat is ``shape`` (fastest first): its fastest
     bound packed or sliced as one port's lanes, each slower bound a channel more."""

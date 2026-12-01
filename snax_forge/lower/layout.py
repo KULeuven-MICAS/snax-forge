@@ -2,7 +2,9 @@
 
 A ``Layout`` is affine, like the nests it serves: ``addr(index) = base + sum_d index[d] *
 strides[d]``, ``base`` a byte address, ``shape`` the extent per dimension and ``strides`` in
-bytes. One form covers storage order and padding. It is the memory plan's form (CONTRACTS,
+bytes. One form covers storage order and padding. A tiled layout stores the operand in
+tiles of ``tile`` elements: ``addr = base + sum_d (index[d] // tile[d]) * strides[d] +
+(index[d] % tile[d]) * tile_strides[d]``, affine in a tile's index and the index inside it. It is the memory plan's form (CONTRACTS,
 "Memory plan and design point"; design/memory.py makes them); SNAX-LOWER only reads it.
 
 ``Layout.check`` holds the L1 rules streams.py needs; the design checks judge a whole plan.
@@ -13,8 +15,8 @@ and the DMA's copies touch it. ``moved_bytes`` and ``dma_side`` give a DMA task'
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -32,19 +34,60 @@ class LayoutError(ValueError):
 
 @dataclass(frozen=True)
 class Layout(Config):
-    """``base`` + one byte stride per dimension, over an operand of ``shape``."""
+    """``base`` + one byte stride per dimension, over an operand of ``shape``; tiled, the
+    strides between tiles and ``tile_strides`` inside one (module doc)."""
 
     base: int
     shape: tuple[int, ...]
     strides: tuple[int, ...]
+    tile: tuple[int, ...] = ()
+    tile_strides: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "shape", tuple(int(x) for x in self.shape))
-        object.__setattr__(self, "strides", tuple(int(x) for x in self.strides))
+        for f in ("shape", "strides", "tile", "tile_strides"):
+            object.__setattr__(self, f, tuple(int(x) for x in getattr(self, f)))
         if not self.shape or len(self.shape) != len(self.strides):
             raise LayoutError(f"{len(self.shape)} extents but {len(self.strides)} strides")
         if any(e < 1 for e in self.shape):
             raise LayoutError(f"extents must be >= 1, got {list(self.shape)}")
+        if self.tile and not (len(self.tile) == len(self.tile_strides) == len(self.shape)):
+            raise LayoutError(f"a tile {list(self.tile)} and tile strides "
+                              f"{list(self.tile_strides)} need one per dimension")  # fmt: skip
+        if any(t < 1 for t in self.tile):
+            raise LayoutError(f"tile extents must be >= 1, got {list(self.tile)}")
+
+    def to_dict(self) -> dict[str, Any]:
+        d = {"base": self.base, "shape": list(self.shape), "strides": list(self.strides)}
+        if self.tile:
+            d |= {"tile": list(self.tile), "tile_strides": list(self.tile_strides)}
+        return d
+
+    @classmethod
+    def tiled(cls, base: int, shape: tuple[int, ...], tile: tuple[int, ...],
+              elem_bytes: int = 8) -> Layout:  # fmt: skip
+        """Tiles of ``tile`` elements, row-major inside, the tiles row-major over the grid
+        ``shape / tile`` (each extent a multiple of its tile's), no padding: GeMMX's layout."""
+        if any(e % t for e, t in zip(shape, tile, strict=True)):
+            raise LayoutError(f"shape {list(shape)} is not whole tiles of {list(tile)}")
+        inner = cls.contiguous(0, tuple(tile), elem_bytes).strides
+        size = int(np.prod(tile)) * elem_bytes
+        grid = tuple(e // t for e, t in zip(shape, tile, strict=True))
+        outer = cls.contiguous(0, grid, size).strides
+        return cls(base, tuple(shape), outer, tuple(tile), inner)
+
+    def in_order(self, elem_bytes: int) -> bool:
+        """Whether its elements fill ``[base, base + size)`` one after another: row-major, or
+        tiled as ``tiled`` lays them; what the DMA moves as one block."""
+        if self.tile:
+            return self == Layout.tiled(self.base, self.shape, self.tile, elem_bytes)
+        return self == Layout.contiguous(self.base, self.shape, elem_bytes)
+
+    def parts(self) -> list[tuple[int, int, int]]:
+        """Per dimension (tile extent, stride between tiles, stride inside a tile); untiled,
+        (extent, 0, stride)."""
+        if not self.tile:
+            return [(e, 0, s) for e, s in zip(self.shape, self.strides, strict=True)]
+        return list(zip(self.tile, self.strides, self.tile_strides, strict=True))
 
     @classmethod
     def contiguous(cls, base: int, shape: tuple[int, ...], elem_bytes: int = 8) -> Layout:
@@ -57,14 +100,23 @@ class Layout(Config):
 
     def address(self, index: np.ndarray) -> np.ndarray:
         """Byte addresses of ``index`` (last axis = dimensions)."""
-        return self.base + np.asarray(index, dtype=np.int64) @ np.asarray(self.strides)
+        idx = np.asarray(index, dtype=np.int64)
+        if not self.tile:
+            return self.base + idx @ np.asarray(self.strides)
+        t = np.asarray(self.tile)
+        return (
+            self.base
+            + (idx // t) @ np.asarray(self.strides)
+            + (idx % t) @ np.asarray(self.tile_strides)
+        )
 
     def span(self) -> tuple[int, int]:
         """The lowest and highest byte address of an element of the operand."""
         lo = hi = self.base
-        for e, s in zip(self.shape, self.strides, strict=True):
-            lo += min(0, (e - 1) * s)
-            hi += max(0, (e - 1) * s)
+        for e, (t, outer, inner) in zip(self.shape, self.parts(), strict=True):
+            for n, s in ((-(-e // t), outer), (min(e, t), inner)) if self.tile else ((e, inner),):
+                lo += min(0, (n - 1) * s)
+                hi += max(0, (n - 1) * s)
         return lo, hi
 
     def extent(self, elem_bytes: int) -> tuple[int, int]:
@@ -78,7 +130,7 @@ class Layout(Config):
         word = l1.width_bits // 8
         if self.base % word:
             raise LayoutError(f"base {self.base} must be a multiple of the {word}-byte word")
-        if any(s % elem_bytes for s in self.strides):
+        if any(s % elem_bytes for s in (*self.strides, *self.tile_strides)):
             raise LayoutError(
                 f"strides {list(self.strides)} must be multiples of the {elem_bytes}-byte element"
             )
@@ -95,7 +147,10 @@ def over(lay: Layout, shape: tuple[int, ...]) -> Layout:
     widened to its pitch, the stride before it over its own, where the strides leave a gap
     (``padded_rows``' rows of an odd number of words, design/memory.py): the gap's elements
     are padding too, so a pitched row-major layout's block is contiguous, what the DMA moves.
-    A contiguous layout's pitch is its padded shape, so its block is that shape."""
+    A contiguous layout's pitch is its padded shape, so its block is that shape; so is a tiled
+    one's (its shape whole tiles)."""
+    if lay.tile:
+        return lay if tuple(shape) == lay.shape else replace(lay, shape=tuple(shape))
     ext = list(shape)
     for d in range(1, len(ext)):
         outer, inner = lay.strides[d - 1], lay.strides[d]
@@ -137,7 +192,7 @@ def dma_side(lay: Layout, elem_bytes: int, beat: int) -> dict[str, int | list[in
     memory plan keeps free in both memories. Anything else raises
     LayoutError, which the design check ``memory.align`` reports first.
     """
-    if lay != Layout.contiguous(lay.base, lay.shape, elem_bytes) or lay.base % beat:
+    if not lay.in_order(elem_bytes) or lay.base % beat:
         raise LayoutError(f"layout {lay} is not contiguous from a {beat}-byte beat")
     return {
         "base": lay.base,

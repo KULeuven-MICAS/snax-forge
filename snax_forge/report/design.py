@@ -14,7 +14,7 @@ containers share banks, and containers the DMA moves as padded beats).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -315,11 +315,7 @@ def _notes(cluster: Cluster, regions: list[Region], point: Any,
                 return sorted({x % banks for x in w[:num_ch]})
 
             both = sorted(set(first_banks(la, a.num_ch)) & set(first_banks(lb, b.num_ch)))
-            if (
-                la.strides == lb.strides
-                and la.shape == lb.shape
-                and (lb.base - la.base) % row_bytes == 0
-            ):
+            if replace(la, base=0) == replace(lb, base=0) and (lb.base - la.base) % row_bytes == 0:
                 notes.append(
                     f"{a.name} and {b.name}: {a.container} and {b.container} lie "
                     f"{abs(lb.base - la.base)} B apart, a whole number of {row_bytes}-byte bank "
