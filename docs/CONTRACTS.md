@@ -624,7 +624,8 @@ A unit:
 | Key | Holds |
 |---|---|
 | `name`, `brm`, `datapath` | the bind's instance, its BRM, a catalogue datapath |
-| `ports` | per BRM port, in its order: `port` (the datapath's), `dir`, `dtype`, `lanes`; an outer output that a packer feeds also `d_out`, an outer input that a slicer feeds `d_in` (each absent at 1, D174 · D180); a broadcast input `broadcast` true (absent when false, D186): its lanes stay the unit's, its stream carries one; a held input `hold` true (absent when false, D190): read once a bank row; a carried seed `carry` true (D192): the unit's own output, 0 on its first CARRY jobs |
+| `copies` | a copied unit's copy levels, their counts outermost first (D217): the unit is that many datapaths firing in lockstep under the group's one control; absent without copies |
+| `ports` | per BRM port, in its order: `port` (the datapath's), `dir`, `dtype`, `lanes` (one copy's); an outer output that a packer feeds also `d_out`, an outer input that a slicer feeds `d_in` (each absent at 1, D174 · D180); a broadcast input `broadcast` true (absent when false, D186): its lanes stay the unit's, its stream carries one; a held input `hold` true (absent when false, D190): read once a bank row; a carried seed `carry` true (D192): the unit's own output, 0 on its first CARRY jobs; on a copied unit, `beat` `{copies, lane}` (D217): lane l of the copy with indices c_i (outermost first) is element l · `lane` + Σ c_i · `copies[i]` of the port's beat, its spatial bounds fastest first as its streamer's; a level the port shares, a broadcast and a lane of one have stride 0 |
 | `opType` | a SIMD or `Mac` unit's op type, NumPy's result type of its inputs or of the kernel's casts (D143 · D175) |
 | `params` | only what the ports do not give: `op`, a baked slot (relu's `k`), a `Mac`'s `accumulate` and `regOut` and its bank's `rows` (absent at 1, D191), `T` when fixed at design time (then no JOB_BEATS), `narrowMul` true on a `Mac` and a `SimdLanes` with a product (mul, axpby, an axpbypcz with a k) when the design point's `narrow_mul` is (D207; absent otherwise, the catalogue's default false) |
 | `scalars` | each slot read from a scalar and its type (axpy's `{"k1": "int32"}`), each an R/W CSR with its datapath `pin` |
@@ -700,7 +701,7 @@ dot 4's file, snax-gvsoc's fixture:
 
 ### Refused
 
-Each a `GenError`, before anything is written: the entry (`gen.tag`); a unit (`gen.binding`, `gen.datapath`, `gen.controller`, `gen.drain`, `gen.timing`, `gen.args`, `gen.op`, `gen.ports`, `gen.rate`, `gen.lanes`, `gen.dtype`, `gen.seed`, `gen.broadcast`); links and groups (`gen.link`, `gen.link_port`, `gen.outer`, `gen.group`, `gen.fork`, `gen.share`, `gen.halo`); and until lifted, a group whose links do not each go forward in unit order, one out of a unit at most, with an outer output on exactly the units no link leaves (`gen.chain`; chains, each a tree of links into its sink, D215) or a unit of span > 1 on an outer input (`gen.span`).
+Each a `GenError`, before anything is written: the entry (`gen.tag`); a unit (`gen.binding`, `gen.datapath`, `gen.controller`, `gen.drain`, `gen.timing`, `gen.args`, `gen.op`, `gen.ports`, `gen.rate`, `gen.lanes`, `gen.dtype`, `gen.seed`, `gen.broadcast`, `gen.beat`); links and groups (`gen.link`, `gen.link_port`, `gen.outer`, `gen.group`, `gen.fork`, `gen.share`, `gen.halo`); and until lifted, a group whose links do not each go forward in unit order, one out of a unit at most, with an outer output on exactly the units no link leaves (`gen.chain`; chains, each a tree of links into its sink, D215) or a unit of span > 1 on an outer input (`gen.span`).
 
 ### Types, groups and firings
 

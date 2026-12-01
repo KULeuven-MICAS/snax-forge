@@ -17,7 +17,7 @@ from __future__ import annotations
 import difflib
 import json
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from math import prod
 from pathlib import Path
@@ -43,6 +43,7 @@ from .streamers import (
     ShareError,
     accelerated,
     accelerators,
+    copy_loops,
     firing_loops,
     halo_taps,
     halos,
@@ -540,6 +541,7 @@ class _Walk:
     temporal: list[tuple[str, int, int]]  # (loop, count, element stride), outermost first
     spatial: list[tuple[int, int, int]]  # (dimension, bound, element stride), fastest first
     offset: int  # the first element
+    copies: list[tuple[str, int, int]] = field(default_factory=list)  # (var, count, stride)
 
 
 def _walk(design: Design, node: Node, conn: str) -> _Walk | None:
@@ -550,7 +552,8 @@ def _walk(design: Design, node: Node, conn: str) -> _Walk | None:
         loops = firing_loops(g, node)
     except LoopError:
         return None
-    names = [lp.var for lp in loops]
+    cl = copy_loops(g, node)
+    names = [lp.var for lp in loops] + [lp.var for lp in cl]
     symbols = g.bound_symbols
     shape = padded_shape(g, m.data)  # a tailed split's padding is in the rows
     rows = [prod(shape[d + 1 :]) for d in range(len(shape))]
@@ -561,7 +564,8 @@ def _walk(design: Design, node: Node, conn: str) -> _Walk | None:
         for d, dim in enumerate(m.subset):
             parts = parse_dim(dim, f"node {node.id}.{conn}")
             const, co = expr.linear(parts[0], names)
-            start = expr.evaluate(const, symbols) + sum(co[lp.var] * lp.begin for lp in loops)
+            start = expr.evaluate(const, symbols) + sum(co[lp.var] * lp.begin
+                                                        for lp in [*loops, *cl])  # fmt: skip
             offset += start * rows[d]
             for v in names:
                 stride[v] += co[v] * rows[d]
@@ -573,7 +577,9 @@ def _walk(design: Design, node: Node, conn: str) -> _Walk | None:
     except (expr.ExprError, ValueError):
         return None
     temporal = [(lp.var, lp.count, stride[lp.var] * lp.step) for lp in loops]
-    return _Walk(tuple(shape), temporal, spatial[::-1], offset)
+    copies = [(lp.var, lp.count, stride[lp.var] * lp.step) for lp in cl
+              if stride[lp.var] and lp.count > 1]  # a distributed port's copies  # fmt: skip
+    return _Walk(tuple(shape), temporal, spatial[::-1], offset, copies)
 
 
 def _connect_pack(design: Design) -> Iterable[Problem]:
@@ -599,6 +605,10 @@ def _connect_pack(design: Design) -> Iterable[Problem]:
                 continue
             out = conn in n.outputs
             lanes = prod(b for _, b, _ in walk.spatial)
+            if walk.copies:  # the beat spans the copies too
+                yield from _copied(f"node {n.id}.{conn}", m.data, dtype, num_slc, out, walk,
+                                   pf.l1.width_bits, design, n, conn)  # fmt: skip
+                continue
             if per_word(dtype, lanes, pf.l1.width_bits) > 1:
                 mine = port_loops(instance_of(n), conn, m, firing_loops(g, n),
                                   conn in carried_ports(n))  # fmt: skip
@@ -606,6 +616,58 @@ def _connect_pack(design: Design) -> Iterable[Problem]:
                                    {lp.var for lp in mine}, out)  # fmt: skip
                 continue
             yield from _pack(f"node {n.id}.{conn}", m.data, dtype, num_slc, out, walk)
+
+
+def _copied(where: str, c: str, dtype: str, num_slc: int, out: bool, walk: _Walk,
+            width_bits: int, design: Design, n: Node, conn: str) -> Iterator[Problem]:  # fmt: skip
+    """A distributed port's beat: its lanes and its copies, by memory stride (``port_shape``).
+    A copy's lanes narrower than a word are packed or sliced on a channel of their own, so
+    each copy starts on a word; otherwise the beat's contiguous run fills whole words."""
+    of = f"{dtype}, num_slc = {num_slc} slices per word"
+    lanes = prod(b for _, b, _ in walk.spatial)
+    if per_word(dtype, lanes, width_bits) > 1 and not any(st == 1 for _, _, st in walk.copies):
+        mine = port_loops(instance_of(n), conn, (n.inputs | n.outputs)[conn],
+                          firing_loops(design.graph, n), conn in carried_ports(n))  # fmt: skip
+        yield from _packed(where, c, dtype, num_slc, replace(walk, copies=[]),
+                           {lp.var for lp in mine}, out)  # fmt: skip
+        for v, _, st in walk.copies:
+            if st % num_slc:
+                yield Problem(
+                    "connect.pack", where,
+                    f"copy loop {v} steps {st} elements of {c}, not a multiple of num_slc ({of}): "
+                    "each copy's channel would start inside a word",
+                    f"pad {c}'s rows to a multiple of {num_slc} elements",
+                )  # fmt: skip
+        return
+    dims = [(b, st) for _, b, st in walk.spatial if b > 1] + [(b, st) for _, b, st in walk.copies]
+    dims.sort(key=lambda x: x[1])
+    s0, fastest = dims[0] if dims else (1, 1)
+    if fastest != 1 or s0 % num_slc:
+        run = s0 if fastest == 1 else 1
+        yield Problem(
+            "connect.pack", where,
+            f"the beat's contiguous run is {run} element{'s' if run > 1 else ''} of {c} ({of}), "
+            "part of a word: its lanes and copies together must fill whole words",
+            f"make the copies or lanes along {c}'s last dimension a multiple of {num_slc}",
+        )  # fmt: skip
+        return
+    bad = [(b, st) for b, st in dims[1:] if st % num_slc]
+    for b, st in bad:
+        yield Problem(
+            "connect.pack", where,
+            f"a spatial dimension of {b} steps {st} elements of {c}, not a multiple of num_slc "
+            f"({of}): its words would start inside one",
+            f"pad {c}'s rows to a multiple of {num_slc} elements",
+        )  # fmt: skip
+    loops = [(v, s_) for v, cnt, s_ in walk.temporal if cnt > 1 and s_ % num_slc]
+    for v, s_ in loops:
+        yield Problem(
+            "connect.pack", where,
+            f"loop {v} steps {s_} elements of {c}, not a multiple of num_slc ({of}): its beats "
+            "would start inside a word",
+            f"step it by a multiple of {num_slc} elements",
+        )  # fmt: skip
+    yield from _on_word(where, c, num_slc, walk.offset, of)
 
 
 def _highest(g: Graph, node: Node, conn: str) -> list[int] | None:

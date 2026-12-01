@@ -32,6 +32,8 @@ from snax_forge import expr
 from snax_forge.brm import SEED, Instance
 from snax_forge.common import JsonFile
 from snax_forge.design.streamers import (
+    beat_map,
+    copy_loops,
     firing_loops,
     forked_ports,
     group_chains,
@@ -104,14 +106,30 @@ class Unit:
     op_type: str | None = None
     span: int = 1
     scalars: dict[str, str] = field(default_factory=dict)
+    copies: tuple[int, ...] = ()  # its copy levels' counts, outermost first
+
+    def __post_init__(self) -> None:
+        for p, port in self.ports.items():
+            if (port.beat is None) != (not self.copies) or (
+                port.beat is not None and len(port.beat[0]) != len(self.copies)
+            ):
+                raise GenError("gen.beat", f"unit {self.name}: port {p} needs a beat map with one "
+                               f"stride per copy level ({list(self.copies)})")  # fmt: skip
+            if port.beat is not None:
+                pos = sorted(set(port.beat_positions(list(self.copies))))
+                if pos != list(range(len(pos))):
+                    raise GenError("gen.beat", f"unit {self.name}: port {p}'s beat map {port.beat} "
+                                   "leaves gaps in the beat; each position takes one element")  # fmt: skip
 
     def to_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {
             "name": self.name,
             "brm": self.brm,
             "datapath": self.datapath,
-            "ports": {k: p.to_dict() for k, p in self.ports.items()},
         }
+        if self.copies:
+            d["copies"] = list(self.copies)
+        d["ports"] = {k: p.to_dict() for k, p in self.ports.items()}
         if self.op_type is not None:
             d["opType"] = self.op_type
         d["params"] = dict(self.params)
@@ -129,7 +147,8 @@ class Unit:
                    {k: Port.from_dict(p) for k, p in d["ports"].items()}, dict(d["params"]),
                    d["timing"]["latency"], d["timing"]["ii"],
                    [Csr.from_dict(c) for c in d["csrs"]], d.get("opType"),
-                   d["timing"]["span"], dict(d.get("scalars", {})))  # fmt: skip
+                   d["timing"]["span"], dict(d.get("scalars", {})),
+                   tuple(d.get("copies", ())))  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -849,6 +868,10 @@ def _unit(point: DesignPoint, name: str, inst: Instance, offsets: Iterator[int])
                 raise GenError("gen.hold", f"{what}: port {p} is held for a bank row but is not "
                                "a broadcast; a held input is one lane for all for now")  # fmt: skip
             ports[p] = replace(ports[p], hold=True)
+    cl = copy_loops(point.graph, node)
+    if cl:  # each port's (copy, lane) -> beat position
+        for p, port in ports.items():
+            ports[p] = replace(port, beat=beat_map(point.graph, node, p, [port.stream_lanes]))
     fixed = fixed_fold(point.graph, instance_nodes(point.graph)[name], inst)
     params = dict(fill.params) | ({} if fixed is None else {"T": fixed})
     unit_rw = ["JOB_BEATS"] if fold_rate(inst) is not None and fixed is None else []
@@ -863,7 +886,7 @@ def _unit(point: DesignPoint, name: str, inst: Instance, offsets: Iterator[int])
         unit_csrs += [Csr(c, "rw", next(offsets), width, slot) for c in scalar_csrs(slot, dtype)]
     return Unit(name, inst.brm.name, datapath, ports, params, inst.latency,
                 inst.initiation_interval, unit_csrs, fill.op_type, inst.span,
-                dict(fill.scalars))  # fmt: skip
+                dict(fill.scalars), tuple(lp.count for lp in cl))  # fmt: skip
 
 
 def scalar_csrs(slot: str, dtype: str) -> list[str]:
