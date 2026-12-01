@@ -7,7 +7,7 @@ import snax.forge.IntType
 import snax.forge.shell.{AccDatapath, AcceleratorSpec}
 import snax.forge.stream.FifoSlicer
 
-/** A copied group (D217) as `shell.ShellWrapper` wires one, without its CSRs and streamers: `GroupCtrl` on `desc` and
+/** A copied group as `shell.ShellWrapper` wires one, without its CSRs and streamers: `GroupCtrl` on `desc` and
   * `<tag>_datapath` (`AccDatapath`, each copied unit a `Copies` module) on `spec`, one group. Outer input k's data is
   * `data.in(k)`, the beat its reader gives (a sliced one's words, one a channel, through one `FifoSlicer` per channel,
   * all popping and taking together, as the wrapper's `_slicer_<ch>`); a held input keeps the whole beat its control

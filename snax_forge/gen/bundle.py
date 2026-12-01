@@ -71,7 +71,7 @@ def module_tree(acc: Description) -> dict[str, list[str]]:
             ports = list(u.ports.values())
             for p in [*(p for p in ports if p.dir == "in"), *(p for p in ports if p.dir == "out")]:
                 w = f"{'u' if p.dtype.startswith('u') else 'i'}{p.dtype.lstrip('uint')}"
-                # a copied unit's: one a channel, a slice of 64 / (width * d) elements (D217)
+                # a copied unit's: one a channel, a slice of 64 / (width * d) elements
                 part = 64 // int(p.dtype.lstrip("uint")) // max(p.d_in, p.d_out)
                 if p.d_in > 1:  # its out lanes, the stream's: one for a broadcast
                     tree.setdefault(

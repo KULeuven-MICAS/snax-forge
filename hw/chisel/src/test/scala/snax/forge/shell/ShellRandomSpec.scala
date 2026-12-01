@@ -42,7 +42,7 @@ import snax.forge.elementwise.{ElementwiseModel, ElementwiseOp}
   * rows in order. With q carried (bicg_v4_1) the sum is seeded once a job from its seed's reader, the seed 0 in the sum
   * on its first CARRY jobs (CARRY in 0..its JOBS). mvt's one pass (mvt_v6): the sum seeded every job (x1), and the bank
   * seeded a beat a row (x2), each job's row ρ starting from its ρ-th seed beat. atax's one group (atax_v4): t over a
-  * held link into the bank and A forked to it through a fork link (`ataxRun`). A fixture of copied units (D217) is
+  * held link into the bank and A forked to it through a fork link (`ataxRun`). A fixture of copied units is
   * `ctrl.CopiesRandomSpec`'s.
   */
 class ShellRandomSpec extends AnyFlatSpec with ForgeTester {
@@ -182,7 +182,7 @@ class ShellRandomSpec extends AnyFlatSpec with ForgeTester {
   behavior of "the shell wrapper under random data and stalls"
 
   for {
-    f    <- RtlFixtures.driven if f.spec.units.forall(_.copies.isEmpty) // copies: CopiesRandomSpec's (D217)
+    f    <- RtlFixtures.driven if f.spec.units.forall(_.copies.isEmpty) // copies: CopiesRandomSpec's
     seed <- Seeds()
   }
     it should s"give ${f.name}'s model outputs, count its busy cycles and hold a start while busy (seed $seed)" in

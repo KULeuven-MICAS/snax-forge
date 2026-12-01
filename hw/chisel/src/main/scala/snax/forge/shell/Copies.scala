@@ -6,7 +6,7 @@ import chisel3._
 
 import snax.forge.Datapaths
 
-/** A copied unit or link (D217): one catalogue datapath per copy, `<name>_copy`, every copy on the same pins, so the
+/** A copied unit or link: one catalogue datapath per copy, `<name>_copy`, every copy on the same pins, so the
   * copies fire in lockstep under the group's one control unit, in a module `<name>` whose IO is the datapath's with
   * each data port widened to the beat the group sees. Input `x`'s copy c lane l is element `maps(x)(c · lanes + l)` of
   * the port's beat, a wire (a shared level's copies and a broadcast's lanes fan out from one element); the output's

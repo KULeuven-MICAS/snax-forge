@@ -4,7 +4,7 @@ import java.nio.file.Files
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-/** `AcceleratorSpec` on copies (D217): snax-gvsoc's `forge/matmul_v4/accelerator.json` (the inner array, `mul` and
+/** `AcceleratorSpec` on copies: snax-gvsoc's `forge/matmul_v4/accelerator.json` (the inner array, `mul` and
   * `sum` at 8 × 8 copies) and `matmul_v3`'s (the outer array) read with each unit's levels and each port's beat map;
   * then the file edited to each refusal of snax-forge's `Unit` and snax-gvsoc's `snax_cfg.py`, in their words: a
   * missing beat map, one of the wrong length or on a unit without copies (`gen.beat ... needs a beat map`), an output

@@ -100,7 +100,7 @@ class ShellPorts(val readers: Seq[Int], val writers: Seq[Int], val groups: Seq[S
   * from the control unit, so a slicer pops on the fill's and the steady loads, never in the flush; the datapath cuts
   * the beat into the taps (`<tag>_datapath`), its `load` and `zero` from the control unit.
   *
-  * A copied unit (D217) takes and gives the whole beat its ports' beat maps route (`<tag>_datapath`'s `Copies`): its
+  * A copied unit takes and gives the whole beat its ports' beat maps route (`<tag>_datapath`'s `Copies`): its
   * port is the beat's elements, at least one 64-bit word; a sliced or packed one a channel a slice of 64 / (width · d)
   * elements, one `FifoSlicer` or `FifoPacker` per channel (`<unit>_<port>_slicer_<ch>`, `_packer_<ch>`), all popping or
   * pushing together; a broadcast is its beat map's (no `_bcast` wires), and a held input keeps the whole beat.
@@ -125,7 +125,7 @@ class ShellWrapper(spec: AcceleratorSpec) extends RawModule {
     else math.max(64, p.elements(u.copies) * w)
   }
 
-  /** A copied unit's sliced or packed port: a slice of 64 / (width · d) elements a channel (D217). */
+  /** A copied unit's sliced or packed port: a slice of 64 / (width · d) elements a channel. */
   private def slice(p: AcceleratorSpec.PortSpec): Int = 64 / (snax.forge.IntType(p.dtype).width * (p.dIn max p.dOut))
   private def channels(u: AcceleratorSpec.UnitSpec, p: AcceleratorSpec.PortSpec): Int = {
     val n = p.elements(u.copies)

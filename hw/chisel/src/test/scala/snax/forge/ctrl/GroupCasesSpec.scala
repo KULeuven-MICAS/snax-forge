@@ -73,7 +73,7 @@ class PackedGroupCtrl(desc: GroupDesc, dOut: Int, dIn: Seq[(Int, Int)] = Seq.emp
   * owner's n-th push in a run is -(n + 1) at the lane's width, and per busy cycle `sent` is the packer's word going
   * out; at the end the words sent are the case's `words`. A `slice_*` case (`din`) runs through it too, its sliced
   * inputs through slicers: their valids are the readers', and their ready, the word taken, is compared with the case's
-  * `took`. A copy case (`copy_*`, D217: the inner array's dot at 2 × 2 copies, three levels of an add, the outer
+  * `took`. A copy case (`copy_*`: the inner array's dot at 2 × 2 copies, three levels of an add, the outer
   * array's bank with its broadcast held and sliced per channel, a buffer per copy) runs through `CopiedGroup`, the
   * control unit beside the real `<tag>_datapath` (`copiedSpec`, each unit a `Copies` module): each outer input its
   * case's beats (a sliced one's reader words, a slicer a channel), each sink's push compared with its copies' results,
@@ -85,7 +85,7 @@ class GroupCasesSpec extends AnyFlatSpec with ForgeTester {
   /** The packer's side of a pack case: its value poked, what it sent read. */
   case class Pk(value: UInt, sent: Bool, word: UInt)
 
-  /** A copy case's data, beat by beat (D217): each outer input its next `feed` beat (a sliced one its reader's next
+  /** A copy case's data, beat by beat: each outer input its next `feed` beat (a sliced one its reader's next
     * words, a channel's word its slices of d_in pops), moved on its handshake; each sink's push its next `result`.
     */
   private class CopyData(c: SnaxGroupCases.Case, spec: AcceleratorSpec, dut: CopiedGroup) {
@@ -311,7 +311,7 @@ object GroupCasesSpec {
     (levels.indices.map(i => stored * levels.drop(i + 1).product), if (one) 0 else 1)
   }
 
-  /** A copy case's group as `accelerator.json` would give it (D217): its units, each port its beat map (copy-major on a
+  /** A copy case's group as `accelerator.json` would give it: its units, each port its beat map (copy-major on a
     * link), its links, its outer inputs and outputs in unit and port order.
     */
   def copiedSpec(c: SnaxGroupCases.Case): AcceleratorSpec = {
