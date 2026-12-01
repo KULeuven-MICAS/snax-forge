@@ -6,12 +6,12 @@ import chisel3._
 
 import snax.forge.Datapaths
 
-/** A copied unit or link: one catalogue datapath per copy, `<name>_copy`, every copy on the same pins, so the
-  * copies fire in lockstep under the group's one control unit, in a module `<name>` whose IO is the datapath's with
-  * each data port widened to the beat the group sees. Input `x`'s copy c lane l is element `maps(x)(c · lanes + l)` of
-  * the port's beat, a wire (a shared level's copies and a broadcast's lanes fan out from one element); the output's
-  * copy c lane l is its element `maps(out)(c · lanes + l)`, the copies' lanes concatenated in beat order. `maps` comes
-  * from the port's beat map, or copy-major on a link (`Copies.copyMajor`), so a link joins copy c to copy c.
+/** A copied unit or link: one catalogue datapath per copy, `<name>_copy`, every copy on the same pins, so the copies
+  * fire in lockstep under the group's one control unit, in a module `<name>` whose IO is the datapath's with each data
+  * port widened to the beat the group sees. Input `x`'s copy c lane l is element `maps(x)(c · lanes + l)` of the port's
+  * beat, a wire (a shared level's copies and a broadcast's lanes fan out from one element); the output's copy c lane l
+  * is its element `maps(out)(c · lanes + l)`, the copies' lanes concatenated in beat order. `maps` comes from the
+  * port's beat map, or copy-major on a link (`Copies.copyMajor`), so a link joins copy c to copy c.
   *
   * @param maps
   *   per datapath data port, the beat's element of each copy's lanes, copy-major
