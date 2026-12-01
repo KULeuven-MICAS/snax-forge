@@ -1,7 +1,8 @@
 """The DFG page's drawing of one step: boxes with ports, edges and outlines, as a flat
 graph the page lays out with ELK. Loops are a chain of boxes from the outermost down; an edge
 from a container passes through exactly the loops its subset uses, a loop it skips on the way
-in marked ``↻``; a link's reader nest is drawn on its writer's chain when their loops match
+in marked ``↻``; a hop no data passes through is dashed and names the outputs written over
+both its loops (``→ c``, else ``repeat``); a link's reader nest is drawn on its writer's chain when their loops match
 (or match the outer ones the writer does not fold over), a fork's other readers on its first's,
 their read one edge that splits at the unit; a container on a link has no slicer or packer; a
 group is drawn as one box holding its hardware and the loops that drive only it, one loop chain
@@ -642,13 +643,38 @@ def drawing(g: Graph, tops: Sequence[Node], placed: dict[str, Any] | None = None
                 d.edge(a, ap, out, None, task=task, dt=dt, data=c, sub=api.memlet_text(m),
                        node=n.id, port=port,
                        **({"style": "link"} if c in on_link else {}))  # fmt: skip
-    # empty hops: a loop that drives a child no data passes through (not on a link's merged chain)
+    # empty hops: a loop that drives a child no data passes through (not on a link's merged chain),
+    # labelled with the outputs written over both, so the nesting reads as where they are made
+    box_vars: dict[str, set[str]] = {}
+    for under in nested:
+        for n, _ in under:
+            if n.kind == "map":
+                box_vars.setdefault(find(n.id), set()).add(n.attrs["var"])
+    leaves = [(n, {find(mp.id) for mp in maps}) for under in nested for n, maps in under
+              if n.kind in LEAVES]  # fmt: skip
+
+    def made_over(a: str, b: str) -> list[str]:
+        """The containers written under loop box ``a`` and child ``b`` whose subset uses both."""
+        out: list[str] = []
+        for n, chain in leaves:
+            if a not in chain or (b in box_vars and b not in chain):
+                continue
+            for m in n.outputs.values():
+                uses = m.names & box_vars[a] and (b not in box_vars or m.names & box_vars[b])
+                if uses and m.data not in out and m.data not in on_link:  # a link is no output
+                    out.append(m.data)
+        return out
+
     for a, b, bp in tree:
         unit = b.split(":", 1)[1] if b.startswith("unit:") else None
         reach = {b} | {k for k, x in d.nodes.items() if unit is not None and x.get("unit") == unit}
         if not any(e["from"] == a and e["to"] in reach for e in d.edges):
             task = next((e["task"] for e in d.edges if e["to"] == a), None)
-            d.edge(a, None, b, bp, style="empty", task=task)
+            made = made_over(a, b)
+            mark = f"→ {', '.join(made)}" if made else "repeat"
+            sub = (f"nesting: {', '.join(made)} written per iteration of both loops" if made
+                   else "nesting: the work below repeats, no output moves with this loop")  # fmt: skip
+            d.edge(a, None, b, bp, style="empty", task=task, mark=mark, sub=sub)
     chips: dict[str, list[str]] = {}  # a box drawn on another's (a fork's reader) takes its chips
     for bid, maps in also.items():
         chips.setdefault(find(bid), []).extend(maps)
