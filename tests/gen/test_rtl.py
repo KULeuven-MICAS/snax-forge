@@ -51,7 +51,18 @@ FORGE = SUB / "forge"
 # forge/'s designs that the specs driving every fixture have no model for: axpby's CSR scalar
 # (ShellScalarSpec checks it through ShellCasesSpec; gesummv_v4's axpby too, its join
 # ShellJoinSpec with an add), padded rows and a halo (ShellCasesSpec's halo cases)
-NOT_RTL = {"axpy_v1", "rowsum_v2_padded", "gesummv_v4", "blur_rows_v1_w1", "gray_blur_threshold_v2"}
+NOT_RTL = {
+    "axpy_v1",
+    "rowsum_v2_padded",
+    "gesummv_v4",
+    "blur_rows_v1_w1",
+    "gray_blur_threshold_v2",
+    # a tiled layout changes no accelerator.json: matmul_v4's fixture serves it
+    "matmul_v4_tiled",
+    # copies: until the Chisel takes them
+    "matmul_v4",
+    "matmul_v3",
+}
 # Each fixture: its recipe and --set values; forge/'s designs at forge/'s sizes, then the ones a
 # Chisel spec needs that forge/ does not hold (their accelerator.json and streamer hjsons beside)
 DESIGNS = {
