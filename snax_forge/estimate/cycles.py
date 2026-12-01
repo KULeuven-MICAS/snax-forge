@@ -38,10 +38,9 @@ from snax_forge.design.streamers import (
     instance_nodes,
     instances,
     is_held,
-    packed,
     port_copies,
     port_dtype,
-    sliced,
+    port_per_word,
     stream_lanes,
 )
 from snax_forge.design.streamers import groups as graph_groups
@@ -318,7 +317,7 @@ def _datapath_blocks(graph: Graph, insts: dict[str, Any], members: list[str],
         for p, port in unit.ports.items():
             if port.dir != "out" or f"{u}.{p}" in taken or port.dtype is None:
                 continue
-            d_out = packed(port.dtype, port.lanes, True, WORD_BITS)
+            d_out = port_per_word(graph, nodes[u], p, port.lanes, port.dtype, WORD_BITS)
             if d_out > 1:
                 params = {"d_out": d_out, "lanes": port.lanes, "dtype": port.dtype}
                 links[f"{u}.{p}"] = Block("FifoPacker", params, gives[u],
@@ -380,7 +379,7 @@ def _slicers(graph: Graph, insts: dict[str, Any], members: list[str],
                 continue
             dtype = port_dtype(graph, nodes[u], p)
             lanes = stream_lanes(graph, nodes[u][0], insts[u], p)  # one for a broadcast
-            d_in = sliced(dtype, lanes, False, WORD_BITS)
+            d_in = port_per_word(graph, nodes[u][0], p, lanes, dtype, WORD_BITS)
             if d_in > 1:  # one a distributed port's copy
                 out[f"{u}.{p}"] = Block("FifoSlicer", {"d_in": d_in, "lanes": lanes,
                                                        "dtype": dtype}, 0,

@@ -613,6 +613,18 @@ def port_words(dtype: str, shape: list[int], write: bool, width_bits: int) -> tu
     return d_out, d_in, (1 if max(d_out, d_in) > 1 else -(-s0 // num_slc)) * rest
 
 
+def port_per_word(
+    graph: Graph, node: Node, port: str, lanes: int, dtype: str, width_bits: int
+) -> int:
+    """d_out of an output ``port``, d_in of an input: its beat's fastest bound packed or sliced
+    (``port_words``), so copies that fill a word with ``lanes`` lanes each need none."""
+    write = port in node.outputs
+    if not copy_loops(graph, node):
+        return per_word(dtype, lanes, width_bits)
+    d_out, d_in, _ = port_words(dtype, port_shape(graph, node, port, [lanes]), write, width_bits)
+    return max(d_out, d_in)
+
+
 def port_loops(inst: Instance, port: str, memlet: Memlet, loops: list[Loop],
                carried: bool = False) -> list[Loop]:  # fmt: skip
     """The firing loops a port's streamer runs over: all of them at rate 1 but a held input's

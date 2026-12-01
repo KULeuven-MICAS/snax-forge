@@ -39,6 +39,7 @@ from snax_forge.design.streamers import (
     is_held,
     packed,
     port_loops,
+    port_per_word,
     sliced,
     stream_lanes,
 )
@@ -1466,7 +1467,7 @@ def packer_node(g: Graph, n: Node, port: str, data: str) -> dict[str, Any] | Non
     if lanes is None:
         return None
     dtype = g.containers[data].dtype
-    d_out = packed(dtype, lanes, True, WORD_BITS)
+    d_out = port_per_word(g, n, port, lanes, dtype, WORD_BITS)
     if d_out == 1:
         return None
     return {"text": f"FifoPacker · d_out {d_out}", "d_out": d_out, "lanes": lanes, "dtype": dtype}
@@ -1480,7 +1481,7 @@ def slicer_node(g: Graph, n: Node, port: str, data: str) -> dict[str, Any] | Non
     if lanes is None:
         return None
     dtype = g.containers[data].dtype
-    d_in = sliced(dtype, lanes, False, WORD_BITS)
+    d_in = port_per_word(g, n, port, lanes, dtype, WORD_BITS)
     if d_in == 1:
         return None
     return {"text": f"FifoSlicer · d_in {d_in}", "d_in": d_in, "lanes": lanes, "dtype": dtype}
