@@ -729,6 +729,8 @@ def fixed_fold(graph: Graph, node: Node, inst: Instance) -> int | None:
     port = next(p.name for p in inst.ports if p.direction == "out" and p.rate == rate)
     used = node.outputs[port].names
     loops = list(next(o for n, o in graph.walk() if n is node))
+    while loops and loops[-1].kind == "map" and loops[-1].attrs.get("loop.kind") == "spatial":
+        loops.pop()  # its copies (copy_loops), not firing loops
     k, rows = len(loops), 1
     while k and rows < bank_rows(inst):  # a bank's row loops first, as named_rates
         k -= 1
