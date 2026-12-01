@@ -261,7 +261,7 @@ Each has an inverse, and each refuses with the fix named. The loop names follow 
 
 What `bind` checks:
 
-- Every map around the spatial map is `temporal`; the lanes param comes from the spatial bound.
+- The spatial maps just around the spatial map are copies of the unit (D217), any number of levels; every map further out is `temporal`, its firing loops; the lanes param comes from the spatial bound. A `link` or `fork_read` joins units copied alike.
 - The tasklet's code equals the BRM's `function.code` (section 3). A folding output without the spatial variable is one lane (D102); an input without it is a broadcast (D186), on a lane-wise datapath only (`SimdLanes`, `Mac`).
 - A carried fold (D192) needs a `seed` port at `seed` 1. A `Mac`'s `rows` R (D191) takes the innermost firing loops its output uses whose counts multiply to R; an input using none of them is held (D190).
 - A fused nest binds as one fold (`lane_fold`) or one code; a tasklet that needs `fuse_map` or `split_reduce` first is refused with that fix (D150).

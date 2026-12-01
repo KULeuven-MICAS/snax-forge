@@ -1,0 +1,132 @@
+{
+ "name": "matmul_v4",
+ "id": "matmul_inner_i8_o32",
+ "description": "The inner-product array, GeMMX's shape: a `dot_v3` copied over M_u × N_u outputs (`split_map` on the row and column loops, their spatial parts moved inside the firing loops, D217), K in strips of K_u lanes. A's row strip is read once for the N_u copies along it, B's column strip once for the M_u copies down it; C in M_u × N_u blocks. M_u · N_u · K_u multiply-adds a cycle.",
+ "kernel": "matmul",
+ "symbols": {
+  "M": "M",
+  "N": "N",
+  "K": "K"
+ },
+ "types": "i8",
+ "params": {
+  "M": 16,
+  "N": 24,
+  "K": 32,
+  "M_u": 8,
+  "N_u": 8,
+  "K_u": 8
+ },
+ "steps": [
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "c_mult_map",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "c_mult_map_1",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "c_mult_map_2",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "c_mult_map_s",
+    "with": "c_mult_map_1"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "c_mult_map_1_s",
+    "with": "c_mult_map_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "c_mult_map_s",
+    "with": "c_mult_map_2"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "c_mult",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "mul"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_1",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_2",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_s",
+    "with": "sum_map_1"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_1_s",
+    "with": "sum_map_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_s",
+    "with": "sum_map_2"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "sum"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "c_prod",
+    "depth": 0,
+    "group": "matmul"
+   }
+  }
+ ]
+}
