@@ -70,7 +70,7 @@ object SnaxGroupCases {
     */
   case class Types(lanes: Int, in: Seq[String], out: String, at: String, op: Option[String])
 
-  /** A copy case's copies (D217, the folder README's `copies`, `lanes`, `beat`, `feed` and `result` lines): the group's
+  /** A copy case's copies (the folder README's `copies`, `lanes`, `beat`, `feed` and `result` lines): the group's
     * levels, per unit its `Types`, per outer port (unit, outer input index; `None` the output) its beat map (strides,
     * lane), per outer input the beats it moves and per unit its pushes, element by element.
     */

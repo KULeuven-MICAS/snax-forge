@@ -34,7 +34,7 @@ object AcceleratorSpec {
     * `broadcast`, an outer input whose stream is one lane, given to all its lanes (`broadcast`, written only when
     * true), its `dIn` that one lane's; `hold`, a banked unit's input read once a row and kept (`hold`, written only
     * when true); `carry`, a seed that is the unit's own output carried, 0 on its first CARRY jobs (`carry`, written
-    * only when true); `beat`, on a copied unit, its beat map (D217): its copy strides, outermost level first, and its
+    * only when true); `beat`, on a copied unit, its beat map: its copy strides, outermost level first, and its
     * lane stride (`beat {copies, lane}`), lane l of the copy (c_0, ...) at element l · lane + Σ c_i · copies(i) of the
     * port's beat.
     */
@@ -73,7 +73,7 @@ object AcceleratorSpec {
   }
 
   /** Lane l of the copy (c_0, ..., c_n) at l · lane + Σ c_i · strides(i), for each copy (the last level fastest) and
-    * lane in turn (D217).
+    * lane in turn.
     */
   def positions(copies: Seq[Int], strides: Seq[Int], lane: Int, lanes: Int): Seq[Int] = {
     val at =

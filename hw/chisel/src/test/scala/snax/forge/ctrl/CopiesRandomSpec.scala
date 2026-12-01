@@ -8,7 +8,7 @@ import snax.forge.{ForgeTester, LaneBits, Rand, Seeds, SnaxGroupCases}
 import snax.forge.SnaxGroupCases.{Case, Copied, LinkLine, Types, UnitLine}
 import snax.forge.shell.AcceleratorSpec
 
-/** A copied group (D217) under random shapes, data, valids and readies: per seed `Groups` groups, each 1 to 3 copy
+/** A copied group under random shapes, data, valids and readies: per seed `Groups` groups, each 1 to 3 copy
   * levels of 2 or 3 copies, W in 1, 2, 4 lanes of int16: `mul`, a SimdLanes add, sub or mul (at int32 for mul) of a and
   * b, alone or into `sum`, a TreeAccumulate of T in 1..3 beats, over a link of depth 0 or 1; JOBS in 1..4. Each port's
   * beat map is drawn gap-free: a and b each share a random set of levels (stride 0), b is a broadcast (lane stride 0)

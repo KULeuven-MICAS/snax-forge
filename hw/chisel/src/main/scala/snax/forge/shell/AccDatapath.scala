@@ -36,7 +36,7 @@ class Block(name: String, d: Datapaths.Datapath, p: Map[String, ujson.Value]) ex
   * `zero` (the flush), and its taps go to the unit's tap ports in order; `load` and `zero` from the group's control
   * unit (`io.halos`, in the file's order).
   *
-  * A copied unit (D217, its `copies`) is a `Copies` module `<tag>_<unit>`, a datapath per copy on the same pins, its
+  * A copied unit (its `copies`) is a `Copies` module `<tag>_<unit>`, a datapath per copy on the same pins, its
   * ports the beats the group sees, routed by each port's beat map (copy-major on a link); a link between copied units
   * is a `Copies` of `LinkBuffer`s, one a copy, copy c to copy c; a fork link into one holds the reader's beat as it
   * comes.

@@ -427,7 +427,7 @@ def group_counter(group: Group, jobs: int | list[int], beats: Mapping[str, int],
 
 def copied_beats(point: Any, streams: Mapping[str, Any], unit: str, port: str, container: str,
                  values: list[int]) -> dict[str, Any]:  # fmt: skip
-    """A copied unit's port's beats as its streamer moves them (D217): beat t its channels' words in
+    """A copied unit's port's beats as its streamer moves them: beat t its channels' words in
     channel order, each word its elements from the low one, the elements read from ``values``,
     the container's data.h array, at the addresses the task list's streamer visits (its L1 layout
     is data.h's); ``lanes`` the elements a beat, ``beats`` its beats."""

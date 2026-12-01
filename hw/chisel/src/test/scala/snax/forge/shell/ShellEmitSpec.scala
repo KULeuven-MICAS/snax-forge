@@ -87,7 +87,7 @@ class ShellEmitSpec extends AnyFlatSpec {
       val ports = u.ports.map(_._2)
       (ports.filter(_.dir == "in") ++ ports.filter(_.dir == "out")).flatMap { p =>
         val w    = snax.forge.IntType(p.dtype).tag
-        // a copied unit's: one a channel, a slice of 64 / (width · d) elements (D217)
+        // a copied unit's: one a channel, a slice of 64 / (width · d) elements
         val part = 64 / snax.forge.IntType(p.dtype).width / (p.dIn max p.dOut)
         Option.when(p.dIn > 1)(s"FifoSlicer_w1_${w}_n${if (u.copies.nonEmpty) part else p.streamLanes}") ++
           Option.when(p.dOut > 1)(s"FifoPacker_n${if (u.copies.nonEmpty) part else p.lanes}_${w}_w1")
@@ -123,7 +123,7 @@ class ShellEmitSpec extends AnyFlatSpec {
       val modules = tree(f.spec)
       assert(children(sv, done.top).distinct == modules.map(_._1), s"${done.top}") // a stream block's module once
       for ((m, kids) <- modules) assert(children(sv, m) == kids, s"$m")
-      for (u         <- f.spec.units) { // a copied unit a datapath per copy, one module (D217)
+      for (u         <- f.spec.units) { // a copied unit a datapath per copy, one module
         val kids = children(sv, s"${f.spec.tag}_${u.name}")
         if (u.copies.isEmpty) assert(kids.size == 1, s"${u.name}: one datapath")
         else assert(kids == Seq.fill(u.nbCopies)(s"${f.spec.tag}_${u.name}_copy"), s"${u.name}: a datapath per copy")
