@@ -100,8 +100,8 @@ class ShellPorts(val readers: Seq[Int], val writers: Seq[Int], val groups: Seq[S
   * from the control unit, so a slicer pops on the fill's and the steady loads, never in the flush; the datapath cuts
   * the beat into the taps (`<tag>_datapath`), its `load` and `zero` from the control unit.
   *
-  * A copied unit takes and gives the whole beat its ports' beat maps route (`<tag>_datapath`'s `Copies`): its
-  * port is the beat's elements, at least one 64-bit word; a sliced or packed one a channel a slice of 64 / (width · d)
+  * A copied unit takes and gives the whole beat its ports' beat maps route (`<tag>_datapath`'s `Copies`): its port is
+  * the beat's elements, at least one 64-bit word; a sliced or packed one a channel a slice of 64 / (width · d)
   * elements, one `FifoSlicer` or `FifoPacker` per channel (`<unit>_<port>_slicer_<ch>`, `_packer_<ch>`), all popping or
   * pushing together; a broadcast is its beat map's (no `_bcast` wires), and a held input keeps the whole beat.
   *
