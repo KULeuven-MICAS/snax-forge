@@ -59,9 +59,6 @@ NOT_RTL = {
     "gray_blur_threshold_v2",
     # a tiled layout changes no accelerator.json: matmul_v4's fixture serves it
     "matmul_v4_tiled",
-    # copies: until the Chisel takes them
-    "matmul_v4",
-    "matmul_v3",
 }
 # Each fixture: its recipe and --set values; forge/'s designs at forge/'s sizes, then the ones a
 # Chisel spec needs that forge/ does not hold (their accelerator.json and streamer hjsons beside)
