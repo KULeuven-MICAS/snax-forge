@@ -35,6 +35,7 @@ from snax_forge.design.streamers import (
 )
 from snax_forge.design.streamers import accelerators as graph_accelerators
 
+from .layout import Layout
 from .tasks import Configure, Start, TaskList, TaskListError, check_values
 from .waits import PlacedWait, placed_waits
 
@@ -762,12 +763,19 @@ def _compare(a: Any) -> list[str]:
     if len(a.shape) < 2 or tuple(a.shape) == tuple(a.padded):
         return [f"for (uint32_t i = 0; i < {a.elements}; i++) {{", *test, "}"]
     lines, terms = [], []
+    tiled = a.tile
+    if tiled:  # tile by tile: the element's tile, then its place inside it
+        lay = Layout.tiled(0, tuple(a.padded), tuple(tiled), 1)
     for d, n in enumerate(a.shape):
         stride = 1
         for p in a.padded[d + 1 :]:
             stride *= p
         lines.append(f"{INDENT * d}for (uint32_t i{d} = 0; i{d} < {n}; i{d}++) {{")
-        terms.append(f"i{d}" if stride == 1 else f"i{d} * {stride}")
+        if tiled:
+            t, outer, inner = lay.parts()[d]
+            terms.append(f"(i{d} / {t}) * {outer} + (i{d} % {t}) * {inner}")
+        else:
+            terms.append(f"i{d}" if stride == 1 else f"i{d} * {stride}")
     depth = len(a.shape)
     lines.append(f"{INDENT * depth}uint32_t i = {' + '.join(terms)};")
     lines += [INDENT * (depth - 1) + line for line in test]

@@ -7,7 +7,7 @@ Rules (D117):
 - An entry is a choice with a real alternative that someone may want to reverse: direction, ownership, the interfaces between components, the order of work. Implementation details live in the module's docstring and its tests.
 - An entry says what was decided, why, and where the detail lives, in a few short bullets; an edge case only when there is one. A change is written into the entry, not chained after it.
 - Entries merged into one keep all their numbers in its heading, so a cite of any of them still finds it. A number is never changed or reused; the text of a removed entry is in git history.
-- A new decision gets the next free number, under the area it belongs to. Next free number: **D218** (D212–D214 left to E2E1's image pipeline).
+- A new decision gets the next free number, under the area it belongs to. Next free number: **D219** (D212–D214 left to E2E1's image pipeline).
 
 Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29–D45, D47–D50, D53, D54, D56, D58–D63, D65–D67, D69, D74, D76–D78, D80, D81, D83, D88–D97, D100, D101, D103, D104, D106, D107, D109, D110, D114, D115, D119, D124, D127, D128, D132, D133, D138–D141, D151, D156, D159, D160, D181.
 
@@ -316,6 +316,12 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Decided:** the memory plan comes from registered residency, layout and placement passes, contiguous by default, with pins; `padded_rows` avoids bank conflicts, set by `--set`, never a recipe. A reader in L1 waits on its container's writer. Padding is in the data: a split dimension pads to a multiple of W, a container to whole DMA beats, with zero or the fold's identity. A fold reads a tail another unit wrote only if the producer yields the identity on pads (dot 1 at W_mul = W_sum = 10), else `connect.pad` refuses (open item 106).
 - **Why:** each pass is one choice; the only wait between accelerators is a real dependence; masks would cost hardware in every block.
 - **Where:** CONTRACTS, "Memory plan and design point"; `lower/layout.py`, `dfg/pad.py`.
+
+### D218 — A tiled layout for an array's operands
+
+- **Decided:** a layout pass, `tiled`, chosen by `--set memory.passes.layout=tiled` (never a recipe, as D86's `padded_rows`), stores a container in tiles of the block a beat takes when every node touching it takes the same block of two or more dimensions (the inner array's 8 × 8 of A, B and C): row-major inside a tile, the tiles row-major, GeMMX's layout. A layout is then affine in a tile's index and the index inside it; LOWER splits each step into whole tiles or a step inside one, and refuses a beat or loop that runs across tiles. The same layout in L2 and L1, so the DMA moves one block and data.h writes the data tile by tile; the reference and the kernels stay on the logical arrays.
+- **Why:** a row-major tile is 8 words a row apart, a 2-way bank conflict at N = 64 and 4-way at 128 (GEMM1's plan); a tile in order is 8 consecutive words, 8 banks. The layout is free at run time (the data is written so), unlike `data_transpose` (D182), and a data choice, unlike D208's transposed kernels. A container also read a row at a time (gemm's C, by the axpby) stays row-major.
+- **Where:** `design/memory.py` (`tiled_layout`), `design/streamers.py` (`port_tile`), `lower/layout.py` (`Layout.tiled`), `lower/derive.py` (`memlet_values`), `gen/data.py`; CONTRACTS, "Memory plan and design point".
 
 ### D87 — The design point is LOWER's only input
 

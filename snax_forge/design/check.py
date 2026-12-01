@@ -1181,7 +1181,7 @@ def _memory_align(design: Design) -> Iterable[Problem]:
                 f"--set memory.{c}.{m}.base={round_up(lay.base, word)}",
             )  # fmt: skip
             continue
-        if any(s % elem for s in lay.strides):
+        if any(s % elem for s in (*lay.strides, *lay.tile_strides)):
             yield Problem(
                 "memory.align", where,
                 f"strides {list(lay.strides)} must be multiples of the {elem}-byte element "
@@ -1194,7 +1194,7 @@ def _memory_align(design: Design) -> Iterable[Problem]:
         beat = ctx.beat_bytes
         # pads in, and a pitched row's gap (padded_rows): its block, lower.layout.over
         contiguous = type(lay).contiguous(lay.base, ctx.block(c, lay).shape, elem)
-        if lay.strides != contiguous.strides:
+        if not ctx.block(c, lay).in_order(elem):  # row-major, or tiled in order
             yield Problem(
                 "memory.align", where,
                 f"strides {list(lay.strides)} are not contiguous {list(contiguous.strides)}; "

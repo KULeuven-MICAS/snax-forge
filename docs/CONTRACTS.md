@@ -448,7 +448,7 @@ A note is registered (`register_note(code, fn)`) and runs once the checks passed
 
 ### Memory plan
 
-`design/memory.py` (D86): a layout per container and memory it lives in, `base` (the byte address of index 0), `shape` and one byte stride per dimension (`lower/layout.py`). Word `i` is in bank `i % n_banks`. Three passes make it, each registered by name (`register_memory_pass(kind, name, fn)`):
+`design/memory.py` (D86): a layout per container and memory it lives in, `base` (the byte address of index 0), `shape` and one byte stride per dimension (`lower/layout.py`); a tiled one (D218) also `tile` (the tile's extent per dimension) and `tile_strides`, its `strides` then the bytes between tiles: element i is at base + Σ (i_d // tile_d) · strides_d + (i_d % tile_d) · tile_strides_d. Word `i` is in bank `i % n_banks`. Three passes make it, each registered by name (`register_memory_pass(kind, name, fn)`):
 
 | Pass | Decides | Default |
 |---|---|---|
@@ -457,6 +457,7 @@ A note is registered (`register_note(code, fn)`) and runs once the checks passed
 | `placement` | each L1 base (an L2 layout stays at 0: the program's link places its array) | `contiguous`: in graph order from L1's first byte, around the pins; a container in both memories on a wide beat, padded to whole beats (D105), the others on a word |
 
 - `padded_rows` (`--set memory.passes.layout=padded_rows`): as `contiguous`, but the last dimension's pitch of a container of two or more dimensions is rounded up to an odd number of words.
+- `tiled` (`--set memory.passes.layout=tiled`, D218): as `contiguous`, but a container that every node touching it takes as the same block of two or more dimensions a beat (an array's lanes and copies, D217) is stored in tiles of that block, row-major inside, the tiles row-major (GeMMX's layout), in L2 and L1 alike; a tile row of whole L1 words and a padded shape of whole tiles, else contiguous. data.h writes it tile by tile; the reference stays on the logical arrays.
 - `--set memory.<container>.l1.base=N` pins an L1 base; `--set memory.passes.<pass>=NAME` picks a pass. Passes read a `MemoryContext` (graph, platform, shapes, memory ranges, `accesses`).
 - A container read only through a slot lives in L2 (in L1 without an L2).
 - The design step writes `out/design/<name>/memory.json` (`passes`, `changes`, `layouts`), which `--memory` continues from.
