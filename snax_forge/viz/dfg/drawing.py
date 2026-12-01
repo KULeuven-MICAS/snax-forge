@@ -29,6 +29,26 @@ from snax_forge.sandbox.share import SHARED
 LEAVES = ("tasklet", "accelerated", "transpose", "block")
 
 
+def _copy_maps(x: Node, maps: list[Node]) -> list[Node]:
+    """A bound node's copies: the spatial maps just around it, outermost first."""
+    if x.kind != "accelerated":
+        return []
+    out: list[Node] = []
+    for mp in reversed(maps):
+        if mp.attrs.get("loop.kind") != "spatial":
+            break
+        out.insert(0, mp)
+    return out
+
+
+def _wraps_bound(mp: Node) -> bool:
+    """A spatial map whose single body leads, through spatial maps only, to a bound node."""
+    n = mp
+    while n.kind == "map" and n.attrs.get("loop.kind") == "spatial" and len(n.body or []) == 1:
+        n = n.body[0]
+    return n.kind == "accelerated"
+
+
 def _api() -> Any:
     from snax_forge.viz.dfg import api  # the texts live there; imported late (api imports us)
 
@@ -286,11 +306,17 @@ def drawing(g: Graph, tops: Sequence[Node], placed: dict[str, Any] | None = None
         return [shown(mp) for mp in maps_of[x.id] if mp.attrs["var"] in out]
 
     def loops_line(x: Node) -> str:
-        """What a unit loops over: ``per`` the loops it gives a result under, then a fold's."""
+        """What a unit loops over: ``per`` the loops it gives a result under, then a fold's, then
+        its copies (the spatial maps just around a bound node)."""
         over = [shown(mp) for mp in maps_of[x.id] if mp.attrs["var"] in _over(x, maps_of[x.id])]
-        line = [f"per {', '.join(per(x))}"] if per(x) else []
+        copied = _copy_maps(x, maps_of[x.id])
+        names = {shown(m) for m in copied}
+        firing = [v for v in per(x) if v not in names]
+        line = [f"per {', '.join(firing)}"] if firing else []
+        sizes = [f"{shown(m)} {api._iterations(g, m.attrs['range'])}" for m in copied]
+        tail = [f"copies {' × '.join(sizes)}"] if copied else []
         return " · ".join(
-            line + ([f"fold over {', '.join(over)}"] if over and api.folds(x) else [])
+            line + ([f"fold over {', '.join(over)}"] if over and api.folds(x) else []) + tail
         )
 
     def unit_box(n: Node) -> str:
@@ -445,7 +471,8 @@ def drawing(g: Graph, tops: Sequence[Node], placed: dict[str, Any] | None = None
             src = nodes.get(bid, mp)
             its = api._iterations(g, src.attrs["range"])
             kind = src.attrs.get("loop.kind")
-            box = d.box(bid, kind="loop", text=f"{bid} · {kind or 'untagged'}",
+            role = "copies" if kind == "spatial" and _wraps_bound(src) else kind or "untagged"
+            box = d.box(bid, kind="loop", text=f"{bid} · {role}",
                         sub=f"{src.attrs['var']} · {'?' if its is None else its}", loop=kind,
                         sel=bid)  # fmt: skip
             merged = src.attrs.get("view.merged") or []  # a block's firing loop over its nests
