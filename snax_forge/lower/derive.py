@@ -23,6 +23,7 @@ start (``sequential``); ``pipeline`` moves the stores past other accelerators' s
 
 from __future__ import annotations
 
+from dataclasses import replace
 from math import prod
 from typing import TYPE_CHECKING, Any
 
@@ -35,6 +36,7 @@ from snax_forge.design.streamers import (
     accelerated,
     accelerator_of,
     accelerators,
+    copy_loops,
     firing_loops,
     group_runs,
     halo_of,
@@ -64,15 +66,19 @@ class LowerError(ValueError):
 
 def memlet_values(
     m: Memlet, loops: list[Loop], layout: Layout, symbols: dict[str, int], what: str,
-    num_slc: int = 1,
+    num_slc: int = 1, copies: list[Loop] | None = None, itemsize: int = 1,
 ) -> tuple[dict[str, Any], list[int]]:  # fmt: skip
     """A streamer's values for memlet ``m`` over ``loops``, in words as streams.py's (the
     fastest spatial stride a channel's, ``num_slc`` elements on); and its spatial bounds, in
-    elements, fastest first."""
-    names = [lp.var for lp in loops]
+    elements, fastest first. With ``copies``, the unit's copy loops, the beat spans the copies
+    the memlet uses too, its dimensions by stride as ``port_shape`` orders them, a leading
+    1 when none is contiguous (``itemsize`` bytes)."""
+    copies = copies or []
+    names = [lp.var for lp in loops] + [lp.var for lp in copies]
     base = layout.base
     tstrides = [0] * len(loops)
     spatial: list[tuple[int, int]] = []
+    cdims: list[tuple[int, int]] = []  # (count, byte stride) of each copy the memlet uses
     for d, dim in enumerate(m.subset):
         parts = parse_dim(dim, what)
         try:
@@ -80,10 +86,14 @@ def memlet_values(
         except expr.ExprError as e:
             raise LowerError(f"{what}: {dim!r} is not affine in {names}: {e}") from None
         stride = layout.strides[d]
-        start = expr.evaluate(const, symbols) + sum(co[lp.var] * lp.begin for lp in loops)
+        start = expr.evaluate(const, symbols) + sum(co[lp.var] * lp.begin
+                                                    for lp in [*loops, *copies])  # fmt: skip
         base += start * stride
         for i, lp in enumerate(loops):
             tstrides[i] += co[lp.var] * lp.step * stride
+        for lp in copies:
+            if co[lp.var]:
+                cdims.append((lp.count, int(co[lp.var]) * lp.step * stride))
         if len(parts) == 3:
             _, end_co = expr.linear(parts[1], names)
             if end_co != co:
@@ -94,6 +104,11 @@ def memlet_values(
     if not temporal:
         temporal = [(1, 0)]  # one beat
     fastest = spatial[::-1]
+    if cdims:  # a distributed port: lanes and copies by stride
+        fastest = sorted([d for d in [*spatial, *cdims] if d[0] > 1] or [(1, itemsize)],
+                         key=lambda d: abs(d[1]))  # fmt: skip
+        if abs(fastest[0][1]) != itemsize:
+            fastest = [(1, itemsize), *fastest]
     values = {
         "base": base,
         "temporal_bounds": [b for b, _ in temporal],
@@ -585,25 +600,27 @@ class _Derivation:
                 lay = self.layout(m.data, "l1")
                 if lay is None:
                     raise LowerError(f"{what}.{p}: container {m.data} has no L1 layout")
-                values, sb = memlet_values(
-                    m,
-                    port_loops(inst, p, m, loops, p in carried_ports(un)),
-                    lay,
-                    self.symbols,
-                    f"{what}.{p}",
-                    s.num_slc,
-                )
+                mine = port_loops(inst, p, m, loops, p in carried_ports(un))
+                cl = copy_loops(self.g, un)
+                size = np.dtype(s.dtype).itemsize
+                values, sb = memlet_values(m, mine, lay, self.symbols, f"{what}.{p}", s.num_slc,
+                                           cl, size)  # fmt: skip
                 if sb != list(s.spatial_bounds):
                     raise LowerError(
                         f"{what}.{p}: the memlet gives spatial bounds {sb}, streamer {s.name} has "
                         f"{list(s.spatial_bounds)}"
                     )
                 if not memlet_ordered(inst.brm):  # affine: the nest must give the same order
+                    one, osb = values, sb  # with copies, the first copy's against the nest
+                    if cl:
+                        first = {**self.symbols, **{lp.var: lp.begin for lp in cl}}
+                        one, osb = memlet_values(m, mine, lay, first, f"{what}.{p}", s.num_slc)
                     try:
-                        want = streamer_values(inst, p, starts[u], lay, s, self.pf.l1)
+                        want = streamer_values(inst, p, starts[u], lay,
+                                               replace(s, spatial_bounds=tuple(osb)), self.pf.l1)  # fmt: skip
                     except StreamError as e:
                         raise LowerError(f"{what}.{p}: {e}") from None
-                    if not np.array_equal(addresses(values, sb), addresses(want, sb)):
+                    if not np.array_equal(addresses(one, osb), addresses(want, osb)):
                         raise LowerError(
                             f"{what}.{p}: the memlet gives {values}, the BRM's nest gives {want}: "
                             "they take the elements in different orders"

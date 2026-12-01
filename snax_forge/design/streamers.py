@@ -572,36 +572,58 @@ def _strides(graph: Graph, data: str) -> list[int]:
     return [prod(sizes[k + 1 :]) for k in range(len(sizes))]
 
 
+def _beat_dims(graph: Graph, node: Node, port: str, lanes: list[int]) -> list[tuple[int, int, int]]:
+    """A distributed port's beat dimensions, fastest first: (element stride, bound, source), the
+    source a copy level (its index in ``copy_loops``) or -1 for the lanes; a leading
+    (1, 1, -2) when none is contiguous. Empty for a port without copies of its own."""
+    cl = copy_loops(graph, node)
+    m = (node.inputs | node.outputs)[port]
+    if not any(lp.var in m.names for lp in cl):
+        return []
+    strides = _strides(graph, m.data)
+    what = f"node {node.id}.{port}"
+    dims: list[tuple[int, int, int]] = []
+    ranges = 0
+    for k, d in enumerate(m.subset):
+        parts = parse_dim(d, what)
+        for level, lp in enumerate(cl):
+            co = expr.linear(parts[0], [lp.var])[1][lp.var] if lp.var in m.names else 0
+            if co:
+                dims.append((abs(int(co)) * lp.step * strides[k], lp.count, level))
+        if len(parts) == 3:
+            ranges += 1
+            dims.append((parts[2] * strides[k], int(prod(lanes)), -1))
+    used = sum(1 for d in dims if d[2] >= 0)
+    if used != sum(1 for lp in cl if lp.var in m.names) or ranges > 1:
+        raise ValueError(f"{what}: a copy loop indexes more than one dimension of {m.data}")
+    dims = sorted((d for d in dims if d[1] > 1), key=lambda d: d[0]) or [(1, 1, -2)]
+    return dims if dims[0][0] == 1 else [(1, 1, -2), *dims]
+
+
 def port_shape(graph: Graph, node: Node, port: str, lanes: list[int]) -> list[int]:
     """A port's spatial bounds in elements, fastest first: its lanes (``lanes``, as resolve finds
     them) and each copy loop its memlet uses, a distributed port's copies; a copy loop
     its memlet does not use is shared and adds nothing. The dimensions run by their memory
     strides, the contiguous one first; a lane of one (a broadcast, a fold's output) gives way
     to a contiguous copy, and stays first, sliced or packed along time, when there is none."""
+    dims = _beat_dims(graph, node, port, lanes)
+    return [b for _, b, _ in dims] if dims else list(lanes)
+
+
+def beat_map(graph: Graph, node: Node, port: str, lanes: list[int]) -> tuple[list[int], int]:
+    """Where a copy's lane sits in its port's beat: the beat position of lane l of the
+    copy with indices (c_0, ..., c_n), outermost level first, is l * lane + sum c_i * copies[i],
+    in elements of the beat ``port_shape`` gives. A level the port shares, a lane of one or a
+    broadcast has stride 0; without copies of its own, (zeros, 1)."""
     cl = copy_loops(graph, node)
-    m = (node.inputs | node.outputs)[port]
-    used = [lp for lp in cl if lp.var in m.names]
-    if not used:
-        return list(lanes)
-    strides = _strides(graph, m.data)
-    what = f"node {node.id}.{port}"
-    dims: list[tuple[int, int]] = []  # (stride, bound)
-    for k, d in enumerate(m.subset):
-        parts = parse_dim(d, what)
-        start = parts[0]
-        for lp in used:
-            co = expr.linear(start, [lp.var])[1][lp.var]
-            if co:
-                dims.append((abs(int(co)) * lp.step * strides[k], lp.count))
-        if len(parts) == 3:
-            dims.append((parts[2] * strides[k], int(prod(lanes))))
-    if len(dims) != len(used) + (1 if any(len(parse_dim(d, what)) == 3 for d in m.subset)
-                                 else 0):  # fmt: skip
-        raise ValueError(f"{what}: a copy loop indexes more than one dimension of {m.data}")
-    dims = [(st, b) for st, b in dims if b > 1] or [(1, 1)]
-    dims.sort(key=lambda x: x[0])
-    out = [b for _, b in dims]
-    return out if dims[0][0] == 1 else [1, *out]
+    dims = _beat_dims(graph, node, port, lanes)
+    if not dims:
+        return [0] * len(cl), 1
+    pos, at = 1, {}
+    for _, b, src in dims:
+        at[src] = pos
+        pos *= b
+    return [at.get(level, 0) for level in range(len(cl))], at.get(-1, 0)
 
 
 def port_words(dtype: str, shape: list[int], write: bool, width_bits: int) -> tuple[int, int, int]:

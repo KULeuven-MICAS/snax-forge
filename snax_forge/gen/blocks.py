@@ -55,6 +55,8 @@ class Port:
     broadcast: bool = False  # an outer input whose reader moves one lane for all
     hold: bool = False  # an input read once a bank row and kept
     carry: bool = False  # a seed that is its unit's own output, 0 before CARRY jobs
+    # a copied unit's beat map: (copy strides, outermost level first; lane stride)
+    beat: tuple[tuple[int, ...], int] | None = None
 
     @property
     def stream_lanes(self) -> int:
@@ -67,13 +69,28 @@ class Port:
         d |= {"d_in": self.d_in} if self.d_in > 1 else {}
         d |= {"broadcast": True} if self.broadcast else {}
         d |= {"hold": True} if self.hold else {}
-        return d | ({"carry": True} if self.carry else {})
+        d |= {"carry": True} if self.carry else {}
+        if self.beat is not None:
+            d["beat"] = {"copies": list(self.beat[0]), "lane": self.beat[1]}
+        return d
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Port:
         return cls(d["port"], d["dir"], d["dtype"], d["lanes"], d.get("d_out", 1),
                    d.get("d_in", 1), d.get("broadcast", False), d.get("hold", False),
-                   d.get("carry", False))  # fmt: skip
+                   d.get("carry", False),
+                   (tuple(d["beat"]["copies"]), d["beat"]["lane"]) if "beat" in d else None)  # fmt: skip
+
+    def beat_positions(self, copies: list[int]) -> list[int]:
+        """Each (copy, lane)'s position in the beat, copies outermost level first and the lane
+        fastest; without a beat map, the lanes'."""
+        if self.beat is None:
+            return list(range(self.lanes))
+        strides, lane = self.beat
+        pos = [0]
+        for count, st in zip(copies, strides, strict=True):
+            pos = [p + c * st for p in pos for c in range(count)]
+        return [p + k * lane for p in pos for k in range(self.lanes)]
 
 
 @dataclass(frozen=True)
