@@ -88,6 +88,9 @@ SETS = {
                       # a requant, a seed into a new container, a linked one-lane requant, a
                       # held link into a seeded bank
                       "mlp_int_col3_v1",
+                      # the halo on a link, a second linked group, axpbypcz and the threshold's
+                      # CSR
+                      "gray_blur_threshold_v2",
                       Design("vsum_v1_1", ("types=i8", "W=8")),
                       Design("dot_v3", ("types=i16", "W=4")),
                       Design("dot_v3", ("types=i32", "W=2")))],
@@ -95,12 +98,18 @@ SETS = {
 # The MLP's picks (paper/e2e.json) at 256-256-128-16 on full-range data, M3 with layer 3's bank
 # at 8 lanes and 2 rows
 MLP_LARGE = ("design.data=full", *(f"D{i}={n}" for i, n in enumerate((256, 256, 128, 16))))
+IMAGE_LARGE = ("design.data=full", "ROWS=128", "COLS=128")
 # JOIN1's own while it is open: the quick set and the join
 SETS["join1"] = [*QUICK, Design("gesummv_v4")]
 SETS["e2e1"] = [
     Design("mlp_int_col3_v1"),
     *(Design(r, (*MLP_LARGE, f"W={w}")) for r in ("mlp_int_v1", "mlp_int_v2") for w in (8, 32)),
     *(Design("mlp_int_col3_v1", (*MLP_LARGE, f"W={w}", "W3=8", "R3=2")) for w in (8, 32)),
+    # The image pipeline at its defaults (16 x 16, W = 8), then its picks at 128 x 128 on
+    # full-range data: I1 at W = 1, 8 and 32, I2 at W = 8 and 32
+    Design("gray_blur_threshold_v2"),
+    *(Design("gray_blur_threshold_v1", (*IMAGE_LARGE, f"W={w}")) for w in (1, 8, 32)),
+    *(Design("gray_blur_threshold_v2", (*IMAGE_LARGE, f"W={w}")) for w in (8, 32)),
 ]
 
 
