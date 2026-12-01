@@ -4,7 +4,8 @@ import chisel3._
 import chiseltest._
 import org.scalatest.flatspec.AnyFlatSpec
 
-import snax.forge.{ForgeTester, RunLines, SnaxGroupCases}
+import snax.forge.{ForgeTester, IntType, LaneBits, RunLines, SnaxGroupCases}
+import snax.forge.shell.AcceleratorSpec
 import snax.forge.stream.{FifoPacker, FifoSlicer}
 
 /** A group control unit with its outer output packed `dOut` results to a 64-bit word and its sliced outer inputs
@@ -49,7 +50,7 @@ class PackedGroupCtrl(desc: GroupDesc, dOut: Int, dIn: Seq[(Int, Int)] = Seq.emp
   pk.word             := packer.io.out.bits.asUInt
 }
 
-/** `GroupCtrl` alone (no datapath, as UnitCasesSpec drives shapes it has none for) through snax-gvsoc's 86 group cases
+/** `GroupCtrl` alone (no datapath, as UnitCasesSpec drives shapes it has none for) through snax-gvsoc's 90 group cases
   * (`SnaxGroupCases`: dot 2-6 at T 2 and 4, J 1 and 2, dot 5 and 6 at W 1, backpressure, an input gap, JOBS 0, the
   * fold's seed: two folds unseeded, the first or both seeded, a late seed on one fold, on a SerialAccumulate and on a
   * Mac; the output packer, `pack_*`; the input slicer, `slice_*`, among them a seeded Mac's broadcast input sliced 8
@@ -72,47 +73,82 @@ class PackedGroupCtrl(desc: GroupDesc, dOut: Int, dIn: Seq[(Int, Int)] = Seq.emp
   * owner's n-th push in a run is -(n + 1) at the lane's width, and per busy cycle `sent` is the packer's word going
   * out; at the end the words sent are the case's `words`. A `slice_*` case (`din`) runs through it too, its sliced
   * inputs through slicers: their valids are the readers', and their ready, the word taken, is compared with the case's
-  * `took`. Without `SNAX_GVSOC_GROUP_CASES` the spec cancels.
+  * `took`. A copy case (`copy_*`, D217: the inner array's dot at 2 × 2 copies, three levels of an add, the outer
+  * array's bank with its broadcast held and sliced per channel, a buffer per copy) runs through `CopiedGroup`, the
+  * control unit beside the real `<tag>_datapath` (`copiedSpec`, each unit a `Copies` module): each outer input its
+  * case's beats (a sliced one's reader words, a slicer a channel), each sink's push compared with its copies' results,
+  * beat by beat. Without `SNAX_GVSOC_GROUP_CASES` the spec cancels.
   */
 class GroupCasesSpec extends AnyFlatSpec with ForgeTester {
-
-  /** The case's group: a unit's inputs fed inside the group after its outer ones, its fork buffers' then its links' in
-    * line order (a join's, as `tb.cpp`); its forks by unit and its fork buffers; with `open`, every unit of T != 1
-    * reads its T from its JOB_BEATS wire. The case's outputs are its sinks in unit order, `GroupDesc.outputs`.
-    */
-  def desc(c: SnaxGroupCases.Case, open: Boolean = false): GroupDesc = {
-    def at(name:   String) = c.units.indexWhere(_.name == name)
-    def bufs(name: String) = c.forkBufs.count(_.to == name)
-    val d = GroupDesc(
-      "dot",
-      c.units.map { u =>
-        val fed = bufs(u.name) + c.links.count(_.to == u.name)
-        val t   = if (open && u.t != 1) None else Some(u.t)
-        UnitDesc(u.name, u.latency, u.ii, u.span, u.inputs, t, u.inputs until u.inputs + fed, u.seed, u.rows, u.hold)
-      },
-      c.links.zipWithIndex.map { case (l, i) =>
-        val to = c.units(at(l.to)).inputs + bufs(l.to) + c.links.take(i).count(_.to == l.to)
-        Link(at(l.from), at(l.to), to, l.depth, l.hold)
-      },
-      c.forks.map(_.map(m => at(m._1))),
-      c.forkBufs.zipWithIndex.map { case (f, i) =>
-        ForkLink(f.fork, at(f.to), c.units(at(f.to)).inputs + c.forkBufs.take(i).count(_.to == f.to), f.depth)
-      },
-      c.halos.map(h => HaloDesc(at(h.unit), h.input, h.held))
-    )
-    require(
-      c.outputs.isEmpty || c.outputs.map(at) == d.outputs,
-      s"${c.name}: outputs ${c.outputs}, sinks in unit order"
-    )
-    d
-  }
+  import GroupCasesSpec._
 
   /** The packer's side of a pack case: its value poked, what it sent read. */
   case class Pk(value: UInt, sent: Bool, word: UInt)
 
+  /** A copy case's data, beat by beat (D217): each outer input its next `feed` beat (a sliced one its reader's next
+    * words, a channel's word its slices of d_in pops), moved on its handshake; each sink's push its next `result`.
+    */
+  private class CopyData(c: SnaxGroupCases.Case, spec: AcceleratorSpec, dut: CopiedGroup) {
+    private val cp     = c.copied.get
+    private val moved  = Array.fill(spec.inputs.size)(0)
+    private val pushed = Array.fill(spec.outputs.size)(0)
+    private def beat(values: Seq[BigInt], t: Int, n: Int, w: Int): BigInt =
+      LaneBits.pack((0 until n).map(e => values.lift(t * n + e).getOrElse(BigInt(0))), w)
+    private def port(k: Int) = { val (u, b) = spec.inputs(k); (spec.unit(u), spec.unit(u).port(b)) }
+    private def feed(k: Int): Seq[BigInt] = {
+      val (u, _) = spec.inputs(k)
+      val o      = spec.inputs.take(k).count(_._1 == u)
+      cp.feeds((u, o))
+    }
+
+    def poke(): Unit =
+      for (k <- spec.inputs.indices) {
+        val (u, p) = port(k)
+        val w      = IntType(p.dtype).width
+        val n      = p.elements(u.copies)
+        val value  =
+          if (p.dIn == 1) beat(feed(k), moved(k), n, w)
+          else { // word `moved` of each channel: its slices of pops moved · d_in ...
+            val bits = 64 / p.dIn
+            val ch   = n * w / bits
+            val pops = (0 until p.dIn).map(i => beat(feed(k), moved(k) * p.dIn + i, n, w))
+            LaneBits.pack(
+              (0 until ch).map(x => LaneBits.pack(pops.map(b => (b >> (x * bits)) & LaneBits.mask(bits)), bits)),
+              64
+            )
+          }
+        dut.data.in(k).poke(value.U)
+      }
+
+    def check(io: GroupCtrlIO, d: GroupDesc, clue: String): Unit = {
+      for (k           <- spec.inputs.indices if high(io.in(k).valid) && high(io.in(k).ready)) moved(k) += 1
+      for (((u, b), o) <- spec.outputs.zipWithIndex if high(io.units(spec.units.indexWhere(_.name == u)).give)) {
+        val p    = spec.unit(u).port(b)
+        val n    = p.elements(spec.unit(u).copies)
+        val want = beat(cp.results(u), pushed(o), n, IntType(p.dtype).width)
+        val got  = dut.data.out(o).peek().litValue & LaneBits.mask(n * IntType(p.dtype).width)
+        assert(got == want, s"$clue: $u's push ${pushed(o)} is ${got.toString(16)}, its copies' ${want.toString(16)}")
+        pushed(o) += 1
+      }
+    }
+
+    def done(): Unit =
+      for (((u, b), o) <- spec.outputs.zipWithIndex) {
+        val n = spec.unit(u).port(b).elements(spec.unit(u).copies)
+        assert(pushed(o) * n == cp.results(u).size, s"${c.name}: $u pushed ${pushed(o)} beats")
+      }
+  }
+
   private def run(c: SnaxGroupCases.Case, open: Boolean): Unit = {
     val d = desc(c, open)
-    if (c.dOut > 1 || c.dIn.nonEmpty) test(new PackedGroupCtrl(d, c.dOut, c.dIn)) { dut =>
+    if (c.copied.nonEmpty) {
+      val spec = copiedSpec(c)
+      test(new CopiedGroup(spec, d)) { dut =>
+        val data = new CopyData(c, spec, dut)
+        cycles(c, open, d, dut.io, dut.clock, None, Some(data))
+        data.done()
+      }
+    } else if (c.dOut > 1 || c.dIn.nonEmpty) test(new PackedGroupCtrl(d, c.dOut, c.dIn)) { dut =>
       cycles(c, open, d, dut.io, dut.clock, Option.when(c.dOut > 1)(Pk(dut.pk.value, dut.pk.sent, dut.pk.word)))
     }
     else test(new GroupCtrl(d, "case"))(dut => cycles(c, open, d, dut.io, dut.clock, None))
@@ -124,7 +160,8 @@ class GroupCasesSpec extends AnyFlatSpec with ForgeTester {
     d:     GroupDesc,
     io:    GroupCtrlIO,
     clock: Clock,
-    pk:    Option[Pk]
+    pk:    Option[Pk],
+    data:  Option[CopyData] = None
   ): Unit = {
     val beats  = d.units.zip(c.units).collect { case (u, cu) if u.fixedT.isEmpty => cu.t }
     val place  = c.place.flatten              // per unit input, its column among the case's valids
@@ -156,6 +193,7 @@ class GroupCasesSpec extends AnyFlatSpec with ForgeTester {
       place.zipWithIndex.foreach { case (col, k) => io.in(k).valid.poke(cyc.valids(col).B) }
       cyc.readies.zipWithIndex.foreach { case (r, o) => io.output(o).ready.poke(r.B) }
       pk.foreach(_.value.poke((BigInt(-(pushes + 1)) & mask).U))
+      data.foreach(_.poke())
       val busy = high(io.busy)
       assert(busy == cyc.busy, s"$clue: busy $busy")
       runs.cycle(busy, int(io.cls), cyc.fire.head)
@@ -203,6 +241,7 @@ class GroupCasesSpec extends AnyFlatSpec with ForgeTester {
           if (sent) words += p.word.peek().litValue
         }
         if (high(io.units(d.output).give)) pushes += 1
+        data.foreach(_.check(io, d, clue))
       }
       clock.step()
     }
@@ -218,10 +257,153 @@ class GroupCasesSpec extends AnyFlatSpec with ForgeTester {
       it should "give every group case's cycles and runs" in
         cancel(s"${SnaxGroupCases.Env} is not set (snax-gvsoc's tests/snax/group/cases)")
     case Some(all) =>
-      it should "find the 86 group cases" in assert(all.size == 86, s"${all.size} cases")
+      it should "find the 90 group cases" in assert(all.size == 90, s"${all.size} cases")
       for (c <- all) {
         it should s"give ${c.name}'s cycles and runs" in run(c, open = false)
         it should s"give ${c.name}'s cycles and runs with its T from JOB_BEATS" in run(c, open = true)
       }
+  }
+}
+
+/** The group cases' shapes, for the specs that build one: its control unit's `GroupDesc` and, for a copy case, its
+  * `AcceleratorSpec`.
+  */
+object GroupCasesSpec {
+
+  /** The case's group: a unit's inputs fed inside the group after its outer ones, its fork buffers' then its links' in
+    * line order (a join's, as `tb.cpp`); its forks by unit and its fork buffers; with `open`, every unit of T != 1
+    * reads its T from its JOB_BEATS wire. The case's outputs are its sinks in unit order, `GroupDesc.outputs`.
+    */
+  def desc(c: SnaxGroupCases.Case, open: Boolean = false): GroupDesc = {
+    def at(name:   String) = c.units.indexWhere(_.name == name)
+    def bufs(name: String) = c.forkBufs.count(_.to == name)
+    val d = GroupDesc(
+      "dot",
+      c.units.map { u =>
+        val fed = bufs(u.name) + c.links.count(_.to == u.name)
+        val t   = if (open && u.t != 1) None else Some(u.t)
+        UnitDesc(u.name, u.latency, u.ii, u.span, u.inputs, t, u.inputs until u.inputs + fed, u.seed, u.rows, u.hold)
+      },
+      c.links.zipWithIndex.map { case (l, i) =>
+        val to = c.units(at(l.to)).inputs + bufs(l.to) + c.links.take(i).count(_.to == l.to)
+        Link(at(l.from), at(l.to), to, l.depth, l.hold)
+      },
+      c.forks.map(_.map(m => at(m._1))),
+      c.forkBufs.zipWithIndex.map { case (f, i) =>
+        ForkLink(f.fork, at(f.to), c.units(at(f.to)).inputs + c.forkBufs.take(i).count(_.to == f.to), f.depth)
+      },
+      c.halos.map(h => HaloDesc(at(h.unit), h.input, h.held))
+    )
+    require(
+      c.outputs.isEmpty || c.outputs.map(at) == d.outputs,
+      s"${c.name}: outputs ${c.outputs}, sinks in unit order"
+    )
+    d
+  }
+
+  /** A copy case's datapath input j (its catalogue order): its outer input, or None for a link's. */
+  def outerOf(u: SnaxGroupCases.UnitLine, j: Int, n: Int): Option[Int] =
+    if (j < u.inputs - (if (u.seed) 1 else 0)) Some(j) else if (u.seed && j == n - 1) Some(u.inputs - 1) else None
+
+  /** A copy-major beat map over `levels` (a linked port's), `lanes` lanes a copy, all at its first with `one`. */
+  def copyMajor(levels: Seq[Int], lanes: Int, one: Boolean): (Seq[Int], Int) = {
+    val stored = if (one) 1 else lanes
+    (levels.indices.map(i => stored * levels.drop(i + 1).product), if (one) 0 else 1)
+  }
+
+  /** A copy case's group as `accelerator.json` would give it (D217): its units, each port its beat map (copy-major on a
+    * link), its links, its outer inputs and outputs in unit and port order.
+    */
+  def copiedSpec(c: SnaxGroupCases.Case): AcceleratorSpec = {
+    val cp      = c.copied.get
+    val linked  = c.links.zipWithIndex.map { case (l, i) => l -> i }
+    val units   = c.units.zipWithIndex.map { case (u, k) =>
+      val t         = cp.types(u.name)
+      val (ins, ot) = CopiedGroup.portNames(u.datapath)
+      val n         = t.in.size
+      val names     = if (u.seed) ins.filterNot(_ == "seed").take(n - 1) :+ "seed" else ins.take(n)
+      var fed       = linked.filter(_._1.to == u.name).map(_._1)
+      val ports     = names.zipWithIndex.map { case (b, j) =>
+        val seed  = u.seed && j == n - 1
+        val lanes = if (seed && u.datapath == "TreeAccumulate") 1 else t.lanes
+        outerOf(u, j, n) match {
+          case Some(o) =>
+            val beat = cp.beats((u.name, Some(o)))
+            val dIn  = c.dIn.find(_._1 == c.place(k)(o)).map(_._2).getOrElse(1)
+            b -> AcceleratorSpec.PortSpec(
+              b,
+              "in",
+              t.in(j),
+              lanes,
+              dIn       = dIn,
+              broadcast = beat._2 == 0 && lanes > 1,
+              hold      = u.hold.contains(o),
+              beat      = Some(beat)
+            )
+          case None    =>
+            val hold = fed.head.hold
+            fed = fed.tail
+            b -> AcceleratorSpec.PortSpec(
+              b,
+              "in",
+              t.in(j),
+              lanes,
+              broadcast = hold,
+              hold      = hold,
+              beat      = Some(copyMajor(cp.levels, lanes, hold))
+            )
+        }
+      }
+      val sink      = !c.links.exists(_.from == u.name)
+      val outLanes  = if (u.datapath == "TreeAccumulate") 1 else t.lanes
+      val out       = ot -> AcceleratorSpec.PortSpec(
+        ot,
+        "out",
+        t.out,
+        outLanes,
+        beat = Some(if (sink) cp.beats((u.name, None)) else copyMajor(cp.levels, outLanes, one = false))
+      )
+      val params    = u.datapath match {
+        case "SimdLanes"      => Map("op" -> ujson.Str(t.op.get))
+        case "TreeAccumulate" => Map("op" -> ujson.Str("add"))
+        case _                =>
+          Map[String, ujson.Value]("accumulate" -> true, "regOut" -> false) ++
+            (if (u.rows > 1) Map("rows" -> ujson.Num(u.rows)) else Map.empty)
+      }
+      AcceleratorSpec.UnitSpec(
+        u.name,
+        u.datapath,
+        u.datapath,
+        ports :+ out,
+        Option.when(u.datapath != "TreeAccumulate")(t.at),
+        params,
+        u.latency,
+        u.ii,
+        u.span,
+        Seq.empty,
+        copies = cp.levels
+      )
+    }
+    val links   = c.links.zipWithIndex.map { case (l, i) =>
+      val to  = units.find(_.name == l.to).get
+      val at  = to.inPorts.zipWithIndex.collect { // its linked inputs, in link line order
+        case (b, x) if outerOf(c.units.find(_.name == l.to).get, x, to.inPorts.size).isEmpty => b
+      }
+      val idx = c.links.take(i).count(_.to == l.to)
+      AcceleratorSpec.LinkSpec(s"link$i", l.from -> "out", l.to -> at(idx), l.depth)
+    }
+    val inputs  = units.zip(c.units).flatMap { case (u, cu) =>
+      (0 until cu.inputs).map(o =>
+        u.name -> u.inPorts.zipWithIndex
+          .find(x =>
+            outerOf(cu, x._2, u.inPorts.size)
+              .contains(o)
+          )
+          .get
+          ._1
+      )
+    }
+    val outputs = units.filterNot(u => c.links.exists(_.from == u.name)).map(u => u.name -> "out")
+    AcceleratorSpec("", "case", inputs, outputs, Seq(AcceleratorSpec.GroupSpec("case", Seq.empty, units, links)))
   }
 }
