@@ -31,7 +31,7 @@ The tasks are a first cut; each milestone is planned in a round of its own.
 | Milestone | Tasks | Content |
 |---|---|---|
 | P1 | PAP3 (`done`), PAP2 (`brief`), BASE1, BASE2 | PAP3 chose the ISPASS 2027 paper's experiments and the order of the work (PAPER §6, Next Up). PAP2: related work after the reading, DSAGEN and OverGen first (PAPER §8.4). BASE1 and BASE2 (E2) are not run as tasks: a sentence or two in PAPER §3 from the times the runs log anyway |
-| M13 | B0 to VIEW3, TIERA1 to TIERA4, SNB1 (`done`, below); track A: E4S1; track D: E2E1–E2E5; after the paper: L2V1, XBAR1, DACE2 | Its tasks, below (M13) |
+| M13 | B0 to VIEW3, TIERA1 to TIERA4, SNB1 (`done`, below); track A: E4S1; track D: E2E1–E2E5; track E: GEMM1, CONV1, SMAX1; after the paper: L2V1, XBAR1, DACE2 | Its tasks, below (M13) |
 | M7 | KER0 (`done`), FE1b, FE1c, PACK0 (`done`), PACK1, FE1d, FE1e, FE2, FE3 | The tiers of PAPER §6.1 after tier A (D113), which M13 does. KER0 staged every target kernel in `kernels/`, not linked to the flow (`kernels/README.md`, `pixi run kernels`). FE1b is tier B; FE1c tier C; PACK0 packed int32 and int8 into 64-bit words with NumPy's arithmetic (D142–D144); PACK1 keeps tier P: requantization and the int8 kernels PACK1a (M13) leaves out; FE1d tier D; FE1e tier E. FE3 is C2's coverage table |
 | M15 | LOW3b | A tile transform and a DMA per tile, an L2 slice per tile, reductions over tiles (open item 44) |
 | M9 | J1 | Stencil BRM with reuse and double buffering (see open item 76) |
@@ -116,6 +116,10 @@ To do, in four tracks, each task in its own thread, branch and PR (the ROAD1 pla
   3. **E2E3**: a Transformer decode head (q·Kᵀ, softmax, ·V; E5): max as a fold, exp and the divide as the shortcuts its brainstorm chooses.
   4. **E2E4**: an image pipeline (grayscale, blur, threshold; E12).
   5. **E2E5**: a ResNet basic-block slice (conv, requantize, relu, skip add; E6).
+- **Track E, three more kernels** (snax-forge, snax-gvsoc; agreed 1 Dec 2026, `claude/next-kernels-2026-12-01.md`; each in its own thread, in this order), so §C's exploration also runs on what readers expect:
+  1. **GEMM1** (plan `claude/gemm1-plan-2026-12-01.md`, branch `ry/gemm1`), wip: gemm as written and `matmul` as its block, on a 2-D array composed from tier A's blocks, the array chosen by which loops run in space (the innermost spatial loop the lanes, each outer one copies).
+  2. **CONV1**: conv as a gemm by implicit im2col on GEMM1's array, beside a specialized conv unit (the halo link, the rows above and below as aligned streams, the weights held), on one TinyML model's depthwise-separable layers.
+  3. **SMAX1**: integer softmax as a composite of `IExp`, a max fold and a divide; it reopens the softmax gate and with it E2E3 (E5).
 - **After the paper**:
   - **L2V1**: each container the DMA moves drawn in the DFG views as its L2 copy with a DMA edge into L1, and a DMA row in the estimate from the memory plan, $\sum_c (\lceil B_c / 64 \rceil + t_0)$ for a 512-bit DMA and a fixed cost $t_0$ per transfer read from a SNAX-GVSoC run, added to the total (amends D155), checked against the run's DMA tasks. The graph-level copy node stays open item 99.
   - **XBAR1**: an interconnect marker per running accelerator, $u = \sum_s \mathrm{ch}_s / n_{\mathrm{banks}}$ over its streamers' channels, green at $u \le 0.5$, orange up to 1, red above, the thresholds platform fields (D85), a design note (C§6) in the estimate, `design.md` and the editor (vecmul: W = 4 green, 8 orange, 16 red).
@@ -229,8 +233,9 @@ The ISPASS 2027 plan (PAP3, PAPER §6), as ROAD1 set it on 16 Nov: tier A and SN
 | E1: mvt, bicg, atax and gesummv on vsim, from tier A's rounds (the dry runs 4 to 7) | tier A (done) | C4, C5 |
 | E11: the Snitch-only clusters against forge's (SNB1) | SNB1, CSYN1 and PWR1 (done) | cluster PPA, the Snitch baseline |
 | E5, E6 and E12: the end-to-end cases (E2E1–E2E5) | track A | where the cycles go per case |
+| gemm, conv and softmax in §C (GEMM1, CONV1, SMAX1) | track A (done) | level 3+ forms beside tier A; softmax for E5 |
 
-Dates: 20 Nov, track A's target (fine if it slips); 27 Nov, the softmax gate (softmax not running on SNAX-GVSoC by then moves E2E3, E5, to future work); 4 Dec, the abstract's result sentence from E4; 11 Dec, the abstract and the data freeze (figure fixes only after it); 12–18 Dec, writing. PAPER §2 and §3 are written alongside.
+Dates: 20 Nov, track A's target (fine if it slips); 27 Nov, the softmax gate (missed, so E2E3, E5, moved to future work; SMAX1 reopens it); 4 Dec, the abstract's result sentence from E4; 11 Dec, the abstract and the data freeze (figure fixes only after it); 12–18 Dec, writing. PAPER §2 and §3 are written alongside.
 
 ## Open Items
 
