@@ -1068,7 +1068,7 @@ $$E_j = \sum_c \sum_k n_{c,k}(j)\thinspace e_{c,k} = E_{dp}(j) + E_{ctrl}(j) + E
 |---|---|---|---|
 | $j$ | a window: from one snapshot to the next (section 12, "The energy run") | `run/snapshots.py` | — |
 | $n_{c,k}(j)$, $e_{c,k}$ | the count of transactions of kind k in component c in window j, and the price of one | below | —, pJ |
-| $f_u(j)$, $p_u(j)$ | unit u's firings and pushes (results given to its link or outer output) | the group's `snap` lines | — |
+| $f_u(j)$, $p_u(j)$ | unit u's firings and pushes (results given to its link or outer output); a copied unit's once, its copies firing together (its line's `copies`), priced at its copies' energy per fire (D217) | the group's `snap` lines | — |
 | $S_u$ | unit u's span: the cycles one firing reads lanes in place | the graph | — |
 | $e_{fire}$ | a block's energy per fire: its comb energy per change of its inputs plus its bits loading, $s\thinspace e_{comb} + n_{bits}\thinspace e_{load}$ (a `LinkBuffer` of depth D loads one entry, $n_{bits}/D$, D196; s as in \"The model\", D216) | `char.lookup` at its width pair (D176) | pJ |
 | $\ell$, $src(\ell)$ | a buffer link or a packed output's packer, and the unit whose pushes it loads | the group's links | — |
