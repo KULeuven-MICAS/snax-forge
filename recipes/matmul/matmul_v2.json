@@ -1,0 +1,138 @@
+{
+ "name": "matmul_v2",
+ "id": "matmul_colbank_i8_o32",
+ "description": "The column form on each row of C: one `Mac` with its W lanes on C's columns, B read along its rows, C's row in strips of R·W kept in the `Mac`'s bank of R rows (D191), A[i, k] read once a bank row and held (D190). N a multiple of R·W.",
+ "kernel": "matmul",
+ "params": {
+  "M": 16,
+  "N": 24,
+  "K": 32,
+  "W": 8,
+  "R": 3
+ },
+ "symbols": {
+  "M": "M",
+  "N": "N",
+  "K": "K"
+ },
+ "types": "i8",
+ "steps": [
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "c_mult_map",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "c_mult_map_2",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "c_mult_map_1",
+    "factor": "R * W"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "c_mult_map_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "c_mult_map_1_inner",
+    "factor": "W"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "c_mult_map_2",
+    "with": "c_mult_map_1_inner_s"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "c_mult_map_1_inner",
+    "with": "c_mult_map_2"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_2",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "sum_map_1",
+    "factor": "R * W"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_1_inner",
+    "factor": "W"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_2",
+    "with": "sum_map_1_inner_s"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_1_inner",
+    "with": "sum_map_2"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "c_mult_map",
+    "second": "sum_map"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "c_mult_map_1_inner_s",
+    "brm": "mac",
+    "implementation": "chisel_mac",
+    "instance": "mac",
+    "params": {
+     "rows": "R"
+    }
+   }
+  }
+ ]
+}
