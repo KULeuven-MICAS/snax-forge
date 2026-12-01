@@ -1,7 +1,8 @@
 """The DFG page's drawing of one step: boxes with ports, edges and outlines, as a flat
 graph the page lays out with ELK. Loops are a chain of boxes from the outermost down; an edge
 from a container passes through exactly the loops its subset uses, a loop it skips on the way
-in marked ``↻``; a link's reader nest is drawn on its writer's chain when their loops match
+in marked ``↻``; a hop no data passes through is dashed and names the outputs written over
+both its loops (``→ c``, else ``repeat``); a link's reader nest is drawn on its writer's chain when their loops match
 (or match the outer ones the writer does not fold over), a fork's other readers on its first's,
 their read one edge that splits at the unit; a container on a link has no slicer or packer; a
 group is drawn as one box holding its hardware and the loops that drive only it, one loop chain
@@ -27,6 +28,26 @@ from snax_forge.sandbox.blocks import BLOCK
 from snax_forge.sandbox.share import SHARED
 
 LEAVES = ("tasklet", "accelerated", "transpose", "block")
+
+
+def _copy_maps(x: Node, maps: list[Node]) -> list[Node]:
+    """A bound node's copies: the spatial maps just around it, outermost first."""
+    if x.kind != "accelerated":
+        return []
+    out: list[Node] = []
+    for mp in reversed(maps):
+        if mp.attrs.get("loop.kind") != "spatial":
+            break
+        out.insert(0, mp)
+    return out
+
+
+def _wraps_bound(mp: Node) -> bool:
+    """A spatial map whose single body leads, through spatial maps only, to a bound node."""
+    n = mp
+    while n.kind == "map" and n.attrs.get("loop.kind") == "spatial" and len(n.body or []) == 1:
+        n = n.body[0]
+    return n.kind == "accelerated"
 
 
 def _api() -> Any:
@@ -286,11 +307,17 @@ def drawing(g: Graph, tops: Sequence[Node], placed: dict[str, Any] | None = None
         return [shown(mp) for mp in maps_of[x.id] if mp.attrs["var"] in out]
 
     def loops_line(x: Node) -> str:
-        """What a unit loops over: ``per`` the loops it gives a result under, then a fold's."""
+        """What a unit loops over: ``per`` the loops it gives a result under, then a fold's, then
+        its copies (the spatial maps just around a bound node)."""
         over = [shown(mp) for mp in maps_of[x.id] if mp.attrs["var"] in _over(x, maps_of[x.id])]
-        line = [f"per {', '.join(per(x))}"] if per(x) else []
+        copied = _copy_maps(x, maps_of[x.id])
+        names = {shown(m) for m in copied}
+        firing = [v for v in per(x) if v not in names]
+        line = [f"per {', '.join(firing)}"] if firing else []
+        sizes = [f"{shown(m)} {api._iterations(g, m.attrs['range'])}" for m in copied]
+        tail = [f"copies {' × '.join(sizes)}"] if copied else []
         return " · ".join(
-            line + ([f"fold over {', '.join(over)}"] if over and api.folds(x) else [])
+            line + ([f"fold over {', '.join(over)}"] if over and api.folds(x) else []) + tail
         )
 
     def unit_box(n: Node) -> str:
@@ -445,7 +472,8 @@ def drawing(g: Graph, tops: Sequence[Node], placed: dict[str, Any] | None = None
             src = nodes.get(bid, mp)
             its = api._iterations(g, src.attrs["range"])
             kind = src.attrs.get("loop.kind")
-            box = d.box(bid, kind="loop", text=f"{bid} · {kind or 'untagged'}",
+            role = "copies" if kind == "spatial" and _wraps_bound(src) else kind or "untagged"
+            box = d.box(bid, kind="loop", text=f"{bid} · {role}",
                         sub=f"{src.attrs['var']} · {'?' if its is None else its}", loop=kind,
                         sel=bid)  # fmt: skip
             merged = src.attrs.get("view.merged") or []  # a block's firing loop over its nests
@@ -533,10 +561,10 @@ def drawing(g: Graph, tops: Sequence[Node], placed: dict[str, Any] | None = None
                 for i in passed:
                     hops.append((chain[i], [maps[j].attrs["var"] for j in range(prev + 1, i)], i))
                     prev = i
-                if not passed:
-                    skipped_all = [mp.attrs["var"] for mp in maps]
-                else:
-                    skipped_all = []
+                # the last hop, into the leaf, skips the loops after the last one passed: a
+                # trailing temporal loop reuses the read in time, a copy loop shares it in space
+                start = passed[-1] + 1 if passed else 0
+                skipped_all = [mp.attrs["var"] for mp in maps[start:]]
                 seeded = port == SEED
                 perm = n.attrs.get(TRANSPOSE, {}).get(c)
                 a, ap = src, None
@@ -615,13 +643,38 @@ def drawing(g: Graph, tops: Sequence[Node], placed: dict[str, Any] | None = None
                 d.edge(a, ap, out, None, task=task, dt=dt, data=c, sub=api.memlet_text(m),
                        node=n.id, port=port,
                        **({"style": "link"} if c in on_link else {}))  # fmt: skip
-    # empty hops: a loop that drives a child no data passes through (not on a link's merged chain)
+    # empty hops: a loop that drives a child no data passes through (not on a link's merged chain),
+    # labelled with the outputs written over both, so the nesting reads as where they are made
+    box_vars: dict[str, set[str]] = {}
+    for under in nested:
+        for n, _ in under:
+            if n.kind == "map":
+                box_vars.setdefault(find(n.id), set()).add(n.attrs["var"])
+    leaves = [(n, {find(mp.id) for mp in maps}) for under in nested for n, maps in under
+              if n.kind in LEAVES]  # fmt: skip
+
+    def made_over(a: str, b: str) -> list[str]:
+        """The containers written under loop box ``a`` and child ``b`` whose subset uses both."""
+        out: list[str] = []
+        for n, chain in leaves:
+            if a not in chain or (b in box_vars and b not in chain):
+                continue
+            for m in n.outputs.values():
+                uses = m.names & box_vars[a] and (b not in box_vars or m.names & box_vars[b])
+                if uses and m.data not in out and m.data not in on_link:  # a link is no output
+                    out.append(m.data)
+        return out
+
     for a, b, bp in tree:
         unit = b.split(":", 1)[1] if b.startswith("unit:") else None
         reach = {b} | {k for k, x in d.nodes.items() if unit is not None and x.get("unit") == unit}
         if not any(e["from"] == a and e["to"] in reach for e in d.edges):
             task = next((e["task"] for e in d.edges if e["to"] == a), None)
-            d.edge(a, None, b, bp, style="empty", task=task)
+            made = made_over(a, b)
+            mark = f"→ {', '.join(made)}" if made else "repeat"
+            sub = (f"nesting: {', '.join(made)} written per iteration of both loops" if made
+                   else "nesting: the work below repeats, no output moves with this loop")  # fmt: skip
+            d.edge(a, None, b, bp, style="empty", task=task, mark=mark, sub=sub)
     chips: dict[str, list[str]] = {}  # a box drawn on another's (a fork's reader) takes its chips
     for bid, maps in also.items():
         chips.setdefault(find(bid), []).extend(maps)

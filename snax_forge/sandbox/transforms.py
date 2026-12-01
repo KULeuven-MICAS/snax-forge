@@ -386,6 +386,7 @@ class _Site:
     pattern: Node
     smap: Node
     temporal: list[Node]
+    copies: tuple[Node, ...] = ()  # spatial maps between the firing loops and the lanes
 
 
 def _bind_params(g: Graph, node: str) -> dict[str, Any]:
@@ -413,8 +414,8 @@ class _Bound:
 
 
 def _bind_site(g: Graph, node: str, what: str) -> _Site:
-    """The match: the node is the only node of a spatial map, or a fused nest's spatial map,
-    and every map around it is tagged temporal."""
+    """The match: the node is the only node of a spatial map, or a fused nest's spatial map;
+    the spatial maps just around that are its copies, every map further out temporal."""
     body, i, outer = _locate(g, node)
     if body[i].kind == "map":  # a fused nest's spatial map (fuse_map): its tasklets as one
         smap, found = body[i], fused_tree(body[i])
@@ -433,6 +434,10 @@ def _bind_site(g: Graph, node: str, what: str) -> _Site:
             raise SandboxError(f"{what}: must be the only node of a spatial map (split the map "
                                "first)")  # fmt: skip
         outer = outer[:-1]
+    copies: list[Node] = []  # NB (D217): spatial maps just outside the lanes are its copies
+    outer = list(outer)
+    while outer and outer[-1].attrs.get("loop.kind") == "spatial":
+        copies.insert(0, outer.pop())
     temporal = list(outer)
     for m in temporal:
         kind = m.attrs.get("loop.kind")
@@ -443,12 +448,24 @@ def _bind_site(g: Graph, node: str, what: str) -> _Site:
                 f"{what}: map {m.id!r} around it is untagged; the maps around the spatial map are "
                 "its firing loops: tag it temporal with tag_map"
             )
+        if kind == "spatial":
+            raise SandboxError(
+                f"{what}: map {m.id!r} around it is spatial but outside a firing loop; its "
+                "copies sit inside every firing loop: interchange_map it inward"
+            )
         if kind != "temporal":
             raise SandboxError(
                 f"{what}: map {m.id!r} around it is {kind}; the maps around the spatial map are "
                 "its firing loops, temporal: untag_map it, then tag_map it temporal"
             )
-    return _Site(tasklet, pattern_node, smap, temporal)
+    for m in copies:
+        if len(m.body or []) != 1:
+            raise SandboxError(
+                f"{what}: copy map {m.id!r} holds {len(m.body or [])} nodes; copies wrap one "
+                "nest (split the map first)"
+            )
+        _length(m)  # a copy map runs from 0 by step 1
+    return _Site(tasklet, pattern_node, smap, temporal, tuple(copies))
 
 
 def bank_hint(g: Graph, site: _Site) -> int | None:
@@ -592,7 +609,7 @@ def _without_casts(site: _Site, conn_dtypes: Mapping[str, str],
         tasklet = found[1]
     else:  # a lane fold: the spatial map of one tasklet
         tasklet = pattern.body[0]
-    return _Site(tasklet, pattern, site.smap, site.temporal), casts
+    return _Site(tasklet, pattern, site.smap, site.temporal, site.copies), casts
 
 
 def _tasklets(n: Node) -> list[Node]:
@@ -782,7 +799,7 @@ def _scalar_inputs(g: Graph, site: _Site, what: str) -> dict[str, Memlet]:
     around it (the same element every firing), on a kernel's scalar argument (``sdfg.scalar``),
     which goes to a slot, not a port; such an input on any other container is refused,
     naming it. An input on a scalar whose subset uses a map variable stays an array input."""
-    variables = {m.attrs["var"] for m in [*site.temporal, site.smap]}
+    variables = {m.attrs["var"] for m in [*site.temporal, *site.copies, site.smap]}
     out: dict[str, Memlet] = {}
     for c, m in site.tasklet.inputs.items():
         if m.names & variables:
@@ -917,11 +934,13 @@ def _bind_rewrite(g: Graph, site: _Site, bound: _Bound, brm: str, implementation
                 out[port] = Memlet(m.data, dims)
                 beats = [lp for lp in temporal if lp.attrs["var"] in m.names]
                 if nest is not None:
-                    _check_order(g, m, beats, None, nest.indices(), f"{what} port {port!r}")
+                    _check_order(g, m, beats, None, nest.indices(), f"{what} port {port!r}",
+                                 site.copies)  # fmt: skip
                 continue
             out[port] = Memlet(m.data, _lanes_dims(m, bound.var_s, bound.end, f"{what}.{side}.{c}"))
             if nest is not None:
-                _check_order(g, m, temporal, smap, nest.indices(), f"{what} port {port!r}")
+                _check_order(g, m, temporal, smap, nest.indices(), f"{what} port {port!r}",
+                             site.copies)  # fmt: skip
     for seed in _seeds(site).values():  # the seed's elements, its fold's output's lanes
         sm = Memlet(seed.data, list(seed.subset))
         if bound.var_s in sm.names:  # a lane fold's (Mac): the lanes' range
@@ -1025,14 +1044,22 @@ def _lanes_dim(d: Any, var: str, lanes: int, what: str) -> Any:
 
 
 def _check_order(
-    g: Graph, m: Memlet, temporal: list[Node], smap: Node | None, want: np.ndarray, what: str
+    g: Graph,
+    m: Memlet,
+    temporal: list[Node],
+    smap: Node | None,
+    want: np.ndarray,
+    what: str,
+    copies: tuple[Node, ...] = (),
 ) -> None:
     """The memlet over the temporal maps and the lanes gives the nest's order.
 
     ``smap`` None: a folding output, one lane, over the temporal maps its
-    memlet uses (one beat per T firings).
+    memlet uses (one beat per T firings). Each copy's order is its own: checked on the
+    first copy, the others moved by their copy variables.
     """
-    env: dict[str, Any] = g.bound_symbols
+    env: dict[str, Any] = dict(g.bound_symbols)
+    env |= {c.attrs["var"]: 0 for c in copies}
     loops = [*temporal, *([smap] if smap is not None else [])]
     for d, lp in enumerate(loops):
         try:

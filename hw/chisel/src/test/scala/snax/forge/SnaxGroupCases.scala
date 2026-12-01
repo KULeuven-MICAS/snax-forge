@@ -65,6 +65,23 @@ object SnaxGroupCases {
     */
   case class Data(lanes: Int, a: Seq[BigInt], b: Seq[BigInt], sums: Seq[BigInt])
 
+  /** A unit's lanes and types in a copy case (`lanes U W in T... out T at T [op OP]`): one copy's lanes, its datapath
+    * inputs' dtypes (its outer ones but its seed, its links', its seed last), its output's and its op's, its op.
+    */
+  case class Types(lanes: Int, in: Seq[String], out: String, at: String, op: Option[String])
+
+  /** A copy case's copies (the folder README's `copies`, `lanes`, `beat`, `feed` and `result` lines): the group's
+    * levels, per unit its `Types`, per outer port (unit, outer input index; `None` the output) its beat map (strides,
+    * lane), per outer input the beats it moves and per unit its pushes, element by element.
+    */
+  case class Copied(
+    levels:  Seq[Int],
+    types:   Map[String, Types],
+    beats:   Map[(String, Option[Int]), (Seq[Int], Int)],
+    feeds:   Map[(String, Int), Seq[BigInt]],
+    results: Map[String, Seq[BigInt]]
+  )
+
   /** A case; `forks`, each fork's (unit, outer input) pairs, its first the reader's place (`fork U.I ...`), and
     * `forkBufs` its buffered branches (`forkbuf F TO depth D`, their occupancy after the links'); `outputs`, the sinks
     * in the order of `jobs` and the readies (`outputs U...`; none: the one sink); `jobs`, one per output; `dOut`, its
@@ -87,7 +104,8 @@ object SnaxGroupCases {
     forks:    Seq[Seq[(String, Int)]] = Seq.empty,
     outputs:  Seq[String]             = Seq.empty,
     forkBufs: Seq[ForkBufLine]        = Seq.empty,
-    halos:    Seq[HaloLine]           = Seq.empty
+    halos:    Seq[HaloLine]           = Seq.empty,
+    copied:   Option[Copied]          = None
   ) {
     def depths: Seq[Int] = links.map(_.depth)
 
@@ -143,31 +161,53 @@ object SnaxGroupCases {
     var words          = Seq.empty[BigInt]
     var dIn            = Vector.empty[(Int, Int)]
     var halos          = Vector.empty[HaloLine]
+    var levels         = Seq.empty[Int]
+    var types          = Map.empty[String, Types]
+    var beatMaps       = Map.empty[(String, Option[Int]), (Seq[Int], Int)]
+    var feeds          = Map.empty[(String, Int), Seq[BigInt]]
+    var results        = Map.empty[String, Seq[BigInt]]
+    def beatMap(rest: List[String]): (Seq[Int], Int) = {
+      val (strides, lane) = rest.span(_ != "lane")
+      require(lane.size == 2 && strides.size == levels.size, s"$path: a beat map `${rest.mkString(" ")}`")
+      (strides.map(_.toInt), lane(1).toInt)
+    }
     for (line <- header) line.split("\\s+").toList match {
+      case "copies" :: cs if cs.nonEmpty                        => levels  = cs.map(_.toInt)
+      case "lanes" :: u :: w :: "in" :: rest if levels.nonEmpty =>
+        val (ins, more) = rest.span(_ != "out")
+        types += u -> (more match {
+          case "out" :: o :: "at" :: at :: Nil               => Types(w.toInt, ins, o, at, None)
+          case "out" :: o :: "at" :: at :: "op" :: op :: Nil => Types(w.toInt, ins, o, at, Some(op))
+          case _ => throw new IllegalArgumentException(s"$path: `$line` is not a lanes line")
+        })
+      case "beat" :: u :: "in" :: j :: rest                     => beatMaps += (u, Some(j.toInt)) -> beatMap(rest)
+      case "beat" :: u :: "out" :: rest                         => beatMaps += (u, None) -> beatMap(rest)
+      case "feed" :: u :: j :: vs                               => feeds += (u, j.toInt) -> vs.map(CaseFile.number)
+      case "result" :: u :: vs                                  => results += u -> vs.map(CaseFile.number)
       case "unit" :: n :: d :: "latency" :: l :: "ii" :: ii :: "span" :: s :: "t" :: t :: "inputs" :: i :: rest
           if options(rest).nonEmpty =>
         val o = options(rest).get
         units :+= UnitLine(n, d, l.toInt, ii.toInt, s.toInt, t.toInt, i.toInt, o.seed, o.rows, o.hold)
-      case "link" :: f :: t :: "depth" :: d :: Nil           => links :+= LinkLine(f, t, d.toInt)
-      case "link" :: f :: t :: "depth" :: d :: "hold" :: Nil => links :+= LinkLine(f, t, d.toInt, hold = true)
-      case "forkbuf" :: f :: t :: "depth" :: d :: Nil        => forkBufs :+= ForkBufLine(f.toInt, t, d.toInt)
-      case "halo" :: u :: "input" :: j :: "held" :: h :: Nil => halos :+= HaloLine(u, Some(j.toInt), h.toInt)
-      case "halo" :: u :: "link" :: "held" :: h :: Nil       => halos :+= HaloLine(u, None, h.toInt)
-      case "jobs" :: j if j.nonEmpty                         => jobs    = j.map(_.toInt)
-      case "fork" :: ms if ms.nonEmpty                       =>
+      case "link" :: f :: t :: "depth" :: d :: Nil              => links :+= LinkLine(f, t, d.toInt)
+      case "link" :: f :: t :: "depth" :: d :: "hold" :: Nil    => links :+= LinkLine(f, t, d.toInt, hold = true)
+      case "forkbuf" :: f :: t :: "depth" :: d :: Nil           => forkBufs :+= ForkBufLine(f.toInt, t, d.toInt)
+      case "halo" :: u :: "input" :: j :: "held" :: h :: Nil    => halos :+= HaloLine(u, Some(j.toInt), h.toInt)
+      case "halo" :: u :: "link" :: "held" :: h :: Nil          => halos :+= HaloLine(u, None, h.toInt)
+      case "jobs" :: j if j.nonEmpty                            => jobs    = j.map(_.toInt)
+      case "fork" :: ms if ms.nonEmpty                          =>
         forks :+= ms.map { m =>
           val Array(u, i) = m.split("\\.", 2)
           u -> i.toInt
         }
-      case "outputs" :: os if os.nonEmpty                    => outputs = os
-      case "start" :: c :: a :: Nil                          => start   = (c.toInt, a)
-      case "expect" :: "run" :: RunLine.Fields(_, run)       => runs :+= run
-      case "lanes" :: l :: Nil                               => lanes   = l.toInt
-      case "data" :: x :: vs if Set("a", "b")(x)             => data += x -> vs.map(CaseFile.number)
-      case "sums" :: vs                                      => data += "sums" -> vs.map(CaseFile.number)
-      case "dout" :: d :: Nil if Set("2", "4", "8")(d)       => dOut    = d.toInt
-      case "words" :: ws                                     => words   = ws.map(w => BigInt(w.stripPrefix("0x"), 16))
-      case "din" :: i :: d :: Nil if Set("2", "4", "8")(d)   => dIn :+= (i.toInt -> d.toInt)
+      case "outputs" :: os if os.nonEmpty                       => outputs = os
+      case "start" :: c :: a :: Nil                             => start   = (c.toInt, a)
+      case "expect" :: "run" :: RunLine.Fields(_, run)          => runs :+= run
+      case "lanes" :: l :: Nil                                  => lanes   = l.toInt
+      case "data" :: x :: vs if Set("a", "b")(x)                => data += x -> vs.map(CaseFile.number)
+      case "sums" :: vs                                         => data += "sums" -> vs.map(CaseFile.number)
+      case "dout" :: d :: Nil if Set("2", "4", "8")(d)          => dOut    = d.toInt
+      case "words" :: ws                                   => words = ws.map(w => BigInt(w.stripPrefix("0x"), 16))
+      case "din" :: i :: d :: Nil if Set("2", "4", "8")(d) => dIn :+= (i.toInt -> d.toInt)
       case _ => throw new IllegalArgumentException(s"$path: `$line` is not a header line")
     }
     require(dOut == 1 || words.nonEmpty, s"$path: dout $dOut without words")
@@ -217,7 +257,8 @@ object SnaxGroupCases {
       forks,
       outputs,
       forkBufs,
-      halos
+      halos,
+      Option.when(levels.nonEmpty)(Copied(levels, types, beatMaps, feeds, results))
     )
   }
 

@@ -12,6 +12,12 @@
   "dot_v4": {
     "snax_forge_dot_v4_dot_ctrl": [["busy", 1], ["mac_job_beats_counter", 32], ["mac_jobs_counter", 32], ["mac_v", 1], ["sum_jobs_counter", 32], ["sum_v", 1], ["done", 1]]
   },
+  "matmul_v3": {
+    "snax_forge_matmul_v3_mac_ctrl": [["busy", 1], ["mac_job_beats_counter", 32], ["mac_row", 1], ["mac_jobs_counter", 32], ["mac_v", 1], ["done", 1]]
+  },
+  "matmul_v4": {
+    "snax_forge_matmul_v4_matmul_ctrl": [["busy", 1], ["sum_job_beats_counter", 32], ["sum_jobs_counter", 32], ["sum_v", 1], ["done", 1]]
+  },
   "matvec_acc_v2": {
     "snax_forge_matvec_acc_v2_mul_ctrl": [["busy", 1], ["mul_jobs_counter", 32], ["done", 1]],
     "snax_forge_matvec_acc_v2_sum_ctrl": [["busy", 1], ["sum_job_beats_counter", 32], ["sum_jobs_counter", 32], ["sum_v", 1], ["done", 1]]

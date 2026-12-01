@@ -2,7 +2,7 @@
 
 ``plan`` gives each container a layout per memory it lives in (``lower.layout.Layout``), made by
 three passes registered by name (``register_memory_pass``): residency (``default_residency``),
-layout (``contiguous_layout``, ``padded_rows_layout``) and placement
+layout (``contiguous_layout``, ``padded_rows_layout``, ``tiled_layout``, ``interleaved_layout``) and placement
 (``contiguous_placement``), around the pins of the ``MemorySpec``. The plan, the passes, the
 pins and ``memory.json`` are CONTRACTS, "Memory plan and design point". Beyond it: a container
 read only through slot connectors (a CSR's value, which the core writes) lives in L2 when the
@@ -309,6 +309,7 @@ def contiguous_placement(
             taken.append((lo, hi))
             bases[c]["l1"] = b
     cursor = ctx.span("l1")[0]
+    gapped: list[tuple[int, int]] = []  # (base, slot) of the tiles with gaps placed so far
     for c in ctx.containers:
         if "l1" not in layouts.get(c, {}) or (c, "l1") in pins:
             continue
@@ -316,6 +317,27 @@ def contiguous_placement(
         moved = "l2" in layouts[c]
         a = ctx.beat_bytes if moved else word
         elem = ctx.elem_bytes(c)
+        ts = lay.tile_slot(elem)
+        if ts is not None and ts[0] < ts[1]:  # tiles with gaps: fill another's first
+            parts = lay.occupied(elem)
+            free = [b + k for b, slot in gapped if slot == ts[1]
+                    for k in range(ts[0], slot, ts[0])]  # fmt: skip
+            for base in [*free, None]:
+                if base is None:
+                    base = round_up(cursor - parts[0][0], max(a, ts[1]))
+                    while any(base + lo < thi and tlo < base + hi
+                              for lo, hi in parts for tlo, thi in taken):  # fmt: skip
+                        base += max(a, ts[1])
+                    gapped.append((base, ts[1]))
+                    cursor = max(cursor, base + parts[-1][1])
+                    break
+                if not any(base + lo < thi and tlo < base + hi
+                           for lo, hi in parts for tlo, thi in taken):  # fmt: skip
+                    cursor = max(cursor, base + parts[-1][1])
+                    break
+            bases[c]["l1"] = base
+            taken += [(base + lo, base + hi) for lo, hi in parts]
+            continue
         lo0, hi0 = lay.extent(elem)  # with base 0
         if moved:  # the DMA moves whole beats: keep the padding free
             hi0 = lo0 + moved_bytes(lay, elem, a)
@@ -355,9 +377,79 @@ def padded_rows_layout(
     return out
 
 
+def tiled_layout(
+    ctx: MemoryContext, residency: dict[str, list[str]]
+) -> dict[str, dict[str, Layout]]:
+    """``contiguous``, but a container that every node touching it reads or writes as one block
+    a beat, the same block of two or more dimensions (an array's lanes and copies,
+    ``port_tile``), is stored in tiles of that block (``Layout.tiled``): GeMMX's layout,
+    each beat a run of whole words. A tile's row must be whole L1 words and the padded shape
+    whole tiles; a container that misses either stays contiguous. In every memory it lives in,
+    so the DMA copies one block and data.h writes it tiled."""
+    from .streamers import port_tile
+
+    out = contiguous_layout(ctx, residency)
+    tiles: dict[str, set[tuple[int, ...] | None]] = {}
+    for node, _ in ctx.graph.walk():
+        for conn, m in {**node.inputs, **node.outputs}.items():
+            t = port_tile(ctx.graph, node, conn) if node.kind == "accelerated" else None
+            tiles.setdefault(m.data, set()).add(t)
+    word = ctx.word_bytes("l1")
+    for c, ts in tiles.items():
+        if len(ts) != 1 or not out.get(c):
+            continue
+        (t,) = ts
+        padded, elem = ctx.padded(c), ctx.elem_bytes(c)
+        if t is None or sum(x > 1 for x in t) < 2 or (t[-1] * elem) % word:
+            continue
+        if any(p % x for p, x in zip(padded, t, strict=True)):
+            continue
+        lay = replace(Layout.tiled(0, padded, t, elem), shape=ctx.shape(c))
+        out[c] = dict.fromkeys(out[c], lay)
+    return out
+
+
+def interleaved_layout(
+    ctx: MemoryContext, residency: dict[str, list[str]]
+) -> dict[str, dict[str, Layout]]:
+    """``tiled``, but the p tiled inputs a node reads together, their tiles each whole DMA
+    beats, get in L1 a slot of p times the largest tile, so that placement puts input j's tiles
+    in the gaps j tiles after the first's (``contiguous_placement``). When p slots fit a
+    whole number of times in a row of banks, two inputs' tiles then never share a bank, whatever
+    tiles a firing reads. L2 keeps the tiles packed; the DMA copies them as a 2-D copy."""
+    out = tiled_layout(ctx, residency)
+    beat, row = ctx.beat_bytes, ctx.word_bytes("l1") * ctx.platform.l1.n_banks
+    want: dict[str, int] = {}
+    for node, _ in ctx.graph.walk():
+        if node.kind != "accelerated":
+            continue
+        ins = sorted({m.data for m in node.inputs.values()})
+        sizes = {}
+        for c in ins:
+            lay = out.get(c, {}).get("l1")
+            ts = lay.tile_slot(ctx.elem_bytes(c)) if lay is not None else None
+            if ts is not None and "l2" in out[c] and not ts[0] % beat:
+                sizes[c] = ts[0]
+        if len(sizes) < 2:
+            continue
+        slot = len(sizes) * max(sizes.values())
+        if row % slot:
+            continue
+        for c in sizes:
+            want[c] = slot if want.get(c, slot) == slot else -1  # two nodes disagree: none
+    for c, slot in want.items():
+        if slot > 0:
+            lay = out[c]["l1"]
+            tiled = Layout.tiled(0, ctx.padded(c), lay.tile, ctx.elem_bytes(c), slot)
+            out[c]["l1"] = replace(tiled, shape=lay.shape)
+    return out
+
+
 register_memory_pass("residency", "default", default_residency)
 register_memory_pass("layout", "contiguous", contiguous_layout)
 register_memory_pass("layout", "padded_rows", padded_rows_layout)
+register_memory_pass("layout", "tiled", tiled_layout)
+register_memory_pass("layout", "interleaved", interleaved_layout)
 register_memory_pass("placement", "contiguous", contiguous_placement)
 
 

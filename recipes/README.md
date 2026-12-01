@@ -27,6 +27,8 @@ An id is the kernel, then words in this order, each from the lists below; a word
 | | `dotser` | multiply and a serial fold of one lane, the products through L1 |
 | | `col` | the column form: one `Mac` with its lanes on the output, the input broadcast (D186) |
 | | `colbank` | the column form rows outer: the `Mac`'s sums of a strip of R·W outputs in a bank of R rows (D191), the broadcast read once a row and held (D190) |
+| | `outer` | the outer-product array: the `colbank` form copied over M_u rows of the output, its matrix read once for all copies (D217) |
+| | `inner` | the inner-product array: a `dot3` copied over M_u × N_u outputs, each input read once for the copies that share it (D217) |
 | How x is added (q += A p), the sum carried or the halves combined, after the form | (none) | q = A p |
 | | `add` | a separate `vadd` reading q through L1 |
 | | `chain` | the `vadd` linked into the same group |
@@ -103,6 +105,9 @@ The one-unit kernels take a word for their fold or scalar instead of a form: `tr
 | `vecmul_v1` | elementwise | `vecmul` | C = A * B in one `simd` unit of W lanes. |
 | `vecmul_v1_1` | elementwise | `vecmul_i32` | `vecmul_v1` at int32. |
 | `vecmul_v1_1_1` | elementwise | `vecmul_i32_o64` | `vecmul_v1_1` with an int64 output: int32 operands, the full product kept. |
+| `gemm_v1` | gemm | `gemm_colbank_scale_add_i8_o32` | gemm as NPBench writes it, `alpha A B + beta C`, at int8 in, int32 out: alpha A and beta C each a `simd` unit through L1 (alpha A at int32), the product `matmul/matmul_v2` by reuse (`lift matmul`), reading alpha A, and the add a `simd` unit; alpha and beta from CSRs. |
+| `gemm_v2` | gemm | `gemm_colbank_axpby_i8_o32` | alpha moved past the product's sum (`factor_out`, D198), so the product reads int8 A and lifts as `matmul` (`matmul/matmul_v2` by reuse); beta C fused into the add (`fuse_map`), one `simd` axpby `alpha · S + beta · C` with both scalars from CSRs. |
+| `gemm_v3` | gemm | `gemm_inner_axpby_i8_o32` | `gemm_v2` with the product on the inner-product array (`matmul/matmul_v4` by reuse: a `dot_v3` copied over M_u × N_u outputs, D217), then the axpby over C. |
 | `gesummv_v1` | gesummv | `gesummv_dot2_scale_add` | gesummv as NPBench writes it, `(alpha A) x + (beta B) x`: each scale a `simd` unit over the whole matrix (alpha A and beta B through L1), each half a `dot_v2` group by reuse (`lift matvec`, `matvec/matvec_v2`), the add by `elementwise/vecadd_v1`. |
 | `gesummv_v1_1` | gesummv | `gesummv_dot2_scale_add_i8_o32` | `gesummv_v1` at int8 in, int32 out (`types` i8): alpha A and beta B at int32 through L1, so each dot multiplies them by x at int8 (the cast is in the op). |
 | `gesummv_v1_1_1` | gesummv | `gesummv_dot2_scale_add_ports_i8_o32` | `gesummv_v1_1` with all five units in one accelerator sharing their movers (`share_ports` on each transient between two of them, D169). |
@@ -116,6 +121,12 @@ The one-unit kernels take a word for their fold or scalar instead of a form: `tr
 | `gray_blur_threshold_v1` | image | `gray_blur_threshold_halo` | The image pipeline as four `simd` units through L1 (gray, row blur, column blur, threshold), each over its rows padded to whole words at W lanes. The row blur reads y once through a halo link that gives its three taps (`halo_read`, D206, D211); the column blur reads three aligned rows of x. |
 | `gray_blur_threshold_v2` | image | `gray_blur_threshold_halo_link` | I1's units in two groups: gray linked into the row blur's halo (`link y`, the halo's stream from gray, D211), and the column blur linked into the threshold (`link v`), each link D beats deep. Only x and T go through L1. |
 | `gesummv_v4` | gesummv | `gesummv_dot3_axpby_join_i8_o32` | `gesummv_v3_1` at `W_add` = 1 with both row sums linked into the axpby (a join, D215): one group, one chain into the axpby, no trip through L1. A link passes beats as they are, so the axpby takes one sum a row from each dot row: one lane. `D` = 1 buffers each sum, so the axpby sees one value a row; at `D` = 0 (wires) it switches on every partial sum (D216). |
+| `matmul_v1` | matmul | `matmul_dot3` | A `dot_v3` on each output: the rows and columns of C as the jobs, K in strips of W lanes, the link between `mul` and `sum` a wire. |
+| `matmul_v1_1` | matmul | `matmul_dot3` | `matmul_v1` by reuse: `dot/dot_v3` applied to each output, the four loops outside it its jobs. |
+| `matmul_v1_2` | matmul | `matmul_dot3_i8_o32_dmaT` | `matmul_v1` at int8 in, int32 out (`types` i8): the DMA copies B into `B_T` (`data_transpose`, D182) so each dot reads a row of it, its lanes along K. |
+| `matmul_v2` | matmul | `matmul_colbank_i8_o32` | The column form on each row of C: one `Mac` with its W lanes on C's columns, B read along its rows, C's row in strips of R·W kept in the `Mac`'s bank of R rows (D191), A[i, k] read once a bank row and held (D190). N a multiple of R·W. |
+| `matmul_v3` | matmul | `matmul_outer_i8_o32` | The outer-product array: `matmul_v2`'s bank `Mac` copied over M_u rows of C (`split_map` on the row loop, its spatial part moved inside the firing loops, D217). Each copy takes its own A[i, k], broadcast to its W lanes and held for a bank row; B's row strip is read once for all copies; C in M_u row strips. M_u · W multiply-adds a cycle. |
+| `matmul_v4` | matmul | `matmul_inner_i8_o32` | The inner-product array, GeMMX's shape: a `dot_v3` copied over M_u × N_u outputs (`split_map` on the row and column loops, their spatial parts moved inside the firing loops, D217), K in strips of K_u lanes. A's row strip is read once for the N_u copies along it, B's column strip once for the M_u copies down it; C in M_u × N_u blocks. M_u · N_u · K_u multiply-adds a cycle. |
 | `matvec_acc_v1` | matvec | `matvec_acc_dot1seed_enc` | `matvec_v1` with the fold starting from q (`fuse_seed`, D163), so no separate add: `mul` and `sum` encapsulated, the products through L1. |
 | `matvec_acc_v2` | matvec | `matvec_acc_dotserseed_enc` | `matvec_acc_v1` with a serial fold of one lane in place of the tree. |
 | `matvec_acc_v3` | matvec | `matvec_acc_dot2seed` | A seeded `dot_v2` on each row: `mul → link → sum` in one group, the fold starting from q[i]. mvt's half 1 in `mvt_v4` and `mvt_v5`. |

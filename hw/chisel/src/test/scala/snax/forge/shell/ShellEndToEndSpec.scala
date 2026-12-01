@@ -43,13 +43,15 @@ class ShellEndToEndSpec extends AnyFlatSpec with ForgeTester {
 
   /** Run `run` on `spec`'s wrapper: the outputs and the counter (`counter`, when given) checked. */
   private def drive(spec: AcceleratorSpec, run: Run, counter: Option[Long], clue: String): Unit = {
-    val ports = (spec.inputs ++ spec.outputs).map { case (u, p) => spec.unit(u).port(p) }
-    val ins   = ports.take(spec.inputs.size)
-    val outs  = ports.drop(spec.inputs.size)
+    val ports  = (spec.inputs ++ spec.outputs).map { case (u, p) => spec.unit(u).port(p) }
+    val copies = spec.units.head.copies // a driven fixture is one group, its units copied alike
+    val ins    = ports.take(spec.inputs.size)
+    val outs   = ports.drop(spec.inputs.size)
     // A port's elements per word on its streamer: its stream's lanes (one for a broadcast), d_in (sliced) or d_out
-    // (packed) times
-    def per(p: AcceleratorSpec.PortSpec): Int = p.streamLanes * p.dIn * p.dOut
-    val words = run.beats.zip(ins).map { case (b, p) => -(-b * p.streamLanes / per(p)) }
+    // (packed) times; a copied unit's its beat's elements times d (its beats are its streamer's)
+    def per(p: AcceleratorSpec.PortSpec): Int =
+      (if (copies.nonEmpty) p.elements(copies) else p.streamLanes) * p.dIn * p.dOut
+    val words = run.beats.zip(ins).map { case (b, p) => if (copies.nonEmpty) b else -(-b * p.streamLanes / per(p)) }
     test(new ShellHarness(spec)) { dut =>
       // Word t of a port: its elements packed at the port's dtype width; past the last, an input's wrap and an
       // output's are zero (a short last word)

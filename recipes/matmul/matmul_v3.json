@@ -1,0 +1,181 @@
+{
+ "name": "matmul_v3",
+ "id": "matmul_outer_i8_o32",
+ "description": "The outer-product array: `matmul_v2`'s bank `Mac` copied over M_u rows of C (`split_map` on the row loop, its spatial part moved inside the firing loops, D217). Each copy takes its own A[i, k], broadcast to its W lanes and held for a bank row; B's row strip is read once for all copies; C in M_u row strips. M_u · W multiply-adds a cycle.",
+ "kernel": "matmul",
+ "symbols": {
+  "M": "M",
+  "N": "N",
+  "K": "K"
+ },
+ "types": "i8",
+ "params": {
+  "M": 16,
+  "N": 24,
+  "K": 32,
+  "W": 8,
+  "R": 3,
+  "M_u": 8
+ },
+ "steps": [
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "c_mult_map_2",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "c_mult_map_1",
+    "factor": "R * W"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "c_mult_map_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "c_mult_map_1_inner",
+    "factor": "W"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "c_mult_map_2",
+    "with": "c_mult_map_1_inner_s"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "c_mult_map_1_inner",
+    "with": "c_mult_map_2"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "c_mult_map",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "c_mult_map_s",
+    "with": "c_mult_map_1"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "c_mult_map_s",
+    "with": "c_mult_map_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "c_mult_map_s",
+    "with": "c_mult_map_1_inner"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_2",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "sum_map_1",
+    "factor": "R * W"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_1_inner",
+    "factor": "W"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_2",
+    "with": "sum_map_1_inner_s"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_1_inner",
+    "with": "sum_map_2"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_s",
+    "with": "sum_map_1"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_s",
+    "with": "sum_map_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_s",
+    "with": "sum_map_1_inner"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "c_mult_map",
+    "second": "sum_map"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "c_mult_map_1_inner_s",
+    "brm": "mac",
+    "implementation": "chisel_mac",
+    "instance": "mac",
+    "params": {
+     "rows": "R"
+    }
+   }
+  }
+ ]
+}

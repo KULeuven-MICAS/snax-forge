@@ -14,7 +14,8 @@ permuted (``np.transpose``), into its output. Pad lanes (dfg/pad.py) are read as
 ``pad_value`` and never written. ``named_rates`` gives a named rate's value, the product of the
 innermost firing loops its port's memlet does not depend on (dot's T = N / W); bind and
 SNAX-LOWER use it too. An index outside its container, two iterations writing one element
-without a fold, or a spatial map around an accelerated node raise ``ExecutionError``.
+without a fold, or a spatial map around an accelerated node outside its firing loops raise
+``ExecutionError``; the spatial maps just around it are its copies, each run as a task.
 """
 
 from __future__ import annotations
@@ -486,14 +487,20 @@ def _run_accelerated(node: Node, ctx: Context) -> None:
             f"{what}: {'; '.join(refused)}; accepted output dtypes for these inputs: "
             f"{accepted(instance.brm, dtypes)}"
         )
-    if any(loop.node.attrs.get("loop.kind") == "spatial" for loop in ctx.loops):
-        raise ExecutionError(f"{what}: inside a spatial map; its lanes belong in the memlet")
+    loops = list(ctx.loops)
+    copies = []  # NB (D217): the spatial maps just around it are its copies, each on its own
+    while loops and loops[-1].node.attrs.get("loop.kind") == "spatial":
+        copies.insert(0, loops.pop())
+    if any(loop.node.attrs.get("loop.kind") == "spatial" for loop in loops):
+        raise ExecutionError(f"{what}: a spatial map outside its firing loops; its copies sit "
+                             "inside every firing loop")  # fmt: skip
     task = 0
-    for loop in reversed(ctx.loops):
+    for loop in reversed(loops):
         if loop.node.attrs.get("loop.kind") != "temporal":
             break
         task += 1
-    outer, inner = ctx.loops[: len(ctx.loops) - task], ctx.loops[len(ctx.loops) - task :]
+    outer, inner = loops[: len(loops) - task], loops[len(loops) - task :]
+    outer = [*outer, *copies]  # a copy runs as a task of its own: copies share no state
     n = int(np.prod([len(loop.values) for loop in inner], dtype=int))
     memlets = node.inputs | node.outputs
     params = {"n": n} | named_rates(

@@ -522,7 +522,9 @@ def firing_loops(graph: Graph, node: Node) -> list[Loop]:
     or untagged map would start a new task per iteration, which SNAX-LOWER
     does not lower yet (a tile transform and per-tile DMA come later).
     """
-    outer = next(o for n, o in graph.walk() if n is node)
+    outer = list(next(o for n, o in graph.walk() if n is node))
+    while outer and outer[-1].kind == "map" and outer[-1].attrs.get("loop.kind") == "spatial":
+        outer.pop()  # its copies, not firing loops: ``copy_loops``
     symbols = graph.bound_symbols
     loops = []
     for m in outer:
@@ -535,6 +537,147 @@ def firing_loops(graph: Graph, node: Node) -> list[Loop]:
         r = map_range(m.attrs["range"], symbols, m.id)
         loops.append(Loop(m.id, m.attrs["var"], r.start, len(r), r.step))
     return loops
+
+
+def copy_loops(graph: Graph, node: Node) -> list[Loop]:
+    """The spatial maps just around ``node``, outermost first: its copies, any number
+    of levels; each copy is the node's whole unit, all firing in lockstep."""
+    outer = list(next(o for n, o in graph.walk() if n is node))
+    symbols = graph.bound_symbols
+    loops: list[Loop] = []
+    while outer and outer[-1].kind == "map" and outer[-1].attrs.get("loop.kind") == "spatial":
+        m = outer.pop()
+        r = map_range(m.attrs["range"], symbols, m.id)
+        loops.insert(0, Loop(m.id, m.attrs["var"], r.start, len(r), r.step))
+    return loops
+
+
+def copies(graph: Graph, node: Node) -> int:
+    """How many copies of ``node``'s unit there are: 1 without copy loops."""
+    return prod(lp.count for lp in copy_loops(graph, node))
+
+
+def port_copies(graph: Graph, node: Node, port: str) -> int:
+    """The copies of ``node``'s unit whose ``port`` has a stream of its own: the copy loops its
+    memlet uses (a distributed port); 1 for a port all copies share."""
+    m = (node.inputs | node.outputs)[port]
+    return prod(lp.count for lp in copy_loops(graph, node) if lp.var in m.names)
+
+
+def _strides(graph: Graph, data: str) -> list[int]:
+    """A container's row-major strides in elements, its padded shape's (dfg/pad.py)."""
+    from snax_forge.dfg.pad import padded_shape
+
+    sizes = padded_shape(graph, data)
+    return [prod(sizes[k + 1 :]) for k in range(len(sizes))]
+
+
+def _beat_dims(graph: Graph, node: Node, port: str, lanes: list[int]) -> list[tuple[int, int, int]]:
+    """A distributed port's beat dimensions, fastest first: (element stride, bound, source), the
+    source a copy level (its index in ``copy_loops``) or -1 for the lanes; a leading
+    (1, 1, -2) when none is contiguous. Empty for a port without copies of its own."""
+    cl = copy_loops(graph, node)
+    m = (node.inputs | node.outputs)[port]
+    if not any(lp.var in m.names for lp in cl):
+        return []
+    strides = _strides(graph, m.data)
+    what = f"node {node.id}.{port}"
+    dims: list[tuple[int, int, int]] = []
+    ranges = 0
+    for k, d in enumerate(m.subset):
+        parts = parse_dim(d, what)
+        for level, lp in enumerate(cl):
+            co = expr.linear(parts[0], [lp.var])[1][lp.var] if lp.var in m.names else 0
+            if co:
+                dims.append((abs(int(co)) * lp.step * strides[k], lp.count, level))
+        if len(parts) == 3:
+            ranges += 1
+            dims.append((parts[2] * strides[k], int(prod(lanes)), -1))
+    used = sum(1 for d in dims if d[2] >= 0)
+    if used != sum(1 for lp in cl if lp.var in m.names) or ranges > 1:
+        raise ValueError(f"{what}: a copy loop indexes more than one dimension of {m.data}")
+    dims = sorted((d for d in dims if d[1] > 1), key=lambda d: d[0]) or [(1, 1, -2)]
+    return dims if dims[0][0] == 1 else [(1, 1, -2), *dims]
+
+
+def port_shape(graph: Graph, node: Node, port: str, lanes: list[int]) -> list[int]:
+    """A port's spatial bounds in elements, fastest first: its lanes (``lanes``, as resolve finds
+    them) and each copy loop its memlet uses, a distributed port's copies; a copy loop
+    its memlet does not use is shared and adds nothing. The dimensions run by their memory
+    strides, the contiguous one first; a lane of one (a broadcast, a fold's output) gives way
+    to a contiguous copy, and stays first, sliced or packed along time, when there is none."""
+    dims = _beat_dims(graph, node, port, lanes)
+    return [b for _, b, _ in dims] if dims else list(lanes)
+
+
+def beat_map(graph: Graph, node: Node, port: str, lanes: list[int]) -> tuple[list[int], int]:
+    """Where a copy's lane sits in its port's beat: the beat position of lane l of the
+    copy with indices (c_0, ..., c_n), outermost level first, is l * lane + sum c_i * copies[i],
+    in elements of the beat ``port_shape`` gives. A level the port shares, a lane of one or a
+    broadcast has stride 0; without copies of its own, (zeros, 1)."""
+    cl = copy_loops(graph, node)
+    dims = _beat_dims(graph, node, port, lanes)
+    if not dims:
+        return [0] * len(cl), 1
+    pos, at = 1, {}
+    for _, b, src in dims:
+        at[src] = pos
+        pos *= b
+    return [at.get(level, 0) for level in range(len(cl))], at.get(-1, 0)
+
+
+def port_tile(graph: Graph, node: Node, port: str) -> tuple[int, ...] | None:
+    """The block of ``port``'s container a beat takes, per dimension: its lanes along their
+    range and each copy loop that indexes the dimension with a step of one element, times its
+    count; None when the beat is not such a block (a strided range or copy)."""
+    m = (node.inputs | node.outputs)[port]
+    cl = copy_loops(graph, node)
+    symbols = graph.bound_symbols
+    what = f"node {node.id}.{port}"
+    names = [lp.var for lp in cl]
+    every = [*(o.attrs["var"] for o in next(o for n, o in graph.walk() if n is node)
+               if o.kind == "map"), *names]  # fmt: skip
+    out = []
+    for d in m.subset:
+        parts = parse_dim(d, what)
+        try:
+            co = expr.linear(parts[0], names)[1]
+            n = 1
+            if len(parts) == 3:
+                if parts[2] != 1:
+                    return None
+                n = int(expr.evaluate(expr.linear(f"({parts[1]}) - ({parts[0]})", every)[0],
+                                      symbols))  # fmt: skip
+        except (expr.ExprError, ValueError):
+            return None
+        for lp in cl:
+            if co[lp.var]:
+                if co[lp.var] * lp.step != n:  # the copies must sit side by side
+                    return None
+                n *= lp.count
+        out.append(n)
+    return tuple(out)
+
+
+def port_words(dtype: str, shape: list[int], write: bool, width_bits: int) -> tuple[int, int, int]:
+    """(d_out, d_in, num_ch) of a port whose beat is ``shape`` (fastest first): its fastest
+    bound packed or sliced as one port's lanes, each slower bound a channel more."""
+    s0, rest = shape[0], prod(shape[1:])
+    d_out, d_in = packed(dtype, s0, write, width_bits), sliced(dtype, s0, write, width_bits)
+    num_slc = slices_per_word(dtype, width_bits)
+    return d_out, d_in, (1 if max(d_out, d_in) > 1 else -(-s0 // num_slc)) * rest
+
+
+def port_per_word(
+    graph: Graph, node: Node, port: str, lanes: int, dtype: str, width_bits: int
+) -> int:
+    """d_out of an output ``port``, d_in of an input: its beat's fastest bound packed or sliced
+    (``port_words``), so copies that fill a word with ``lanes`` lanes each need none."""
+    write = port in node.outputs
+    if not copy_loops(graph, node):
+        return per_word(dtype, lanes, width_bits)
+    d_out, d_in, _ = port_words(dtype, port_shape(graph, node, port, [lanes]), write, width_bits)
+    return max(d_out, d_in)
 
 
 def port_loops(inst: Instance, port: str, memlet: Memlet, loops: list[Loop],
@@ -655,6 +798,14 @@ def resolve(platform: Platform, graph: Graph, insts: dict[str, Instance]) -> dic
             num_slc = slices_per_word(dtype, platform.l1.width_bits)
             num_ch = platform.num_ch(s)
             write = p.direction == "out"
+            if mine and copy_loops(graph, mine[0]):  # copies x lanes, by memory stride
+                sb = port_shape(graph, mine[0], p.name, list(sb))
+                d_out, d_in, words = port_words(dtype, sb, write, platform.l1.width_bits)
+                out[s] = Streamer(
+                    s, name, p.name, write, tuple(sb), max([1, *dims]), platform.options(s),
+                    dtype, num_slc, num_ch if num_ch is not None else words, d_out, d_in,
+                )  # fmt: skip
+                continue
             d_out = packed(dtype, prod(sb), write, platform.l1.width_bits)
             d_in = sliced(dtype, prod(sb), write, platform.l1.width_bits)
             if num_ch is None and max(d_out, d_in) > 1:

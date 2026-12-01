@@ -38,7 +38,9 @@ from snax_forge.design.streamers import (
     is_broadcast,
     is_held,
     packed,
+    port_copies,
     port_loops,
+    port_per_word,
     sliced,
     stream_lanes,
 )
@@ -1165,7 +1167,7 @@ def _operation(n: Node, code: str, ins: Sequence[str]) -> str:
 
 def compact_text(g: Graph, n: Node, param: str | None = None) -> str:
     """A node's text in its box (drawing.py); a unit's lanes under ``param``, the
-    recipe param its split names (``W_acc_1 8``), else ``W``."""
+    recipe param its split names (``W_acc_1 8``), else ``lanes``."""
     a = n.attrs
     if n.kind == "tasklet":
         return f"{n.id} · {_operation(n, a['code'], list(n.inputs))}"
@@ -1178,7 +1180,7 @@ def compact_text(g: Graph, n: Node, param: str | None = None) -> str:
             slots = "".join(f" · {k} {v}" for k, v in slot_params(n).items())
             rows = inst.params.get("rows", 1)  # a bank's rows
             bank = f" · bank {rows} rows" if rows > 1 else ""
-            return f"{text} · {param or 'W'} {inst.lanes(first)}{bank}{slots}"
+            return f"{text} · {param or 'lanes'} {inst.lanes(first)}{bank}{slots}"
         except (BrmError, ExprError, KeyError, StopIteration):
             return text
     if n.kind == "link":
@@ -1466,10 +1468,12 @@ def packer_node(g: Graph, n: Node, port: str, data: str) -> dict[str, Any] | Non
     if lanes is None:
         return None
     dtype = g.containers[data].dtype
-    d_out = packed(dtype, lanes, True, WORD_BITS)
+    d_out = port_per_word(g, n, port, lanes, dtype, WORD_BITS)
     if d_out == 1:
         return None
-    return {"text": f"FifoPacker · d_out {d_out}", "d_out": d_out, "lanes": lanes, "dtype": dtype}
+    k = port_copies(g, n, port)  # one a copy of a distributed port
+    return {"text": f"FifoPacker · d_out {d_out}" + (f" · ×{k} copies" if k > 1 else ""),
+            "d_out": d_out, "lanes": lanes, "dtype": dtype}  # fmt: skip
 
 
 def slicer_node(g: Graph, n: Node, port: str, data: str) -> dict[str, Any] | None:
@@ -1480,10 +1484,12 @@ def slicer_node(g: Graph, n: Node, port: str, data: str) -> dict[str, Any] | Non
     if lanes is None:
         return None
     dtype = g.containers[data].dtype
-    d_in = sliced(dtype, lanes, False, WORD_BITS)
+    d_in = port_per_word(g, n, port, lanes, dtype, WORD_BITS)
     if d_in == 1:
         return None
-    return {"text": f"FifoSlicer · d_in {d_in}", "d_in": d_in, "lanes": lanes, "dtype": dtype}
+    k = port_copies(g, n, port)  # one a copy of a distributed port
+    return {"text": f"FifoSlicer · d_in {d_in}" + (f" · ×{k} copies" if k > 1 else ""),
+            "d_in": d_in, "lanes": lanes, "dtype": dtype}  # fmt: skip
 
 
 def memlet_text(m: Memlet) -> str:

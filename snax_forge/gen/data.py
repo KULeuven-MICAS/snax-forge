@@ -27,7 +27,7 @@ from snax_forge.design.point import DesignPoint
 from snax_forge.dfg.execute import execute
 from snax_forge.dfg.pad import pad_value, padded_shape
 from snax_forge.dfg.reference import Goldens, KernelError, kernel_inputs, kernel_spec, on_graph
-from snax_forge.lower.layout import Layout, l2_bytes, over
+from snax_forge.lower.layout import l2_bytes, over
 
 from .blocks import GenError, port_dtype
 
@@ -40,7 +40,7 @@ PER_LINE = 8
 class Array:
     """One C array of data.h: ``role`` is ``input``, ``output`` or ``golden``; ``values`` are
     the container in its ``padded`` shape (row-major, a tail's pads holding the pad value, a pitched
-    row's gap zero, ``padded_rows``), then zeros to ``len(values)``;
+    row's gap zero, ``padded_rows``; tile by tile with a ``tile``), then zeros to ``len(values)``;
     ``elements`` counts the container's own, the ``shape`` it has (the valid elements, which
     the self-check compares)."""
 
@@ -53,6 +53,7 @@ class Array:
     align: int
     shape: tuple[int, ...] = ()
     padded: tuple[int, ...] = ()
+    tile: tuple[int, ...] = ()  # stored tile by tile (a tiled layout), each row-major
 
     @property
     def const(self) -> bool:
@@ -104,12 +105,12 @@ def arrays(point: DesignPoint, seed: int = 0, kernel: str | None = None,
         size = np.dtype(cont.dtype).itemsize
         lay, shape = point.memory.layouts[c]["l2"], padded_shape(graph, c)
         block = over(lay, shape)  # a tail's pads and a pitched row's included
-        if block != Layout.contiguous(lay.base, block.shape, size):
+        if not block.in_order(size):
             raise GenError(
                 "gen.layout", f"{c}'s L2 layout {lay} is not its {size}-byte elements in order"
             )
         padded = l2_bytes(point, c) // size
-        pad = (shape, pad_value(graph, c), block.shape)
+        pad = (shape, pad_value(graph, c), block.shape, lay.tile)
         if c in spec.inout:  # make_inputs' value when it gives one: an in-place update
             start = inputs[c] if c in inputs else np.zeros(lay.shape, cont.dtype)
             out.append(_array(c_name(c), c, "output", t, start, padded, beat, *pad))
@@ -127,20 +128,26 @@ def arrays(point: DesignPoint, seed: int = 0, kernel: str | None = None,
 def _array(
     name: str, c: str, role: str, t: str, values: np.ndarray, padded: int, align: int,
     shape: tuple[int, ...] | None = None, pad: int = 0, pitched: tuple[int, ...] | None = None,
+    tile: tuple[int, ...] = (),
 ) -> Array:  # fmt: skip
     """The array of ``values``: laid out in ``shape`` (the padded one; ``values``' own when
     None), its pads ``pad``, in rows of ``pitched`` (the layout's block, ``over``: a pitched
-    row's gap zeros; ``shape`` when None), then zeros to ``padded`` elements (whole DMA
-    beats)."""
+    row's gap zeros; ``shape`` when None), tile by tile when ``tile`` is given, then
+    zeros to ``padded`` elements (whole DMA beats)."""
     values = np.asarray(values)
     shape = values.shape if shape is None else tuple(shape)
     tail = np.full(shape, pad, dtype=values.dtype)
     tail[tuple(slice(0, n) for n in values.shape)] = values
     block = np.zeros(shape if pitched is None else tuple(pitched), dtype=values.dtype)
     block[tuple(slice(0, n) for n in shape)] = tail
+    rows = block.shape
+    if tile:  # tile by tile, each row-major (Layout.tiled)
+        split = [x for e, t in zip(block.shape, tile, strict=True) for x in (e // t, t)]
+        r = len(tile)
+        block = block.reshape(split).transpose([*range(0, 2 * r, 2), *range(1, 2 * r, 2)])
     flat = [int(v) for v in block.reshape(-1)]
     return Array(name, c, role, t, values.size, tuple(flat + [0] * (padded - len(flat))), align,
-                 tuple(values.shape), tuple(block.shape))  # fmt: skip
+                 tuple(values.shape), tuple(rows), tuple(tile))  # fmt: skip
 
 
 def literal(v: int, t: str) -> str:

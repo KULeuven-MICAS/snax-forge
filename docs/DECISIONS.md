@@ -7,7 +7,7 @@ Rules (D117):
 - An entry is a choice with a real alternative that someone may want to reverse: direction, ownership, the interfaces between components, the order of work. Implementation details live in the module's docstring and its tests.
 - An entry says what was decided, why, and where the detail lives, in a few short bullets; an edge case only when there is one. A change is written into the entry, not chained after it.
 - Entries merged into one keep all their numbers in its heading, so a cite of any of them still finds it. A number is never changed or reused; the text of a removed entry is in git history.
-- A new decision gets the next free number, under the area it belongs to. Next free number: **D217** (D212–D214 left to E2E1's image pipeline).
+- A new decision gets the next free number, under the area it belongs to. Next free number: **D220** (D212–D214 left to E2E1's image pipeline).
 
 Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29–D45, D47–D50, D53, D54, D56, D58–D63, D65–D67, D69, D74, D76–D78, D80, D81, D83, D88–D97, D100, D101, D103, D104, D106, D107, D109, D110, D114, D115, D119, D124, D127, D128, D132, D133, D138–D141, D151, D156, D159, D160, D181.
 
@@ -261,6 +261,12 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Why:** gesummv's two row sums went through L1 into an 8-lane axpby, 3.57 × XLS's area in E7; joined, the axpby takes one sum a row from each dot row at one lane, in the same group, without the round trip (`gesummv_v4`, its links buffers of depth 1 so the axpby sees one value a row, D216).
 - **Where:** `sandbox/compose.py` (`chains_problem`), `design/streamers.py` (`group_chains`), `gen/accelerator.py` (`Group.chains`, `gen.chain`), the Chisel `GroupRule`; CONTRACTS, "SNAX-DFG", "Recipe", "Task list" and "Accelerator RTL spec"; snax-gvsoc's `snax/snax_group_rule.py` and `snax_group.hpp`, and its group cases `join_*`.
 
+### D217 — Spatial maps outside the lanes are copies
+
+- **Decided:** the innermost spatial map around a bound tasklet is its unit's lanes; every spatial map just outside it is a level of copies of the whole unit, inside out (lanes, a set of units, a set of sets), any number of levels; every map further out is temporal, its firing loops. `bind` takes them (one outside a firing loop is refused, with `interchange_map` as the fix), copies fire in lockstep under one control unit, and the units of a group are copied alike (`link`, `fork_read`). A port whose memlet uses a copy variable is distributed, a beat per copy; one that does not is shared, one read for all those copies (D186's broadcast one level up). A port's beat spans its lanes and distributed copies, ordered by memory stride (`port_shape`), so a tile whose columns are copies arrives whole and is routed by wires: its contiguous run fills whole words, else `connect.pack` refuses it (a copy's lanes narrower than a word are sliced or packed on a channel of their own instead), and `accelerator.json` gives each port's map from (copy, lane) to its place in the beat. The executor runs each copy as a task; the estimate counts the firing loops for cycles and prices a unit, its buffers and its slicers per copy.
+- **Why:** a 2-D array (gemm's inner and outer products, later conv's) is copies of the 1-D forms tier A built, chosen in the recipe by which loops run in space (Ryan, 1 Dec), with no new block and no fork per head.
+- **Where:** `sandbox/transforms.py` (`bind`), `dfg/execute.py`, `design/streamers.py` (`copy_loops`, `port_shape`, `port_words`, `beat_map`), `design/check.py` (`connect.pack`), `lower/derive.py` (`memlet_values`), `estimate/cycles.py`, `estimate/cost.py`; CONTRACTS, "Recipe" and "Accelerator RTL spec"; `recipes/matmul/matmul_v3`, `matmul_v4`.
+
 ### D206 — A halo link: one stream as a row's shifted windows
 
 - **Decided:** a halo link gives one stream's beat to a unit's T inputs as windows shifted by 0 … T − 1 elements. It holds ⌈(T − 1)/W⌉ beats, the taps are wires, `load` is its one pin, and a run (START) gives beats in − H outputs (D211).
@@ -311,6 +317,18 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Why:** each pass is one choice; the only wait between accelerators is a real dependence; masks would cost hardware in every block.
 - **Where:** CONTRACTS, "Memory plan and design point"; `lower/layout.py`, `dfg/pad.py`.
 
+### D218 — A tiled layout for an array's operands
+
+- **Decided:** a layout pass, `tiled`, chosen by `--set memory.passes.layout=tiled` (never a recipe, as D86's `padded_rows`), stores a container in tiles of the block a beat takes when every node touching it takes the same block of two or more dimensions (the inner array's 8 × 8 of A, B and C): row-major inside a tile, the tiles row-major, GeMMX's layout. A layout is then affine in a tile's index and the index inside it; LOWER splits each step into whole tiles or a step inside one, and refuses a beat or loop that runs across tiles. The same layout in L2 and L1, so the DMA moves one block and data.h writes the data tile by tile; the reference and the kernels stay on the logical arrays.
+- **Why:** a row-major tile is 8 words a row apart, a 2-way bank conflict at N = 64 and 4-way at 128 (GEMM1's plan); a tile in order is 8 consecutive words, 8 banks. The layout is free at run time (the data is written so), unlike `data_transpose` (D182), and a data choice, unlike D208's transposed kernels. A container also read a row at a time (gemm's C, by the axpby) stays row-major.
+- **Where:** `design/memory.py` (`tiled_layout`), `design/streamers.py` (`port_tile`), `lower/layout.py` (`Layout.tiled`), `lower/derive.py` (`memlet_values`), `gen/data.py`; CONTRACTS, "Memory plan and design point".
+
+
+### D219 — Interleaved tiles for an array's operands
+
+- **Decided:** a layout pass, `interleaved` (`--set memory.passes.layout=interleaved`), is `tiled` (D218) but gives the p tiled inputs a node reads together, their tiles whole DMA beats, a slot of p times the largest tile in L1, when p slots fit a whole number of times in a row of banks; placement then puts input j's tiles in the gaps j tiles after the first's. Two operands' tiles then never share a bank, whatever tiles a firing reads. L2 keeps the tiles packed (data.h as D218), and the DMA moves a gapped container as a 2-D copy, a tile a row.
+- **Why:** tiled, an 8 × 8 int8 tile is one bank group of four, and A's tile (m_t, k_t) is on group k_t mod 4 while B's (k_t, n_t) is on n_t mod 4: in a quarter of the firings both read one group, which cost the inner array at 64³ 128 of its 164 stall cycles on SNAX-GVSoC. Interleaved, A's tiles are on the even groups and B's on the odd ones. It costs no L1 (the gaps are each other's tiles), but its 2-D copy, a burst a tile, costs time: at 64³ on SNAX-GVSoC A's and B's copies take 338 and 311 cycles against tiled's 1-D 112 and 85, more than the group's 162 cycles saved (1482 against 1251 in the window), and the RTL takes longer still (open item 196). Tiles smaller than a beat (A at M_u = 4) stay packed; C, which the array writes a whole row of banks at a time, is left alone.
+- **Where:** `design/memory.py` (`interleaved_layout`, `contiguous_placement`), `lower/layout.py` (`Layout.tiled`'s slot, `tile_slot`, `dma_side`), `lower/derive.py` (`dma`), `design/check.py` (`memory.align`, `memory.overlap`); CONTRACTS, "Memory plan and design point".
 ### D87 — The design point is LOWER's only input
 
 - **Decided:** `design_point.json` holds the bound graph, the platform, the resolved streamers and the memory plan; it is checked again on load and is SNAX-LOWER's and the generator's only input.

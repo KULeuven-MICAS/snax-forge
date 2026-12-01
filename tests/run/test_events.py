@@ -26,6 +26,11 @@ from .helpers import PATH, line
          "20001 input index=12 name=core0 grants=322 stalls=0 stalls_dma=0 whole_run=1",
          {"index": 12, "name": "core0", "grants": 322, "stalls": 0, "stalls_dma": 0,
           "whole_run": 1}),
+        ("snax_acc0/group_matmul", "summary", "3400 snap mark=-1 unit=mul firings=8 pushes=8",
+         {"mark": -1, "unit": "mul", "firings": 8, "pushes": 8}),
+        ("snax_acc0/group_matmul", "summary",
+         "3400 snap mark=-1 unit=mul firings=8 pushes=8 copies=64",  # a copied unit, once
+         {"mark": -1, "unit": "mul", "firings": 8, "pushes": 8, "copies": 64}),
         ("pe0", "events", "2874 csr pc=0x80000324 csr=0x3c0 op=w value=268435456",
          {"pc": 0x80000324, "csr": 0x3C0, "op": "w", "value": 268435456}),
         ("pe0", "events", "2874 csr pc=0x80000324 csr=0x3d3 op=w value=1 held=3",

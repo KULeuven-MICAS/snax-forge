@@ -95,7 +95,7 @@ One hand-written JSON file per block in `snax_forge/brm/library/` (D68, `brm/`; 
 
 **SNAX-SANDBOX** (D72, `sandbox/`; C§4): registered transforms rewrite a `.snaxdfg` in a recipe's order, the reference executor checking every step; `--set W=8` runs one point of a sweep.
 
-- The transforms and their inverses are C§4's table: `split`, `tag_map` and `interchange_map` (D73), `bind` and `bake_scalar` (D82, D161), composition (`encapsulate`, `link`, `fuse_map`, `split_reduce`, D148, D150; a unit fed by several links, D215), the seed (`fuse_seed`, `carry_seed`, D163, D192), a scale moved past its sum (`factor_out`, D198), transposed reads (`mark_transpose`, `data_transpose`, D164, D182), sharing (`share`, `share_ports`, `fork_read`, D165, D169, D189), reuse (`lift`, `apply_recipe`, D166). **[PLANNED]** a tile transform (M15).
+- The transforms and their inverses are C§4's table: `split`, `tag_map` and `interchange_map` (D73), `bind` and `bake_scalar` (D82, D161), composition (`encapsulate`, `link`, `fuse_map`, `split_reduce`, D148, D150; a unit fed by several links, D215; copies of a unit by the spatial maps outside its lanes, D217), the seed (`fuse_seed`, `carry_seed`, D163, D192), a scale moved past its sum (`factor_out`, D198), transposed reads (`mark_transpose`, `data_transpose`, D164, D182), sharing (`share`, `share_ports`, `fork_read`, D165, D169, D189), reuse (`lift`, `apply_recipe`, D166). **[PLANNED]** a tile transform (M15).
 - A transform's `site(g, selected)` says where it applies (D72); the editor's session (`sandbox/session.py`) replays a working recipe with a cursor for undo and redo.
 
 **The design step** (D84–D87, `design/`; C§5–C§7) pairs a bound graph with a platform, resolves the streamers (D12), makes the memory plan from registered passes, runs the design checks, and writes `design_point.json`, SNAX-LOWER's and the generator's only input; `platforms/snax_forge.json` is read from `platforms/snax_forge_cluster.hjson` (D131).
@@ -129,7 +129,7 @@ A design point gives SNAX-GVSoC its hjson files, `accelerator.json` (D145), head
 ### 5.8 Feedback and the flow
 
 - **The flow** (D136, D108, `flow/`; C§12) runs the inner loop once, from a recipe or a bound `.snaxdfg`, into `out/flow/<name>/`, the program checking itself; `--energy` prices the run's windows (D177).
-- **The walk-throughs** (D98): `examples/loop1/` and `examples/dot/` (dot's six recipes), each with a test of its numbers; `examples/dryrun/`'s tutorials have none (vecmul, dot 1, dot 2 to 6 against SYN2, mvt, bicg).
+- **The walk-throughs** (D98): `examples/loop1/` and `examples/dot/` (dot's six recipes), each with a test of its numbers; `examples/dryrun/`'s tutorials have none (vecmul, dot 1, dot 2 to 6 against SYN2, mvt, bicg, atax, gesummv, gemm).
 - **Profile and trace** (D137, `run/`; C§12): SNAX-GVSoC's events converted.
 - **Viewers** (D55, `viz/`; TOOL.md sections 4 and 5): a local server and a static page (`viz/static/`) that only lays out and draws. A run view has four layers: `run/`'s dataclasses, `viz/index.py`, the queries (`memory.py`, `movement.py`, `schedule.py`, `cluster.py`) and `viz/api.py`. The graph page (`viz/dfg/`) gets each step's drawing (`drawing.py`, D185) and Estimate (`api.py`) from Python.
 - **Reports** (D55, `report/`): `design.md` (what was built), `run.md` (where the cycles went), `energy.md` (`--energy`).

@@ -34,18 +34,21 @@ object AcceleratorSpec {
     * `broadcast`, an outer input whose stream is one lane, given to all its lanes (`broadcast`, written only when
     * true), its `dIn` that one lane's; `hold`, a banked unit's input read once a row and kept (`hold`, written only
     * when true); `carry`, a seed that is the unit's own output carried, 0 on its first CARRY jobs (`carry`, written
-    * only when true).
+    * only when true); `beat`, on a copied unit, its beat map: its copy strides, outermost level first, and its lane
+    * stride (`beat {copies, lane}`), lane l of the copy (c_0, ...) at element l · lane + Σ c_i · copies(i) of the
+    * port's beat.
     */
   case class PortSpec(
     port:      String,
     dir:       String,
     dtype:     String,
     lanes:     Int,
-    dOut:      Int     = 1,
-    dIn:       Int     = 1,
-    broadcast: Boolean = false,
-    hold:      Boolean = false,
-    carry:     Boolean = false
+    dOut:      Int                     = 1,
+    dIn:       Int                     = 1,
+    broadcast: Boolean                 = false,
+    hold:      Boolean                 = false,
+    carry:     Boolean                 = false,
+    beat:      Option[(Seq[Int], Int)] = None
   ) {
     require(dOut >= 1, s"port $port: d_out $dOut, must be 1 or more")
     require(dIn  >= 1, s"port $port: d_in $dIn, must be 1 or more")
@@ -55,6 +58,27 @@ object AcceleratorSpec {
 
     /** The lanes its reader (or slicer) gives a beat: one for a broadcast, else its lanes. */
     def streamLanes: Int = if (broadcast) 1 else lanes
+
+    /** Each (copy, lane)'s element of its beat, copy-major, the last level fastest, then the lane: its beat map's;
+      * without one, its lanes'.
+      */
+    def positions(copies: Seq[Int]): Seq[Int] =
+      beat match {
+        case None                  => 0 until lanes
+        case Some((strides, lane)) => AcceleratorSpec.positions(copies, strides, lane, lanes)
+      }
+
+    /** Its beat's elements: its beat map's on a copied unit, else its stream's lanes. */
+    def elements(copies: Seq[Int]): Int = if (beat.isEmpty) streamLanes else positions(copies).max + 1
+  }
+
+  /** Lane l of the copy (c_0, ..., c_n) at l · lane + Σ c_i · strides(i), for each copy (the last level fastest) and
+    * lane in turn.
+    */
+  def positions(copies: Seq[Int], strides: Seq[Int], lane: Int, lanes: Int): Seq[Int] = {
+    val at =
+      copies.zip(strides).foldLeft(Seq(0)) { case (pos, (n, st)) => pos.flatMap(p => (0 until n).map(p + _ * st)) }
+    at.flatMap(p => (0 until lanes).map(p + _ * lane))
   }
 
   /** A link: from a unit's output BRM port to another unit's input, `(unit, port)` each; depth 0 a wire, >= 1 a buffer
@@ -85,8 +109,34 @@ object AcceleratorSpec {
     ii:       Int,
     span:     Int,
     csrs:     Seq[CsrSpec],
-    scalars:  Seq[(String, String)] = Seq.empty
+    scalars:  Seq[(String, String)] = Seq.empty,
+    copies:   Seq[Int]              = Seq.empty
   ) {
+    // snax-forge's gen.beat, in its words (its gen/accelerator.py's Unit, snax-gvsoc's snax_cfg.py)
+    for ((k, p) <- ports) {
+      require(
+        p.beat.isEmpty == copies.isEmpty && p.beat.forall(_._1.size == copies.size),
+        s"gen.beat: unit $name: port $k needs a beat map with one stride per copy level (${AcceleratorSpec.list(copies)})"
+      )
+      for ((strides, lane) <- p.beat) {
+        require(
+          p.dir != "out" || !strides.zip(copies).exists { case (st, n) => st == 0 && n > 1 },
+          s"gen.beat: unit $name: output $k is shared by copies ${AcceleratorSpec.list(copies)} (beat " +
+            s"${AcceleratorSpec.beatText(strides, lane)}); each copy writes its own elements, so its memlet must use " +
+            "every copy variable"
+        )
+        val pos = p.positions(copies).distinct.sorted
+        require(
+          pos == pos.indices,
+          s"gen.beat: unit $name: port $k's beat map ${AcceleratorSpec.beatText(strides, lane)} leaves gaps in the " +
+            "beat; each position takes one element"
+        )
+      }
+    }
+
+    /** Its datapaths: the product of its copy levels, 1 without. */
+    def nbCopies: Int = copies.product
+
     def port(brm: String): PortSpec = ports.find(_._1 == brm).get._2
 
     /** Its input (output) BRM ports in port order, outer or linked. */
@@ -168,6 +218,13 @@ object AcceleratorSpec {
   /** A group's JOBS CSR: JOBS, or a chain's `JOBS_<SINK>`. */
   def isJobs(name: String): Boolean = name == "JOBS" || name.startsWith("JOBS_")
 
+  /** A list of ints as Python writes it, `[8, 8]`, for the sentences the readers share. */
+  def list(xs: Seq[Int]): String = xs.mkString("[", ", ", "]")
+
+  /** A beat map as Python writes its tuple, `((8, 0), 1)`. */
+  def beatText(strides: Seq[Int], lane: Int): String =
+    s"(${if (strides.size == 1) s"(${strides.head},)" else strides.mkString("(", ", ", ")")}, $lane)"
+
   def parse(text: String): AcceleratorSpec = {
     val d                   = ujson.read(text)
     def csr(c: ujson.Value) =
@@ -208,7 +265,8 @@ object AcceleratorSpec {
                   p.obj.get("d_in").map(_.num.toInt).getOrElse(1),
                   p.obj.get("broadcast").exists(_.bool),
                   p.obj.get("hold").exists(_.bool),
-                  p.obj.get("carry").exists(_.bool)
+                  p.obj.get("carry").exists(_.bool),
+                  p.obj.get("beat").map(b => (b("copies").arr.toSeq.map(_.num.toInt), b("lane").num.toInt))
                 )
               },
               u.obj.get("opType").map(_.str),
@@ -217,7 +275,8 @@ object AcceleratorSpec {
               u("timing")("ii").num.toInt,
               u("timing")("span").num.toInt,
               u("csrs").arr.toSeq.map(csr),
-              u.obj.get("scalars").map(_.obj.toSeq.map { case (k, v) => k -> v.str }).getOrElse(Seq.empty)
+              u.obj.get("scalars").map(_.obj.toSeq.map { case (k, v) => k -> v.str }).getOrElse(Seq.empty),
+              u.obj.get("copies").map(_.arr.toSeq.map(_.num.toInt)).getOrElse(Seq.empty)
             )
           },
           g("links").arr.toSeq.map { l =>
@@ -254,6 +313,23 @@ object AcceleratorSpec {
       },
       accs.flatMap(entries(_, "inputs").filter(_.size > 1))
     )
+    for (g <- spec.groups) {
+      val copied = g.units.map(u => s"'${u.name}': ${list(u.copies)}").mkString("{", ", ", "}")
+      require(
+        g.units.map(_.copies).distinct.size == 1,
+        s"gen.group: group ${g.name}'s units are copied $copied; the units of a group are copied alike, a link " +
+          "joining copy c of one unit to copy c of the next"
+      )
+      for {
+        h <- g.halos
+        u = g.units.find(_.name == h.taps.head._1).get if u.copies.nonEmpty
+      }
+        throw new IllegalArgumentException(
+          s"gen.halo: group ${g.name}'s halo ${h.name}: unit ${u.name} has copies ${list(u.copies)}; a halo on a " +
+            "copied unit is not modelled yet: make the spatial maps around its lanes temporal (interchange_map), or " +
+            "drop the halo (unhalo_read)"
+        )
+    }
     val offsets = spec.csrs.map(_.offset)
     require(offsets == offsets.indices, s"CSR offsets $offsets in CSR order are not contiguous from 0")
     spec.jobWidth

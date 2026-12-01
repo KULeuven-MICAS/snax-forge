@@ -26,7 +26,7 @@ def point(name: str, pid: str):
 
 
 def test_the_sets_load_with_unique_ids_and_full_range_data():
-    for name, n in (("forms", 22), ("limits", 36), ("e2e", 30)):
+    for name, n in (("forms", 22), ("limits", 36), ("e2e", 30), ("gemm", 16)):
         _, points = paper.load_set(name)
         assert len(points) == n
         assert all("design.data=full" in p.sets for p in points)
@@ -108,3 +108,17 @@ def test_the_estimate_alone_keeps_the_run_columns(tmp_path, monkeypatch):
     assert paper.main(["forms", "--only", "mvt_column"]) == 0
     row = next(csv.DictReader(path.open()))
     assert (row["cycles"], row["passed"], row["est_cycles"]) == ("1578", "True", "1028")
+
+
+@pytest.mark.slow  # the inner arrays' reference checks at 64³ take about a minute each
+def test_the_inner_array_at_128_beats_the_outer_one():
+    """The README's matmul line: the estimate of the column form and both arrays at 64³."""
+    rows = {pid: paper.row_of(*point("gemm", pid), run=False)
+            for pid in ("matmul_column", "matmul_outer", "matmul_inner_128", "matmul_inner_512")}  # fmt: skip
+    assert {pid: r["est_cycles"] for pid, r in rows.items()} == {
+        "matmul_column": 32770, "matmul_outer": 4098, "matmul_inner_128": 2049, "matmul_inner_512": 513}  # fmt: skip
+    design = {pid: r["area_design_um2"] for pid, r in rows.items()}
+    assert design["matmul_outer"] == pytest.approx(393.7e3, rel=1e-3)
+    assert design["matmul_inner_128"] == pytest.approx(198.8e3, rel=1e-3)
+    assert rows["matmul_inner_128"]["static_nj"] == pytest.approx(475.6, abs=0.1)
+    assert rows["matmul_outer"]["static_nj"] == pytest.approx(715.5, abs=0.1)

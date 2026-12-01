@@ -46,6 +46,15 @@ def test_every_step_equals_the_kernel_reference(name):
     assert np.array_equal(execute(Graph.load(fixture(name)), inputs)["C"], ref["C"])
 
 
+def test_a_spatial_map_around_an_accelerated_node_runs_its_copies():
+    """vecadd's firing loop tagged spatial makes its 16 firings 16 copies of one firing
+    each; the copies run one by one and give the same C."""
+    d = as_dict("vecadd_accelerated")
+    d["body"][0]["attrs"]["loop.kind"] = "spatial"
+    inputs, ref = kernel_run(64)
+    assert np.array_equal(execute(Graph.from_dict(d), inputs)["C"], ref["C"])
+
+
 # =============================================================================
 # dot: a reduction
 # =============================================================================
@@ -143,6 +152,13 @@ def plain_node(d: dict) -> dict:
     return d["body"][0]["body"][0]
 
 
+def _copy_map(body: list) -> dict:
+    """A spatial map of two copies around ``body``: outside its firing loop."""
+    attrs = {"var": "c", "range": "0:2", "loop.kind": "spatial"}
+    return {"id": "copy_map", "kind": "map", "inputs": {}, "outputs": {}, "attrs": attrs,
+            "body": body}  # fmt: skip
+
+
 GRAPH_CASES = [
     ("vecadd_accelerated", lambda d: accel(d)["attrs"]["params"].update(W=8), "has 8 lanes, got 4"),
     (
@@ -153,8 +169,8 @@ GRAPH_CASES = [
     ("vecadd_accelerated", lambda d: accel(d)["attrs"].update(brm="nope"), "no BRM 'nope'"),
     (
         "vecadd_accelerated",
-        lambda d: d["body"][0]["attrs"].update({"loop.kind": "spatial"}),
-        "inside a spatial map",
+        lambda d: d.update(body=[_copy_map(d["body"])]),
+        "a spatial map outside its firing loops",
     ),
     ("vecadd", lambda d: plain_node(d)["outputs"]["out"].update(subset=[0]), "write conflict"),
     (

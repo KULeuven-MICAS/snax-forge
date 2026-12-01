@@ -1,0 +1,92 @@
+{
+ "name": "gemm_v3",
+ "id": "gemm_inner_axpby_i8_o32",
+ "description": "`gemm_v2` with the product on the inner-product array (`matmul/matmul_v4` by reuse: a `dot_v3` copied over M_u × N_u outputs, D217), then the axpby over C.",
+ "kernel": "gemm_types",
+ "params": {
+  "NI": 16,
+  "NJ": 24,
+  "NK": 32,
+  "W": 8,
+  "M_u": 8,
+  "N_u": 8,
+  "K_u": 8
+ },
+ "symbols": {
+  "NI": "NI",
+  "NJ": "NJ",
+  "NK": "NK"
+ },
+ "types": "i8",
+ "steps": [
+  {
+   "transform": "factor_out",
+   "params": {
+    "container": "alpha"
+   }
+  },
+  {
+   "transform": "lift",
+   "params": {
+    "kernel": "matmul",
+    "at": "tmp2_mult_map"
+   }
+  },
+  {
+   "transform": "apply_recipe",
+   "params": {
+    "block": "matmul",
+    "recipe": "matmul/matmul_v4",
+    "params": {
+     "M_u": "M_u",
+     "N_u": "N_u",
+     "K_u": "K_u"
+    }
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "mult_map_2",
+    "second": "add_map"
+   }
+  },
+  {
+   "transform": "bake_scalar",
+   "params": {
+    "container": "alpha",
+    "value": "csr"
+   }
+  },
+  {
+   "transform": "bake_scalar",
+   "params": {
+    "container": "beta",
+    "value": "csr"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "mult_map_2",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "mult_map_3",
+    "factor": "W"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "mult_map_3_s",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "axpby"
+   }
+  }
+ ]
+}

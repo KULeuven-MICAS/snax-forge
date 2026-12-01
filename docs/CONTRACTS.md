@@ -261,7 +261,7 @@ Each has an inverse, and each refuses with the fix named. The loop names follow 
 
 What `bind` checks:
 
-- Every map around the spatial map is `temporal`; the lanes param comes from the spatial bound.
+- The spatial maps just around the spatial map are copies of the unit (D217), any number of levels; every map further out is `temporal`, its firing loops; the lanes param comes from the spatial bound. A `link` or `fork_read` joins units copied alike.
 - The tasklet's code equals the BRM's `function.code` (section 3). A folding output without the spatial variable is one lane (D102); an input without it is a broadcast (D186), on a lane-wise datapath only (`SimdLanes`, `Mac`).
 - A carried fold (D192) needs a `seed` port at `seed` 1. A `Mac`'s `rows` R (D191) takes the innermost firing loops its output uses whose counts multiply to R; an input using none of them is held (D190).
 - A fused nest binds as one fold (`lane_fold`) or one code; a tasklet that needs `fuse_map` or `split_reduce` first is refused with that fix (D150).
@@ -448,7 +448,7 @@ A note is registered (`register_note(code, fn)`) and runs once the checks passed
 
 ### Memory plan
 
-`design/memory.py` (D86): a layout per container and memory it lives in, `base` (the byte address of index 0), `shape` and one byte stride per dimension (`lower/layout.py`). Word `i` is in bank `i % n_banks`. Three passes make it, each registered by name (`register_memory_pass(kind, name, fn)`):
+`design/memory.py` (D86): a layout per container and memory it lives in, `base` (the byte address of index 0), `shape` and one byte stride per dimension (`lower/layout.py`); a tiled one (D218) also `tile` (the tile's extent per dimension) and `tile_strides`, its `strides` then the bytes between tiles: element i is at base + Σ (i_d // tile_d) · strides_d + (i_d % tile_d) · tile_strides_d. Word `i` is in bank `i % n_banks`. Three passes make it, each registered by name (`register_memory_pass(kind, name, fn)`):
 
 | Pass | Decides | Default |
 |---|---|---|
@@ -457,6 +457,8 @@ A note is registered (`register_note(code, fn)`) and runs once the checks passed
 | `placement` | each L1 base (an L2 layout stays at 0: the program's link places its array) | `contiguous`: in graph order from L1's first byte, around the pins; a container in both memories on a wide beat, padded to whole beats (D105), the others on a word |
 
 - `padded_rows` (`--set memory.passes.layout=padded_rows`): as `contiguous`, but the last dimension's pitch of a container of two or more dimensions is rounded up to an odd number of words.
+- `tiled` (`--set memory.passes.layout=tiled`, D218): as `contiguous`, but a container that every node touching it takes as the same block of two or more dimensions a beat (an array's lanes and copies, D217) is stored in tiles of that block, row-major inside, the tiles row-major (GeMMX's layout), in L2 and L1 alike; a tile row of whole L1 words and a padded shape of whole tiles, else contiguous. data.h writes it tile by tile; the reference stays on the logical arrays.
+- `interleaved` (`--set memory.passes.layout=interleaved`, D219): as `tiled`, but the p tiled inputs a node reads together, their tiles whole DMA beats, get in L1 a slot of p times the largest tile (`strides` then step whole slots), when p slots fit a whole number of times in a row of banks, and placement puts input j's tiles in the gaps j tiles after the first's; L2 keeps them packed, and the DMA moves them as a 2-D copy, a tile a row.
 - `--set memory.<container>.l1.base=N` pins an L1 base; `--set memory.passes.<pass>=NAME` picks a pass. Passes read a `MemoryContext` (graph, platform, shapes, memory ranges, `accesses`).
 - A container read only through a slot lives in L2 (in L1 without an L2).
 - The design step writes `out/design/<name>/memory.json` (`passes`, `changes`, `layouts`), which `--memory` continues from.
@@ -624,7 +626,8 @@ A unit:
 | Key | Holds |
 |---|---|
 | `name`, `brm`, `datapath` | the bind's instance, its BRM, a catalogue datapath |
-| `ports` | per BRM port, in its order: `port` (the datapath's), `dir`, `dtype`, `lanes`; an outer output that a packer feeds also `d_out`, an outer input that a slicer feeds `d_in` (each absent at 1, D174 · D180); a broadcast input `broadcast` true (absent when false, D186): its lanes stay the unit's, its stream carries one; a held input `hold` true (absent when false, D190): read once a bank row; a carried seed `carry` true (D192): the unit's own output, 0 on its first CARRY jobs |
+| `copies` | a copied unit's copy levels, their counts outermost first (D217): the unit is that many datapaths firing in lockstep under the group's one control; absent without copies |
+| `ports` | per BRM port, in its order: `port` (the datapath's), `dir`, `dtype`, `lanes` (one copy's); an outer output that a packer feeds also `d_out`, an outer input that a slicer feeds `d_in` (each absent at 1, D174 · D180); a broadcast input `broadcast` true (absent when false, D186): its lanes stay the unit's, its stream carries one; a held input `hold` true (absent when false, D190): read once a bank row; a carried seed `carry` true (D192): the unit's own output, 0 on its first CARRY jobs; on a copied unit, `beat` `{copies, lane}` (D217): lane l of the copy with indices c_i (outermost first) is element l · `lane` + Σ c_i · `copies[i]` of the port's beat, its spatial bounds fastest first as its streamer's; a level the port shares (an input only), a broadcast and a lane of one have stride 0 |
 | `opType` | a SIMD or `Mac` unit's op type, NumPy's result type of its inputs or of the kernel's casts (D143 · D175) |
 | `params` | only what the ports do not give: `op`, a baked slot (relu's `k`), a `Mac`'s `accumulate` and `regOut` and its bank's `rows` (absent at 1, D191), `T` when fixed at design time (then no JOB_BEATS), `narrowMul` true on a `Mac` and a `SimdLanes` with a product (mul, axpby, an axpbypcz with a k) when the design point's `narrow_mul` is (D207; absent otherwise, the catalogue's default false) |
 | `scalars` | each slot read from a scalar and its type (axpy's `{"k1": "int32"}`), each an R/W CSR with its datapath `pin` |
@@ -700,7 +703,7 @@ dot 4's file, snax-gvsoc's fixture:
 
 ### Refused
 
-Each a `GenError`, before anything is written: the entry (`gen.tag`); a unit (`gen.binding`, `gen.datapath`, `gen.controller`, `gen.drain`, `gen.timing`, `gen.args`, `gen.op`, `gen.ports`, `gen.rate`, `gen.lanes`, `gen.dtype`, `gen.seed`, `gen.broadcast`); links and groups (`gen.link`, `gen.link_port`, `gen.outer`, `gen.group`, `gen.fork`, `gen.share`, `gen.halo`); and until lifted, a group whose links do not each go forward in unit order, one out of a unit at most, with an outer output on exactly the units no link leaves (`gen.chain`; chains, each a tree of links into its sink, D215) or a unit of span > 1 on an outer input (`gen.span`).
+Each a `GenError`, before anything is written: the entry (`gen.tag`); a unit (`gen.binding`, `gen.datapath`, `gen.controller`, `gen.drain`, `gen.timing`, `gen.args`, `gen.op`, `gen.ports`, `gen.rate`, `gen.lanes`, `gen.dtype`, `gen.seed`, `gen.broadcast`, `gen.beat`); links and groups (`gen.link`, `gen.link_port`, `gen.outer`, `gen.group`, `gen.fork`, `gen.share`, `gen.halo`); and until lifted, a group whose links do not each go forward in unit order, one out of a unit at most, with an outer output on exactly the units no link leaves (`gen.chain`; chains, each a tree of links into its sink, D215) or a unit of span > 1 on an outer input (`gen.span`).
 
 ### Types, groups and firings
 
@@ -1066,7 +1069,7 @@ $$E_j = \sum_c \sum_k n_{c,k}(j)\thinspace e_{c,k} = E_{dp}(j) + E_{ctrl}(j) + E
 |---|---|---|---|
 | $j$ | a window: from one snapshot to the next (section 12, "The energy run") | `run/snapshots.py` | — |
 | $n_{c,k}(j)$, $e_{c,k}$ | the count of transactions of kind k in component c in window j, and the price of one | below | —, pJ |
-| $f_u(j)$, $p_u(j)$ | unit u's firings and pushes (results given to its link or outer output) | the group's `snap` lines | — |
+| $f_u(j)$, $p_u(j)$ | unit u's firings and pushes (results given to its link or outer output); a copied unit's once, its copies firing together (its line's `copies`), priced at its copies' energy per fire (D217) | the group's `snap` lines | — |
 | $S_u$ | unit u's span: the cycles one firing reads lanes in place | the graph | — |
 | $e_{fire}$ | a block's energy per fire: its comb energy per change of its inputs plus its bits loading, $s\thinspace e_{comb} + n_{bits}\thinspace e_{load}$ (a `LinkBuffer` of depth D loads one entry, $n_{bits}/D$, D196; s as in \"The model\", D216) | `char.lookup` at its width pair (D176) | pJ |
 | $\ell$, $src(\ell)$ | a buffer link or a packed output's packer, and the unit whose pushes it loads | the group's links | — |

@@ -23,6 +23,7 @@ start (``sequential``); ``pipeline`` moves the stores past other accelerators' s
 
 from __future__ import annotations
 
+from dataclasses import replace
 from math import prod
 from typing import TYPE_CHECKING, Any
 
@@ -35,6 +36,7 @@ from snax_forge.design.streamers import (
     accelerated,
     accelerator_of,
     accelerators,
+    copy_loops,
     firing_loops,
     group_runs,
     halo_of,
@@ -64,36 +66,64 @@ class LowerError(ValueError):
 
 def memlet_values(
     m: Memlet, loops: list[Loop], layout: Layout, symbols: dict[str, int], what: str,
-    num_slc: int = 1,
+    num_slc: int = 1, copies: list[Loop] | None = None, itemsize: int = 1,
 ) -> tuple[dict[str, Any], list[int]]:  # fmt: skip
     """A streamer's values for memlet ``m`` over ``loops``, in words as streams.py's (the
     fastest spatial stride a channel's, ``num_slc`` elements on); and its spatial bounds, in
-    elements, fastest first."""
-    names = [lp.var for lp in loops]
+    elements, fastest first. With ``copies``, the unit's copy loops, the beat spans the copies
+    the memlet uses too, its dimensions by stride as ``port_shape`` orders them, a leading
+    1 when none is contiguous (``itemsize`` bytes)."""
+    copies = copies or []
+    names = [lp.var for lp in loops] + [lp.var for lp in copies]
     base = layout.base
     tstrides = [0] * len(loops)
     spatial: list[tuple[int, int]] = []
+    cdims: list[tuple[int, int]] = []  # (count, byte stride) of each copy the memlet uses
     for d, dim in enumerate(m.subset):
         parts = parse_dim(dim, what)
         try:
             const, co = expr.linear(parts[0], names)
         except expr.ExprError as e:
             raise LowerError(f"{what}: {dim!r} is not affine in {names}: {e}") from None
-        stride = layout.strides[d]
-        start = expr.evaluate(const, symbols) + sum(co[lp.var] * lp.begin for lp in loops)
-        base += start * stride
+        start = expr.evaluate(const, symbols) + sum(co[lp.var] * lp.begin
+                                                    for lp in [*loops, *copies])  # fmt: skip
+        # NB (D218): a tiled dimension moves whole tiles (a step of whole tiles) or inside one
+        part = layout.parts()[d]
+        t, outer, inner = part
+        base += (start // t) * outer + (start % t) * inner if layout.tile else start * inner
+        reach = start % t  # the furthest element inside the tile a beat or loop takes
         for i, lp in enumerate(loops):
-            tstrides[i] += co[lp.var] * lp.step * stride
+            st, r = _tiled_stride(co[lp.var] * lp.step, lp.count, part, bool(layout.tile))
+            tstrides[i] += st
+            reach += r
+        for lp in copies:
+            if co[lp.var]:
+                st, r = _tiled_stride(int(co[lp.var]) * lp.step, lp.count, part, bool(layout.tile))
+                cdims.append((lp.count, int(st)))
+                reach += r
         if len(parts) == 3:
             _, end_co = expr.linear(parts[1], names)
             if end_co != co:
                 raise LowerError(f"{what}: range {dim!r} changes length with {names}")
             length = expr.evaluate(expr.linear(f"({parts[1]}) - ({parts[0]})", names)[0], symbols)
-            spatial.append((len(range(0, length, parts[2])), parts[2] * stride))
+            lanes = len(range(0, length, parts[2]))
+            st, r = _tiled_stride(parts[2], lanes, part, bool(layout.tile))
+            spatial.append((lanes, st))
+            reach += r
+        if layout.tile and reach >= t:
+            raise LowerError(
+                f"{what}: {dim!r} runs across the tiles of {m.data}'s tiled layout (tile "
+                f"{list(layout.tile)}): a beat or a loop inside a tile must stay in it",
+            )
     temporal = list(zip([lp.count for lp in loops], tstrides, strict=True))[::-1]
     if not temporal:
         temporal = [(1, 0)]  # one beat
     fastest = spatial[::-1]
+    if cdims:  # a distributed port: lanes and copies by stride
+        fastest = sorted([d for d in [*spatial, *cdims] if d[0] > 1] or [(1, itemsize)],
+                         key=lambda d: abs(d[1]))  # fmt: skip
+        if abs(fastest[0][1]) != itemsize:
+            fastest = [(1, itemsize), *fastest]
     values = {
         "base": base,
         "temporal_bounds": [b for b, _ in temporal],
@@ -101,6 +131,19 @@ def memlet_values(
         "spatial_strides": in_words([s for _, s in fastest], num_slc),
     }
     return values, [b for b, _ in fastest]
+
+
+def _tiled_stride(delta: int, count: int, part: tuple[int, int, int],
+                  tiled: bool) -> tuple[int, int]:  # fmt: skip
+    """A step of ``delta`` elements along a dimension laid out as ``part`` (tile extent, stride
+    between tiles, inside one; ``Layout.parts``), taken ``count`` times: its byte stride and how
+    far inside the tile it reaches (0 for a step of whole tiles)."""
+    t, outer, inner = part
+    if not tiled or not delta:
+        return delta * inner, 0
+    if delta % t == 0:
+        return delta // t * outer, 0
+    return delta * inner, abs(delta) * (count - 1)
 
 
 def packed_values(values: dict[str, Any], d: int) -> dict[str, Any]:
@@ -466,6 +509,14 @@ class _Derivation:
         l1 = dma_side(over(self.layout(c, "l1"), padded), elem, self.beat)  # a tail's pads too
         l2 = {"symbol": c} | {k: v for k, v in dma_side(over(self.layout(c, "l2"), padded), elem,
                                                         self.beat).items() if k != "base"}  # fmt: skip
+        if len(l1["bounds"]) != len(l2["bounds"]):  # tiles with gaps on one side
+            two, one = (l1, l2) if len(l1["bounds"]) == 2 else (l2, l1)
+            n = two["bounds"][1]
+            one["bounds"], one["strides"] = [one["bounds"][0] // n, n], [self.beat,
+                                                                         self.beat * (one["bounds"][0] // n)]  # fmt: skip
+            if one["bounds"][0] != two["bounds"][0]:
+                raise LowerError(f"{task}: {c}'s tiles are {two['bounds'][0]} beats on one side "
+                                 f"and not on the other")  # fmt: skip
         src, dst = (l2, l1) if direction == "l2_to_l1" else (l1, l2)
         values = {"direction": direction, "src": src, "dst": dst}
         self.steps.append(Configure(task, "dma", "dma", values, after, self.mode))
@@ -554,6 +605,9 @@ class _Derivation:
         for c, lay in ((a, la), (b, lb)):
             if lay is None:
                 raise LowerError(f"{t.id}: container {c} has no L1 layout; the copy is L1 to L1")
+            if lay.tile:
+                raise LowerError(f"{t.id}: container {c} is tiled; the copy moves row-major "
+                                 "elements: give it the contiguous layout")  # fmt: skip
         dims = range(len(perm) - 1, -1, -1)  # innermost first
         bounds = [lb.shape[k] for k in dims]
         values = {
@@ -585,25 +639,30 @@ class _Derivation:
                 lay = self.layout(m.data, "l1")
                 if lay is None:
                     raise LowerError(f"{what}.{p}: container {m.data} has no L1 layout")
-                values, sb = memlet_values(
-                    m,
-                    port_loops(inst, p, m, loops, p in carried_ports(un)),
-                    lay,
-                    self.symbols,
-                    f"{what}.{p}",
-                    s.num_slc,
-                )
+                mine = port_loops(inst, p, m, loops, p in carried_ports(un))
+                cl = copy_loops(self.g, un)
+                size = np.dtype(s.dtype).itemsize
+                values, sb = memlet_values(m, mine, lay, self.symbols, f"{what}.{p}", s.num_slc,
+                                           cl, size)  # fmt: skip
                 if sb != list(s.spatial_bounds):
                     raise LowerError(
                         f"{what}.{p}: the memlet gives spatial bounds {sb}, streamer {s.name} has "
                         f"{list(s.spatial_bounds)}"
                     )
                 if not memlet_ordered(inst.brm):  # affine: the nest must give the same order
+                    one, osb = values, sb  # with copies, the first copy's against the nest
+                    flat = lay  # the order is the layout's to keep: judged row-major
+                    if lay.tile:
+                        flat = Layout.contiguous(lay.base, lay.shape, size)
+                    if cl or lay.tile:
+                        first = {**self.symbols, **{lp.var: lp.begin for lp in cl}}
+                        one, osb = memlet_values(m, mine, flat, first, f"{what}.{p}", s.num_slc)
                     try:
-                        want = streamer_values(inst, p, starts[u], lay, s, self.pf.l1)
+                        want = streamer_values(inst, p, starts[u], flat,
+                                               replace(s, spatial_bounds=tuple(osb)), self.pf.l1)  # fmt: skip
                     except StreamError as e:
                         raise LowerError(f"{what}.{p}: {e}") from None
-                    if not np.array_equal(addresses(values, sb), addresses(want, sb)):
+                    if not np.array_equal(addresses(one, osb), addresses(want, osb)):
                         raise LowerError(
                             f"{what}.{p}: the memlet gives {values}, the BRM's nest gives {want}: "
                             "they take the elements in different orders"

@@ -52,8 +52,8 @@ class Bundle(Config, JsonFile):
 def module_tree(acc: Description) -> dict[str, list[str]]:
     """The wrapper's modules and the submodules each holds: ``bundle.json``'s ``modules``
     (CONTRACTS, "Bundle"; a halo's ``<tag>_<name>_halo``); then the stream blocks the wrapper
-    holds, unit by unit, a sliced input's ``FifoSlicer`` and a packed output's ``FifoPacker``,
-    each module once."""
+    holds, unit by unit, a sliced input's ``FifoSlicer`` and a packed output's ``FifoPacker`` (a
+    copied unit's one a channel), each module once."""
     t = acc.tag
     tree = {
         f"{t}_csr": [f"{t}_peripherals"],
@@ -71,10 +71,14 @@ def module_tree(acc: Description) -> dict[str, list[str]]:
             ports = list(u.ports.values())
             for p in [*(p for p in ports if p.dir == "in"), *(p for p in ports if p.dir == "out")]:
                 w = f"{'u' if p.dtype.startswith('u') else 'i'}{p.dtype.lstrip('uint')}"
+                # a copied unit's: one a channel, a slice of 64 / (width * d) elements
+                part = 64 // int(p.dtype.lstrip("uint")) // max(p.d_in, p.d_out)
                 if p.d_in > 1:  # its out lanes, the stream's: one for a broadcast
-                    tree.setdefault(f"FifoSlicer_w1_{w}_n{p.stream_lanes}", [])
+                    tree.setdefault(
+                        f"FifoSlicer_w1_{w}_n{part if u.copies else p.stream_lanes}", []
+                    )
                 if p.d_out > 1:
-                    tree.setdefault(f"FifoPacker_n{p.lanes}_{w}_w1", [])
+                    tree.setdefault(f"FifoPacker_n{part if u.copies else p.lanes}_{w}_w1", [])
     return tree
 
 

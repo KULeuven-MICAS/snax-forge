@@ -14,7 +14,8 @@ keys: ``inputs.dtype``, ``outputs.dtype``, ``inputs.lanes``, ``inputs.count``, `
 link's (``LINK_RULES``): a buffer's ``link.depth``, a halo link's ``link.taps``, and their
 ends' ``link.lanes``, ``link.dtype``. ``vectors`` and ``write_fixture`` write
 the Chisel specs' ``vectors.json``: per outer port its data.h array (lane i of beat t is element
-t * lanes + i, modulo the array's size) and per task its CSR values and expected counter, from
+t * lanes + i, modulo the array's size; a copied unit's port its streamer's beats in order, each its
+channels' words' elements, from the task list's addresses) and per task its CSR values and expected counter, from
 the control unit's rule (``counter``) or, for a linked group, snax-gvsoc's group rule
 (``group_counter``; ``estimate.submodule`` without the submodule).
 """
@@ -33,13 +34,15 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from snax_forge import expr
 from snax_forge.brm import SEED
 from snax_forge.common import c_name, cwd_relative, repo_root, to_json
-from snax_forge.design.streamers import halo_held, instance_nodes, stream_lanes
+from snax_forge.design.streamers import halo_held, instance_nodes, stream_lanes, streamer_name
 from snax_forge.estimate.cycles import group_cycles
 from snax_forge.lower.c import bank_rows, job_values, job_writes
-from snax_forge.lower.derive import task_list
+from snax_forge.lower.derive import addresses, task_list
 
 from .accelerator import ACCELERATOR_JSON, Description, Group, Halo, Link, Unit, units
 from .blocks import GenError
@@ -422,6 +425,22 @@ def group_counter(group: Group, jobs: int | list[int], beats: Mapping[str, int],
     )
 
 
+def copied_beats(point: Any, streams: Mapping[str, Any], unit: str, port: str, container: str,
+                 values: list[int]) -> dict[str, Any]:  # fmt: skip
+    """A copied unit's port's beats as its streamer moves them: beat t its channels' words in
+    channel order, each word its elements from the low one, the elements read from ``values``,
+    the container's data.h array, at the addresses the task list's streamer visits (its L1 layout
+    is data.h's); ``lanes`` the elements a beat, ``beats`` its beats."""
+    s = point.streamers[streamer_name(unit, port)]
+    words = [-(-b // s.num_slc) if k == 0 else b for k, b in enumerate(s.spatial_bounds)]
+    at = addresses(streams[s.name], words)
+    lay = point.memory.layouts[container]["l1"]
+    size = 64 // s.num_slc // 8
+    index = ((at[:, :, None] - lay.base) // size + np.arange(s.num_slc)).reshape(len(at), -1)
+    return {"lanes": int(index.shape[1]), "beats": int(index.shape[0]),
+            "values": [values[i] for i in index.flatten().tolist()]}  # fmt: skip
+
+
 def vectors(design_point: str | Path, root: str | Path | None = None) -> dict:
     """``vectors.json``: the data and tasks the Chisel specs drive the wrapper with; see the
     module doc."""
@@ -434,6 +453,8 @@ def vectors(design_point: str | Path, root: str | Path | None = None) -> dict:
     (group,) = acc.groups
     linked = len(group.units) > 1
     data = {a.name: a for a in arrays(point)}
+    streams = {s.component: s.values for s in task_list(point).steps
+               if getattr(s, "type", None) == "streamer"}  # fmt: skip
     ports = []
     for end in [*acc.readers, *acc.outputs]:  # a fork's by its reader's port
         name, port = end.split(".", 1)
@@ -449,6 +470,16 @@ def vectors(design_point: str | Path, root: str | Path | None = None) -> dict:
             held = next(u for u in group.units if u.name == name).ports[port].hold
             per_row = p.direction == "out" or p.name == SEED
             beats = beats * rows if per_row else beats // rows if held else beats
+        unit = next(u for u in group.units if u.name == name)
+        if unit.copies:  # NB (D217): the streamer's beats, by its addresses
+            ports.append(
+                {
+                    "port": p.name,
+                    "array": array,
+                    **copied_beats(point, streams, name, p.name, c, data[array].values),
+                }
+            )
+            continue
         ports.append({"port": p.name, "array": array,
                       "lanes": stream_lanes(point.graph, node, inst, p.name),
                       "beats": beats, "values": list(data[array].values)})  # fmt: skip

@@ -100,6 +100,11 @@ class ShellPorts(val readers: Seq[Int], val writers: Seq[Int], val groups: Seq[S
   * from the control unit, so a slicer pops on the fill's and the steady loads, never in the flush; the datapath cuts
   * the beat into the taps (`<tag>_datapath`), its `load` and `zero` from the control unit.
   *
+  * A copied unit takes and gives the whole beat its ports' beat maps route (`<tag>_datapath`'s `Copies`): its port is
+  * the beat's elements, at least one 64-bit word; a sliced or packed one a channel a slice of 64 / (width · d)
+  * elements, one `FifoSlicer` or `FifoPacker` per channel (`<unit>_<port>_slicer_<ch>`, `_packer_<ch>`), all popping or
+  * pushing together; a broadcast is its beat map's (no `_bcast` wires), and a held input keeps the whole beat.
+  *
   * Clock `clk_i`, reset `rst_ni` active low and asynchronous, as snax_cluster's (`RequireAsyncReset` in ReqRspManager).
   */
 class ShellWrapper(spec: AcceleratorSpec) extends RawModule {
@@ -108,10 +113,24 @@ class ShellWrapper(spec: AcceleratorSpec) extends RawModule {
   val clk_i  = IO(Input(Clock()))
   val rst_ni = IO(Input(Bool()))
 
-  /** A port's data width: its stream's lanes (one for a broadcast) at its dtype's width, at least one 64-bit word. */
+  /** A port's data width: its stream's lanes (one for a broadcast) at its dtype's width, at least one 64-bit word; a
+    * copied unit's its beat's elements, or its channels' words when sliced or packed.
+    */
   private def width(unit: String, brm: String): Int = {
-    val p = spec.unit(unit).port(brm)
-    math.max(64, p.streamLanes * snax.forge.IntType(p.dtype).width)
+    val u = spec.unit(unit)
+    val p = u.port(brm)
+    val w = snax.forge.IntType(p.dtype).width
+    if (u.copies.isEmpty) math.max(64, p.streamLanes * w)
+    else if (p.dIn > 1 || p.dOut > 1) channels(u, p) * 64
+    else math.max(64, p.elements(u.copies) * w)
+  }
+
+  /** A copied unit's sliced or packed port: a slice of 64 / (width · d) elements a channel. */
+  private def slice(p: AcceleratorSpec.PortSpec): Int = 64 / (snax.forge.IntType(p.dtype).width * (p.dIn max p.dOut))
+  private def channels(u: AcceleratorSpec.UnitSpec, p: AcceleratorSpec.PortSpec): Int = {
+    val n = p.elements(u.copies)
+    require(n % slice(p) == 0, s"${u.name}: a beat of $n elements is not whole slices of ${slice(p)}")
+    n / slice(p)
   }
 
   /** The sets, or one holding every port and group for a spec read without them. */
@@ -239,20 +258,21 @@ class ShellWrapper(spec: AcceleratorSpec) extends RawModule {
         val e = c.units(k)
         // The stream's lanes into the unit's port brm: a held lane (taken when `take`) or a carried seed first
         // (below), then as they are, or a broadcast's one lane to every lane
-        def feed(brm: String, x: Data, take: => Bool): Unit = {
+        def feed(brm: String, x: Data, take: => Bool):                                         Unit               = {
           val p = u.port(brm)
           if (p.hold) { // NB (D190): the lane taken on a row's first firing, kept for the row's others
             val w    = snax.forge.IntType(p.dtype).width
             val t    = take
-            val lane = x.asUInt(w - 1, 0)
-            into(brm, Mux(t, lane, RegEnable(lane, 0.U(w.W), t).suggestName(s"${u.name}_${brm}_hold")))
+            val lane = if (u.copies.isEmpty) x.asUInt(w - 1, 0) else x.asUInt // a copied unit's whole beat
+            val bits = lane.getWidth
+            into(brm, Mux(t, lane, RegEnable(lane, 0.U(bits.W), t).suggestName(s"${u.name}_${brm}_hold")))
           } else if (p.carry) // NB (D192): 0 in the seed's place until the unit's CARRY-th job
             into(brm, (x.asUInt & Fill(x.getWidth, e.useSeed.get)).asTypeOf(x))
           else into(brm, x)
         }
-        def into(brm: String, x: Data):                Unit = {
+        def into(brm: String, x: Data):                                                        Unit               = {
           val p = u.port(brm)
-          if (!p.broadcast) d(brm) := x.asTypeOf(d(brm))
+          if (!p.broadcast || u.copies.nonEmpty) d(brm) := x.asTypeOf(d(brm)) // a copied one: its beat map's
           else { // NB (D186): wires only, lane 0 of the stream (its one lane) on all the unit's lanes
             val bcast = Wire(chiselTypeOf(d(brm))).suggestName(s"${u.name}_${brm}_bcast")
             val lanes = bcast match {
@@ -264,6 +284,27 @@ class ShellWrapper(spec: AcceleratorSpec) extends RawModule {
             d(brm) := dontTouch(bcast) // kept by name in the SV, as the slicer and packer are
           }
         }
+        // NB (D217): a copied unit's sliced input, a slicer per channel, all taking and popping together; its pops'
+        // slices side by side, channel 0 lowest; `ready`, every slicer's out.ready, set by the caller
+        def channelSlicers(brm: String, data: UInt, valid: Bool, readyIn: Bool, name: String): (UInt, Bool, Bool) = {
+          val p       = u.port(brm)
+          val n       = channels(u, p)
+          val slicers = Seq.tabulate(n) { ch =>
+            Module(new FifoSlicer(1, p.dtype, slice(p))).suggestName(s"${name}_slicer_$ch")
+          }
+          require(slicers.head.r == p.dIn, s"${u.name}.$brm: d_in ${p.dIn}, its slicers' r ${slicers.head.r}")
+          val words   = data.asTypeOf(Vec(n, UInt(64.W)))
+          val ready   = Wire(Bool())
+          for ((x, ch) <- slicers.zipWithIndex) {
+            x.io.in.bits   := VecInit(Seq(words(ch)))
+            x.io.in.valid  := valid
+            x.io.out.ready := ready
+            x.io.enable    := c.busy
+            x.io.clear     := c.start.fire
+          }
+          readyIn := slicers.head.io.in.ready
+          (VecInit(slicers.map(_.io.out.bits.asUInt)).asUInt, slicers.head.io.out.valid, ready)
+        }
         for ((j, brm) <- spec.ins(u.name)) {
           val p = u.port(brm)
           require(!p.hold || (p.broadcast && !forks(j)), s"${u.name}.$brm: a held input is a broadcast one, not forked")
@@ -273,7 +314,11 @@ class ShellWrapper(spec: AcceleratorSpec) extends RawModule {
             val (bits, v, r, readies) = shared.getOrElseUpdate(
               j,
               if (p.dIn == 1) (data, valid, ready, Seq.empty)
-              else { // one slicer for the fork, named after its reader's port
+              else if (u.copies.nonEmpty) {
+                val (ru, rp)    = spec.inputs(j)
+                val (b, v, out) = channelSlicers(brm, data, valid, ready, s"${ru}_${rp}")
+                (b, v, out, Seq.empty)
+              } else { // one slicer for the fork, named after its reader's port
                 val (ru, rp) = spec.inputs(j)
                 val slicer   = Module(new FifoSlicer(1, p.dtype, p.streamLanes)).suggestName(s"${ru}_${rp}_slicer")
                 require(slicer.r == p.dIn, s"${u.name}.$brm: d_in ${p.dIn}, its slicer's r ${slicer.r}")
@@ -293,6 +338,12 @@ class ShellWrapper(spec: AcceleratorSpec) extends RawModule {
             feedIn(data)
             c.in(at).valid := valid
             ready          := c.in(at).ready
+          } else if (u.copies.nonEmpty) {
+            val (data, valid, ready) = inPort(j)
+            val (bits, v, out)       = channelSlicers(brm, data, valid, ready, s"${u.name}_${brm}")
+            feedIn(bits)
+            c.in(at).valid := v
+            out            := c.in(at).ready
           } else { // sliced: the slicer between the reader and the unit, after a shared set's mux
             val (data, valid, ready) = inPort(j)
             val slicer = Module(new FifoSlicer(1, p.dtype, p.streamLanes)).suggestName(s"${u.name}_${brm}_slicer")
@@ -320,6 +371,23 @@ class ShellWrapper(spec: AcceleratorSpec) extends RawModule {
             data    := d(brm).asUInt
             valid   := o.valid
             o.ready := ready
+          } else if (u.copies.nonEmpty) { // NB (D217): a packer per channel, all pushing and sending together
+            val n       = channels(u, p)
+            val packers = Seq.tabulate(n) { ch =>
+              Module(new FifoPacker(slice(p), p.dtype, 1)).suggestName(s"${u.name}_${brm}_packer_$ch")
+            }
+            require(packers.head.r == p.dOut, s"${u.name}.$brm: d_out ${p.dOut}, its packers' r ${packers.head.r}")
+            val slices  = d(brm).asUInt.asTypeOf(Vec(n, UInt((slice(p) * snax.forge.IntType(p.dtype).width).W)))
+            for ((x, ch) <- packers.zipWithIndex) {
+              x.io.in.valid  := o.valid
+              x.io.in.bits   := slices(ch).asTypeOf(x.io.in.bits)
+              x.io.out.ready := ready
+              x.io.clear     := c.start.fire
+              x.io.last      := c.lastOf(desc.outputs.indexOf(k))
+            }
+            o.ready := packers.head.io.in.ready
+            data  := VecInit(packers.map(_.io.out.bits.asUInt)).asUInt
+            valid := packers.head.io.out.valid
           } else { // packed: the packer between the port and its writer, before a shared set's mux
             val packer = Module(new FifoPacker(p.lanes, p.dtype, 1)).suggestName(s"${u.name}_${brm}_packer")
             require(packer.r == p.dOut, s"${u.name}.$brm: d_out ${p.dOut}, its packer's r ${packer.r}")

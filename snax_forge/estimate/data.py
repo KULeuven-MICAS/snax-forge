@@ -22,6 +22,7 @@ import numpy as np
 
 from snax_forge import expr
 from snax_forge.design.streamers import (
+    copy_loops,
     firing_loops,
     halo_of,
     instance_of,
@@ -29,6 +30,8 @@ from snax_forge.design.streamers import (
     no_streamer,
     per_word,
     port_loops,
+    port_shape,
+    port_words,
     slices_per_word,
     stream_lanes,
     unplaced,
@@ -117,7 +120,13 @@ def outer_ports(graph: Graph) -> list[tuple[Node, str, PortData]]:
             mine = port_loops(inst, p.name, m, loops, p.name in carried_ports(n))
             counts = [lp.count for lp in mine]
             lanes = stream_lanes(graph, n, inst, p.name)  # one for a broadcast
-            d = per_word(graph.containers[m.data].dtype, lanes, WORD_BITS)
+            dtype = graph.containers[m.data].dtype
+            d = per_word(dtype, lanes, WORD_BITS)
+            num_ch = _num_ch(graph, m.data, lanes)
+            if copy_loops(graph, n):  # a beat over the copies, by memory stride
+                shape = port_shape(graph, n, p.name, [lanes])
+                d_out, d_in, num_ch = port_words(dtype, shape, p.name in n.outputs, WORD_BITS)
+                d = max(d_out, d_in)
             if halo_of(graph, f"{n.attrs['instance']}.{p.name}") is not None:  # one loop of beats
                 beats = -(-prod(counts) // d)
             else:
@@ -127,7 +136,7 @@ def outer_ports(graph: Graph) -> list[tuple[Node, str, PortData]]:
                         counts[k] = -(-counts[k] // d)
                 beats = prod(counts)
             out.append((n, p.name, PortData(m.data, [(lp.var, lp.count) for lp in mine],
-                                            beats, _num_ch(graph, m.data, lanes))))  # fmt: skip
+                                            beats, num_ch)))  # fmt: skip
     return out
 
 
