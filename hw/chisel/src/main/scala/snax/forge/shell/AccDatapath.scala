@@ -7,6 +7,9 @@ import chisel3.util.MixedVec
 
 import snax.forge.Datapaths
 
+/** A block's IO, held where a constructor takes it: a `Data` parameter of a `Record` would be cloned with it. */
+final case class Ports(io: Record)
+
 /** One catalogue datapath (`Datapaths`) as its own module, named after its unit or link: `<tag>_<unit>`, `<tag>_<link>`
   * (the module tree of CONTRACTS, "Bundle"). Its IO is the datapath's: the catalogue's live ports and pins.
   */
@@ -32,6 +35,11 @@ class Block(name: String, d: Datapaths.Datapath, p: Map[String, ujson.Value]) ex
   * beat, from the wrapper (its reader's or slicer's) or its link (the producer's output, or its buffer's), zeros while
   * `zero` (the flush), and its taps go to the unit's tap ports in order; `load` and `zero` from the group's control
   * unit (`io.halos`, in the file's order).
+  *
+  * A copied unit (D217, its `copies`) is a `Copies` module `<tag>_<unit>`, a datapath per copy on the same pins, its
+  * ports the beats the group sees, routed by each port's beat map (copy-major on a link); a link between copied units
+  * is a `Copies` of `LinkBuffer`s, one a copy, copy c to copy c; a fork link into one holds the reader's beat as it
+  * comes.
   */
 class AccDatapath(spec: AcceleratorSpec) extends Module {
   override def desiredName: String = s"${spec.tag}_datapath"
@@ -39,34 +47,62 @@ class AccDatapath(spec: AcceleratorSpec) extends Module {
   // Each block made group by group, its units then its buffers (the module tree of CONTRACTS, "Bundle"), the
   // instances named as when the units and the buffers were made in two passes (`blocks_<k>_4`, `bufs_<i>_4`), so the
   // SV of a design whose two orders agree stays as it was; `blocks` in unit order, `bufs` in link order
-  private val made: Map[String, (Datapaths.Datapath, Map[String, ujson.Value], Block)] = {
+  private val made: Map[String, (Datapaths.Datapath, Map[String, ujson.Value], Ports)] = {
     var (k, i) = (0, 0)
     spec.groups.flatMap { g =>
+      val linkedIn  = g.links.map(_.to).toSet
+      val linkedOut = g.links.map(_.from).toSet
       g.units.map { u =>
         val d = Datapaths(u.datapath)
         val p = d.fill(u)
-        val b = Module(new Block(s"${spec.tag}_${u.name}", d, p)).suggestName(s"blocks_${k}_4")
+        val b =
+          if (u.copies.isEmpty)
+            Ports(Module(new Block(s"${spec.tag}_${u.name}", d, p)).suggestName(s"blocks_${k}_4").io)
+          else { // NB (D217): a port's map is its beat map's, copy-major on a link (a held one's one lane)
+            val maps = u.ports.map { case (brm, x) =>
+              val end = u.name -> brm
+              x.port -> (if (linkedIn(end) || linkedOut(end))
+                           Copies.copyMajor(u.nbCopies, x.lanes, if (x.hold) 1 else x.lanes, x.hold)
+                         else x.positions(u.copies))
+            }.toMap
+            Ports(Module(new Copies(s"${spec.tag}_${u.name}", d, p, u.nbCopies, maps)).suggestName(s"blocks_${k}_4").io)
+          }
         k += 1
         u.name -> (d, p, b)
       } ++ g.links.filter(_.depth > 0).map { l =>
         val d    = Datapaths("LinkBuffer")
-        val from = spec.unit(l.from._1).port(l.from._2)
+        val src  = spec.unit(l.from._1)
+        val from = src.port(l.from._2)
         val p    = d.fillLink(l.depth, from.lanes, from.dtype)
-        val b    = Module(new Block(s"${spec.tag}_${l.name}", d, p)).suggestName(s"bufs_${i}_4")
+        val name = s"${spec.tag}_${l.name}"
+        val b    =
+          if (src.copies.isEmpty) Ports(Module(new Block(name, d, p)).suggestName(s"bufs_${i}_4").io)
+          else { // a buffer per copy, copy-major on both sides
+            val side = Copies.copyMajor(src.nbCopies, from.lanes, from.lanes)
+            Ports(
+              Module(new Copies(name, d, p, src.nbCopies, Map("in" -> side, "out" -> side)))
+                .suggestName(s"bufs_${i}_4")
+                .io
+            )
+          }
         i += 1
         l.name -> (d, p, b)
       } ++ g.forkLinks.map { f =>
         val d  = Datapaths("LinkBuffer")
-        val to = spec.unit(f.to._1).port(f.to._2)
-        val p  = d.fillLink(f.depth, to.streamLanes, to.dtype)
-        val b  = Module(new Block(s"${spec.tag}_${f.name}", d, p)).suggestName(s"bufs_${i}_4")
+        val u  = spec.unit(f.to._1)
+        val to = u.port(f.to._2)
+        val p  = d.fillLink(f.depth, to.elements(u.copies), to.dtype) // a copied fork's: the reader's beat
+        val b  = Ports(Module(new Block(s"${spec.tag}_${f.name}", d, p)).suggestName(s"bufs_${i}_4").io)
         i += 1
         f.name -> (d, p, b)
       } ++ g.halos.map { h =>
         val d     = Datapaths("HaloLink")
         val first = spec.unit(h.taps.head._1).port(h.taps.head._2)
         val p     = d.fillLink(0, first.lanes, first.dtype, h.taps.size)
-        val b = Module(new Block(s"${spec.tag}_${h.name}_halo", d, p)).suggestName(s"halos_${spec.halos.indexOf(h)}_4")
+        val b     =
+          Ports(
+            Module(new Block(s"${spec.tag}_${h.name}_halo", d, p)).suggestName(s"halos_${spec.halos.indexOf(h)}_4").io
+          )
         s"halo:${h.name}" -> (d, p, b)
       }
     }.toMap
@@ -90,7 +126,7 @@ class AccDatapath(spec: AcceleratorSpec) extends Module {
   } yield l
 
   /** One unit's side: its outer ports' data, by BRM port, and its live pins. */
-  class UnitIo(u: AcceleratorSpec.UnitSpec, d: Datapaths.Datapath, p: Map[String, ujson.Value], b: Block)
+  class UnitIo(u: AcceleratorSpec.UnitSpec, d: Datapaths.Datapath, p: Map[String, ujson.Value], b: Ports)
       extends Record {
     private val dirs  = d.ports.map(x => x.name -> x.dir).toMap
     private val outer = spec.ins(u.name).map(_._2) ++ spec.outs(u.name).map(_._2) ++
@@ -105,7 +141,7 @@ class AccDatapath(spec: AcceleratorSpec) extends Module {
   }
 
   /** One buffer's side: its pins. */
-  class BufferIo(d: Datapaths.Datapath, p: Map[String, ujson.Value], b: Block) extends Record {
+  class BufferIo(d: Datapaths.Datapath, p: Map[String, ujson.Value], b: Ports) extends Record {
     val elements = SeqMap.from(d.livePins(p).map(n => n.name -> Input(chiselTypeOf(b.io.elements(n.name)))))
     def apply(name: String): Data = elements(name)
   }
