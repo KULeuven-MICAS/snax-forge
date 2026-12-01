@@ -27,6 +27,8 @@ An id is the kernel, then words in this order, each from the lists below; a word
 | | `dotser` | multiply and a serial fold of one lane, the products through L1 |
 | | `col` | the column form: one `Mac` with its lanes on the output, the input broadcast (D186) |
 | | `colbank` | the column form rows outer: the `Mac`'s sums of a strip of R·W outputs in a bank of R rows (D191), the broadcast read once a row and held (D190) |
+| | `outer` | the outer-product array: the `colbank` form copied over M_u rows of the output, its matrix read once for all copies (D217) |
+| | `inner` | the inner-product array: a `dot3` copied over M_u × N_u outputs, each input read once for the copies that share it (D217) |
 | How x is added (q += A p), the sum carried or the halves combined, after the form | (none) | q = A p |
 | | `add` | a separate `vadd` reading q through L1 |
 | | `chain` | the `vadd` linked into the same group |
@@ -122,6 +124,8 @@ The one-unit kernels take a word for their fold or scalar instead of a form: `tr
 | `matmul_v1_1` | matmul | `matmul_dot3` | `matmul_v1` by reuse: `dot/dot_v3` applied to each output, the four loops outside it its jobs. |
 | `matmul_v1_2` | matmul | `matmul_dot3_i8_o32_dmaT` | `matmul_v1` at int8 in, int32 out (`types` i8): the DMA copies B into `B_T` (`data_transpose`, D182) so each dot reads a row of it, its lanes along K. |
 | `matmul_v2` | matmul | `matmul_colbank_i8_o32` | The column form on each row of C: one `Mac` with its W lanes on C's columns, B read along its rows, C's row in strips of R·W kept in the `Mac`'s bank of R rows (D191), A[i, k] read once a bank row and held (D190). N a multiple of R·W. |
+| `matmul_v3` | matmul | `matmul_outer_i8_o32` | The outer-product array: `matmul_v2`'s bank `Mac` copied over M_u rows of C (`split_map` on the row loop, its spatial part moved inside the firing loops, D217). Each copy takes its own A[i, k], broadcast to its W lanes and held for a bank row; B's row strip is read once for all copies; C in M_u row strips. M_u · W multiply-adds a cycle. |
+| `matmul_v4` | matmul | `matmul_inner_i8_o32` | The inner-product array, GeMMX's shape: a `dot_v3` copied over M_u × N_u outputs (`split_map` on the row and column loops, their spatial parts moved inside the firing loops, D217), K in strips of K_u lanes. A's row strip is read once for the N_u copies along it, B's column strip once for the M_u copies down it; C in M_u × N_u blocks. M_u · N_u · K_u multiply-adds a cycle. |
 | `matvec_acc_v1` | matvec | `matvec_acc_dot1seed_enc` | `matvec_v1` with the fold starting from q (`fuse_seed`, D163), so no separate add: `mul` and `sum` encapsulated, the products through L1. |
 | `matvec_acc_v2` | matvec | `matvec_acc_dotserseed_enc` | `matvec_acc_v1` with a serial fold of one lane in place of the tree. |
 | `matvec_acc_v3` | matvec | `matvec_acc_dot2seed` | A seeded `dot_v2` on each row: `mul → link → sum` in one group, the fold starting from q[i]. mvt's half 1 in `mvt_v4` and `mvt_v5`. |
