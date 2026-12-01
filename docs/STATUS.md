@@ -234,7 +234,7 @@ Dates: 20 Nov, track A's target (fine if it slips); 27 Nov, the softmax gate (so
 
 ## Open Items
 
-Questions not decided yet. Numbers are never reused; a closed item is removed, and where it closed is in git history. Next free number: 194.
+Questions not decided yet. Numbers are never reused; a closed item is removed, and where it closed is in git history. Next free number: 195.
 
 1. BRM dataflow notation: `affine` and `stream` (D70), frozen in M6.
 2. What automated search reads and how a sweep is configured (DSE1, M8).
@@ -342,6 +342,7 @@ Questions not decided yet. Numbers are never reused; a closed item is removed, a
 191. A wire from a fold carries every partial sum, so a unit behind it switches T times a result (D216); a buffer of depth 1 holds the result for a cycle a job. Gating the wire by its valid in the emitted RTL (an AND a bit) would hold it at no cycle; it changes the RTL, so it needs a decision and the quick set on vsim.
 192. The lane-strided layout for a stencil along the row: lane l owns a segment of each row and word k holds pixel k of every segment, plus halo words a row, so a pixel's right neighbours sit in the same lane of the next words and three aligned streams do the row blur with no link. It costs 12.5 % more L1 at 128 × 128 (25 % at 64 × 64), and the image arrives and leaves in that layout, so it needs a kernel of its own (as a weight layout does, D208). E2E1 places the halo link (D206) instead; kept for later.
 193. The image pipeline's gray groups differ by one cycle beyond their fill on vsim (E2E1 C4b): I1's gray at W = 32 runs 512 against SNAX-GVSoC's 516, and I2's gray-and-row-blur group 2054 against 2050 at W = 8 and 518 against 514 at W = 32, each 4 against a fill of 3; the threshold's and the blurs' counters are equal or within their fill. At most 0.2 %, NEAR. Suspects as item 183's: the DMA's timing beside a running group (open item 67) and the streamers' head start (open item 65); the gray group reads three streams at once.
+194. Leakage in §C's energy: at the cost tables' 10 ns clock (D201) a run's leakage over its window is 0.8–2× its dynamic energy on `paper/limits.json` (mvt at int64), so the total follows the cycles: padded rows and the pipelined schedule come out cheaper, W past 8–16 and 64 banks dearer. Scaled to 2 ns (500 MHz) it is 17–39 % of the dynamic energy and the same trends hold, weaker. Whether the paper's energy should count leakage, and at which clock, needs the cluster synthesized at a faster clock (its leakage, and whether it closes timing), then perhaps a new decision beside D201; until then §C's figures stay dynamic. At snax-forge-experiments' 10 ns (X2, where `fmax_mhz` is a lower bound) every cluster netlist reaches only 119–123 MHz, its critical path in the Snitch core (`pc_q` to `instret_q`, reg2reg, 8.0–8.3 ns), while the accelerators alone reach 143–670 MHz (median 210), the crossbars 284–839 and the streamers 227–508; a sweep of the clock target on one cluster finds where it closes.
 
 ## Sync Reminders
 
