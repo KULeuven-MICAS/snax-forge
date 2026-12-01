@@ -1,6 +1,6 @@
 {
   "name": "gemm",
-  "about": "matmul's and gemm's forms at int8 in, int32 out, 64 x 64 x 64: the 1-D forms, the outer array and the inner array at 128, 256 and 512 multiply-adds a cycle, row-major, padded and tiled (W is the multiply-adds a cycle)",
+  "about": "matmul's and gemm's forms at int8 in, int32 out, 64 x 64 x 64: the 1-D forms, the outer array and the inner array at 128, 256 and 512 multiply-adds a cycle, row-major, padded, tiled and interleaved (W is the multiply-adds a cycle)",
   "platform": "platforms/snax_forge.json",
   "sets": ["design.data=full"],
   "points": [
@@ -14,9 +14,11 @@
     {"id": "matmul_inner_512", "kernel": "matmul", "branch": "inner array", "label": "8 x 8 dots of 8", "layout": "contiguous", "W": 512, "recipe": "recipes/matmul/matmul_v4.json", "sets": ["M=64", "N=64", "K=64", "M_u=8", "N_u=8", "K_u=8"]},
     {"id": "matmul_inner_512_tiled", "kernel": "matmul", "branch": "inner array", "label": "8 x 8 dots of 8", "layout": "tiled", "W": 512, "recipe": "recipes/matmul/matmul_v4.json", "sets": ["M=64", "N=64", "K=64", "M_u=8", "N_u=8", "K_u=8", "memory.passes.layout=tiled"]},
     {"id": "matmul_inner_512_padded", "kernel": "matmul", "branch": "inner array", "label": "8 x 8 dots of 8", "layout": "padded_rows", "W": 512, "recipe": "recipes/matmul/matmul_v4.json", "sets": ["M=64", "N=64", "K=64", "M_u=8", "N_u=8", "K_u=8", "memory.passes.layout=padded_rows"]},
+    {"id": "matmul_inner_512_interleaved", "kernel": "matmul", "branch": "inner array", "label": "8 x 8 dots of 8", "layout": "interleaved", "W": 512, "recipe": "recipes/matmul/matmul_v4.json", "sets": ["M=64", "N=64", "K=64", "M_u=8", "N_u=8", "K_u=8", "memory.passes.layout=interleaved"]},
     {"id": "gemm_as_written", "kernel": "gemm", "branch": "as written", "label": "alpha A and beta C as units, the product the column form", "layout": "contiguous", "W": 8, "recipe": "recipes/gemm/gemm_v1.json", "sets": ["NI=64", "NJ=64", "NK=64", "R=4"]},
     {"id": "gemm_factored", "kernel": "gemm", "branch": "factored", "label": "factor_out alpha, the column form, one axpby", "layout": "contiguous", "W": 8, "recipe": "recipes/gemm/gemm_v2.json", "sets": ["NI=64", "NJ=64", "NK=64", "R=4"]},
     {"id": "gemm_inner", "kernel": "gemm", "branch": "inner array", "label": "the product on 8 x 8 dots of 8, one axpby", "layout": "contiguous", "W": 512, "recipe": "recipes/gemm/gemm_v3.json", "sets": ["NI=64", "NJ=64", "NK=64", "M_u=8", "N_u=8", "K_u=8"]},
-    {"id": "gemm_inner_tiled", "kernel": "gemm", "branch": "inner array", "label": "the product on 8 x 8 dots of 8, one axpby", "layout": "tiled", "W": 512, "recipe": "recipes/gemm/gemm_v3.json", "sets": ["NI=64", "NJ=64", "NK=64", "M_u=8", "N_u=8", "K_u=8", "memory.passes.layout=tiled"]}
+    {"id": "gemm_inner_tiled", "kernel": "gemm", "branch": "inner array", "label": "the product on 8 x 8 dots of 8, one axpby", "layout": "tiled", "W": 512, "recipe": "recipes/gemm/gemm_v3.json", "sets": ["NI=64", "NJ=64", "NK=64", "M_u=8", "N_u=8", "K_u=8", "memory.passes.layout=tiled"]},
+    {"id": "gemm_inner_interleaved", "kernel": "gemm", "branch": "inner array", "label": "the product on 8 x 8 dots of 8, one axpby", "layout": "interleaved", "W": 512, "recipe": "recipes/gemm/gemm_v3.json", "sets": ["NI=64", "NJ=64", "NK=64", "M_u=8", "N_u=8", "K_u=8", "memory.passes.layout=interleaved"]}
   ]
 }

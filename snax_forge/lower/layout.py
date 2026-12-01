@@ -64,23 +64,49 @@ class Layout(Config):
 
     @classmethod
     def tiled(cls, base: int, shape: tuple[int, ...], tile: tuple[int, ...],
-              elem_bytes: int = 8) -> Layout:  # fmt: skip
+              elem_bytes: int = 8, slot: int | None = None) -> Layout:  # fmt: skip
         """Tiles of ``tile`` elements, row-major inside, the tiles row-major over the grid
-        ``shape / tile`` (each extent a multiple of its tile's), no padding: GeMMX's layout."""
+        ``shape / tile`` (each extent a multiple of its tile's), one every ``slot`` bytes
+        (default the tile's own bytes, no gap): GeMMX's layout; with a larger slot, the gaps
+        another operand's tiles can fill."""
         if any(e % t for e, t in zip(shape, tile, strict=True)):
             raise LayoutError(f"shape {list(shape)} is not whole tiles of {list(tile)}")
         inner = cls.contiguous(0, tuple(tile), elem_bytes).strides
         size = int(np.prod(tile)) * elem_bytes
+        if slot is not None and slot < size:
+            raise LayoutError(f"a slot of {slot} bytes is smaller than a {size}-byte tile")
         grid = tuple(e // t for e, t in zip(shape, tile, strict=True))
-        outer = cls.contiguous(0, grid, size).strides
+        outer = cls.contiguous(0, grid, slot or size).strides
         return cls(base, tuple(shape), outer, tuple(tile), inner)
+
+    def tile_slot(self, elem_bytes: int) -> tuple[int, int, int] | None:
+        """A tiled layout as ``tiled`` lays it out, gaps or not: (tile bytes, slot bytes, tile
+        count); None for any other layout. A slot larger than the tile leaves a gap after
+        each tile."""
+        if not self.tile or any(e % t for e, t in zip(self.shape, self.tile, strict=True)):
+            return None
+        size = int(np.prod(self.tile)) * elem_bytes
+        grid = [e // t for e, t in zip(self.shape, self.tile, strict=True)]
+        slot = self.strides[-1]  # the grid is row-major over slots
+        if slot < size or self != Layout.tiled(self.base, self.shape, self.tile, elem_bytes, slot):
+            return None
+        return size, slot, int(np.prod(grid))
 
     def in_order(self, elem_bytes: int) -> bool:
         """Whether its elements fill ``[base, base + size)`` one after another: row-major, or
-        tiled as ``tiled`` lays them; what the DMA moves as one block."""
+        tiled as ``tiled`` lays them with no gap; what the DMA moves as one block."""
         if self.tile:
             return self == Layout.tiled(self.base, self.shape, self.tile, elem_bytes)
         return self == Layout.contiguous(self.base, self.shape, elem_bytes)
+
+    def occupied(self, elem_bytes: int) -> list[tuple[int, int]]:
+        """The byte ranges ``[lo, hi)`` its elements cover: one, or one a tile when tiles
+        leave gaps."""
+        ts = self.tile_slot(elem_bytes)
+        if ts is None or ts[0] == ts[1]:
+            return [self.extent(elem_bytes)]
+        size, slot, n = ts
+        return [(self.base + i * slot, self.base + i * slot + size) for i in range(n)]
 
     def parts(self) -> list[tuple[int, int, int]]:
         """Per dimension (tile extent, stride between tiles, stride inside a tile); untiled,
@@ -186,12 +212,16 @@ def l2_bytes(point: DesignPoint, c: str) -> int:
 def dma_side(lay: Layout, elem_bytes: int, beat: int) -> dict[str, int | list[int]]:
     """One side of a DMA task moving a whole layout: ``base``, ``bounds``, ``strides``.
 
-    A contiguous layout starting on a wide beat is one loop of beats; the DMA
-    does no strided or 2-D copy. A size that is not whole beats is padded: the last beat
+    A contiguous layout starting on a wide beat is one loop of beats; a tiled one with a gap
+    after each tile (whole beats each) two loops, the tiles one ``slot`` apart. A size that is not whole beats is padded: the last beat
     also moves the bytes after the layout, up to the beat's end, which the
     memory plan keeps free in both memories. Anything else raises
     LayoutError, which the design check ``memory.align`` reports first.
     """
+    ts = lay.tile_slot(elem_bytes)
+    if ts is not None and ts[0] < ts[1] and not ts[0] % beat and not lay.base % beat:
+        size, slot, n = ts  # NB (D219): a tile with a gap after it, one row of the 2-D copy
+        return {"base": lay.base, "bounds": [size // beat, n], "strides": [beat, slot]}
     if not lay.in_order(elem_bytes) or lay.base % beat:
         raise LayoutError(f"layout {lay} is not contiguous from a {beat}-byte beat")
     return {

@@ -26,7 +26,7 @@ def point(name: str, pid: str):
 
 
 def test_the_sets_load_with_unique_ids_and_full_range_data():
-    for name, n in (("forms", 22), ("limits", 36), ("e2e", 30), ("gemm", 14)):
+    for name, n in (("forms", 22), ("limits", 36), ("e2e", 30), ("gemm", 16)):
         _, points = paper.load_set(name)
         assert len(points) == n
         assert all("design.data=full" in p.sets for p in points)

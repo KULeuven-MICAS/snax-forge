@@ -458,6 +458,7 @@ A note is registered (`register_note(code, fn)`) and runs once the checks passed
 
 - `padded_rows` (`--set memory.passes.layout=padded_rows`): as `contiguous`, but the last dimension's pitch of a container of two or more dimensions is rounded up to an odd number of words.
 - `tiled` (`--set memory.passes.layout=tiled`, D218): as `contiguous`, but a container that every node touching it takes as the same block of two or more dimensions a beat (an array's lanes and copies, D217) is stored in tiles of that block, row-major inside, the tiles row-major (GeMMX's layout), in L2 and L1 alike; a tile row of whole L1 words and a padded shape of whole tiles, else contiguous. data.h writes it tile by tile; the reference stays on the logical arrays.
+- `interleaved` (`--set memory.passes.layout=interleaved`, D219): as `tiled`, but the p tiled inputs a node reads together, their tiles whole DMA beats, get in L1 a slot of p times the largest tile (`strides` then step whole slots), when p slots fit a whole number of times in a row of banks, and placement puts input j's tiles in the gaps j tiles after the first's; L2 keeps them packed, and the DMA moves them as a 2-D copy, a tile a row.
 - `--set memory.<container>.l1.base=N` pins an L1 base; `--set memory.passes.<pass>=NAME` picks a pass. Passes read a `MemoryContext` (graph, platform, shapes, memory ranges, `accesses`).
 - A container read only through a slot lives in L2 (in L1 without an L2).
 - The design step writes `out/design/<name>/memory.json` (`passes`, `changes`, `layouts`), which `--memory` continues from.

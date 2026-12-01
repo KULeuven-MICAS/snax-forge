@@ -47,7 +47,7 @@ flowchart LR
 | Flag | What it does |
 |---|---|
 | `--platform P` | the platform the design point is on; `platforms/snax_forge.json` is snax_cluster's base cluster |
-| `--set NAME=VALUE` | a recipe param (`W=8`), the type preset (`types=i8`) or one dtype (`dtypes.C=int16`), a design one with `platform.` or `memory.` in front (`memory.passes.layout=padded_rows` or `tiled`), the schedule (`design.schedule=serial|pipeline|pipeline_compute|sequential`, D179 · D183; default `serial`), or the inputs (`design.data=kernel|full`, D199; default `kernel`, `full` each input uniform over its dtype), or the narrow multiplier (`design.narrow_mul=true`, D207; default false, gen-rtl and bundle read it from the design point); each is added to the folder name |
+| `--set NAME=VALUE` | a recipe param (`W=8`), the type preset (`types=i8`) or one dtype (`dtypes.C=int16`), a design one with `platform.` or `memory.` in front (`memory.passes.layout=padded_rows`, `tiled` or `interleaved`), the schedule (`design.schedule=serial|pipeline|pipeline_compute|sequential`, D179 · D183; default `serial`), or the inputs (`design.data=kernel|full`, D199; default `kernel`, `full` each input uniform over its dtype), or the narrow multiplier (`design.narrow_mul=true`, D207; default false, gen-rtl and bundle read it from the design point); each is added to the folder name |
 | `--trace LEVEL[:SOURCES]` | how much of the run is traced (the table below); the level is added to the folder name |
 | `--vcd` | also writes gtkwave's `run/all.vcd` and `run/view.gtkw` of the traced sources |
 | `--keep-work` | keeps gvrun's `run/work/` after a passing run |

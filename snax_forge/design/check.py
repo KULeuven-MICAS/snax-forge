@@ -1194,7 +1194,17 @@ def _memory_align(design: Design) -> Iterable[Problem]:
         beat = ctx.beat_bytes
         # pads in, and a pitched row's gap (padded_rows): its block, lower.layout.over
         contiguous = type(lay).contiguous(lay.base, ctx.block(c, lay).shape, elem)
-        if not ctx.block(c, lay).in_order(elem):  # row-major, or tiled in order
+        block = ctx.block(c, lay)
+        ts = block.tile_slot(elem)
+        if ts is not None and ts[0] < ts[1] and not ts[0] % beat:  # tiles with gaps
+            if lay.base % beat:
+                yield Problem(
+                    "memory.align", where,
+                    f"base {lay.base} is not on a {beat}-byte beat, and the DMA moves whole beats",
+                    f"--set memory.{c}.{m}.base={round_up(lay.base, beat)}",
+                )  # fmt: skip
+            continue
+        if not block.in_order(elem):  # row-major, or tiled in order
             yield Problem(
                 "memory.align", where,
                 f"strides {list(lay.strides)} are not contiguous {list(contiguous.strides)}; "
@@ -1212,7 +1222,9 @@ def _extent(lay: Any, elem_bytes: int, beat: int | None = None) -> tuple[int, in
     """Bytes ``[lo, hi)`` a layout of ``elem_bytes`` elements covers; with ``beat``, up to the
     end of its last beat."""
     lo, hi = lay.extent(elem_bytes)
-    return (lo, lo + moved_bytes(lay, elem_bytes, beat)) if beat is not None else (lo, hi)
+    if beat is None or not lay.in_order(elem_bytes):  # tiles with gaps move whole tiles
+        return lo, hi
+    return lo, lo + moved_bytes(lay, elem_bytes, beat)
 
 
 def _moved_beats(design: Design, beat: int) -> dict[str, int | None]:
@@ -1355,7 +1367,7 @@ def _shared(
     import numpy as np
 
     def byte_addrs(lay: Any, elem: int, beat: int | None) -> Any:
-        if beat is not None:  # the DMA writes the whole last beat
+        if beat is not None and lay.in_order(elem):  # the DMA writes the whole last beat
             return np.arange(lay.base, lay.base + moved_bytes(lay, elem, beat))
         idx = np.indices(lay.shape).reshape(len(lay.shape), -1).T
         return (lay.address(idx)[:, None] + np.arange(elem)).ravel()

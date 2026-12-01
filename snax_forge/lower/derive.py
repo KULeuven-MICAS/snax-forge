@@ -509,6 +509,14 @@ class _Derivation:
         l1 = dma_side(over(self.layout(c, "l1"), padded), elem, self.beat)  # a tail's pads too
         l2 = {"symbol": c} | {k: v for k, v in dma_side(over(self.layout(c, "l2"), padded), elem,
                                                         self.beat).items() if k != "base"}  # fmt: skip
+        if len(l1["bounds"]) != len(l2["bounds"]):  # tiles with gaps on one side
+            two, one = (l1, l2) if len(l1["bounds"]) == 2 else (l2, l1)
+            n = two["bounds"][1]
+            one["bounds"], one["strides"] = [one["bounds"][0] // n, n], [self.beat,
+                                                                         self.beat * (one["bounds"][0] // n)]  # fmt: skip
+            if one["bounds"][0] != two["bounds"][0]:
+                raise LowerError(f"{task}: {c}'s tiles are {two['bounds'][0]} beats on one side "
+                                 f"and not on the other")  # fmt: skip
         src, dst = (l2, l1) if direction == "l2_to_l1" else (l1, l2)
         values = {"direction": direction, "src": src, "dst": dst}
         self.steps.append(Configure(task, "dma", "dma", values, after, self.mode))
