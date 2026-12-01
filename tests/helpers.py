@@ -55,6 +55,9 @@ FORGE_FIXTURES: dict[str, tuple[str, tuple[str, ...]]] = {
     "bicg_v4_1": ("bicg_v4_1", ("M=40", "N=32", "R=4")),  # two strips, a carried seed
     "atax_v4": ("atax_v4", ("M=4", "N=8", "W=4", "R=2", "D=4")),  # a held link, a fork's buffer
     "gesummv_v4": ("gesummv_v4", ("N=16",)),  # a join: two links into one unit
+    "blur_rows_v1_w1": ("blur_rows_v1", ("W=1",)),  # a halo on a reader through a slicer, H = 2
+    # a halo fed by a link, and a second linked group
+    "gray_blur_threshold_v2": ("gray_blur_threshold_v2", ()),
 }
 
 

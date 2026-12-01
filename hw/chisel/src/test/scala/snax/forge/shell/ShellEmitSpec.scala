@@ -96,7 +96,7 @@ class ShellEmitSpec extends AnyFlatSpec {
       s"${t}_ctrl"     -> spec.groups.map(g => s"${t}_${g.name}_ctrl"),
       s"${t}_datapath" -> spec.groups.flatMap { g =>
         g.units.map(u => s"${t}_${u.name}") ++ g.links.filter(_.depth > 0).map(l => s"${t}_${l.name}") ++
-          g.forkLinks.map(l => s"${t}_${l.name}")
+          g.forkLinks.map(l => s"${t}_${l.name}") ++ g.halos.map(h => s"${t}_${h.name}_halo")
       }
     ) ++ spec.sets.filter(_.shared).map(s => s"${t}_${s.name}_port_mux" -> Seq.empty) ++
       blocks.distinct.map(_ -> Seq.empty)

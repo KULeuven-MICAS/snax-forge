@@ -22,6 +22,7 @@ from __future__ import annotations
 import itertools
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
+from math import prod
 from typing import Any
 
 import numpy as np
@@ -31,6 +32,7 @@ from snax_forge.expr import ExprError, Value
 
 from .graph import SCALAR, Graph, Memlet, Node
 from .kinds import DfgError
+from .loops import DIM
 from .pad import pad_value, padded_shape, tailed_split, valid_count
 from .subset import parse_dim
 
@@ -199,8 +201,7 @@ def _grid_indices(
     (a tail's lane mask over the grid), a pad lane's index is checked against the padding and
     read at 0 (its value is never used)."""
     out = []
-    padded = None if valid is None else padded_shape(ctx.graph, m.data)
-    for d, (dim, size) in enumerate(zip(m.subset, ctx.data[m.data].shape, strict=True)):
+    for dim, size in zip(m.subset, ctx.data[m.data].shape, strict=True):
         try:
             idx = expr.evaluate(dim, env)
         except ExprError as e:
@@ -210,22 +211,42 @@ def _grid_indices(
         else:
             idx = np.array(np.broadcast_to(idx, valid.shape))
             _check_bounds(idx[valid], size, m, dim, what)
-            _check_bounds(idx[~valid], padded[d], m, dim, f"{what} (a pad lane)")
-            idx[~valid] = 0
         out.append(idx)
+    if valid is None:
+        return tuple(out)
+    _check_pads([i[~valid] for i in out], padded_shape(ctx.graph, m.data), m, what)
+    for idx in out:
+        idx[~valid] = 0
     return tuple(out)
+
+
+def _check_pads(idx: list[Any], padded: tuple[int, ...], m: Memlet, what: str) -> None:
+    """A pad lane's read stays inside the padded container, row-major: along the last
+    dimension of a matrix it may run on into the next row (a stencil's offset)."""
+    flat = sum(np.asarray(i) * prod(padded[d + 1 :]) for d, i in enumerate(idx))
+    if np.size(flat) and (min(np.min(i) for i in idx) < 0 or np.max(flat) >= prod(padded)):
+        raise ExecutionError(f"{what} (a pad lane): {m.data}[{', '.join(map(str, m.subset))}] "
+                             f"leaves its padded {list(padded)}")  # fmt: skip
 
 
 def _tasklet_lanes(ctx: Context, env: Mapping[str, Any]) -> Any:
     """The valid lanes over a tasklet's grid: under each tailed split map, ``W * v_t + v_s``
-    below its valid count; None when no enclosing map has a tail."""
+    below its valid count, over the chain of its dimension's pieces nested right below it (a
+    row padded to whole words is split twice); None when no enclosing map has a tail."""
     mask = None
     for i, loop in enumerate(ctx.loops[:-1]):
         inner = ctx.loops[i + 1]
         if tailed_split(loop.node) is None or not any(n is inner.node for n in loop.node.body):
             continue
-        n = valid_count(ctx.graph, loop.node)
-        lanes = len(inner.values) * env[loop.var] + env[inner.var] < n
+        pos = len(inner.values) * env[loop.var] + env[inner.var]
+        dim, outer = loop.node.attrs.get(DIM), inner
+        for below in ctx.loops[i + 2 :]:
+            if (dim is None or inner.node.attrs.get(DIM) != dim or below.node.attrs.get(DIM) != dim
+                    or not any(n is below.node for n in outer.node.body)):  # fmt: skip
+                break
+            pos = pos * len(below.values) + env[below.var]
+            outer = below
+        lanes = pos < valid_count(ctx.graph, loop.node)
         mask = lanes if mask is None else mask & lanes
     return None if mask is None else np.broadcast_to(mask, ctx.shape())
 
@@ -235,18 +256,22 @@ class _BeatPlan:
     """What a memlet's beats share, worked out once per accelerated node: per dimension its
     parts and, along a range, each tailed loop's lanes per step (W); the padded shape."""
 
-    dims: tuple[tuple[Value, tuple[Value, ...], dict[str, int]], ...]
+    dims: tuple[tuple[Value, tuple[Value, ...], dict[str, dict[str, int]]], ...]
     padded: tuple[int, ...] | None
 
 
-def _beat_plan(m: Memlet, ctx: Context, what: str, tails: Mapping[str, int]) -> _BeatPlan:
+def _beat_plan(m: Memlet, ctx: Context, what: str, tails: Mapping[str, int],
+               pieces: Mapping[str, tuple[str, ...]]) -> _BeatPlan:  # fmt: skip
+    """``pieces``: per tailed loop, its variable and those of the pieces of its dimension split
+    below it (a row padded to whole words is split twice)."""
     dims = []
     for dim in m.subset:
         parts = parse_dim(dim, what)
-        steps: dict[str, int] = {}
+        steps: dict[str, dict[str, int]] = {}
         if tails and len(parts) == 3:
-            _, co = expr.linear(parts[0], list(tails))
-            steps = {v: co[v] // parts[2] for v in tails if co[v]}
+            _, co = expr.linear(parts[0], sorted({u for p in pieces.values() for u in p}))
+            steps = {v: {u: co[u] // parts[2] for u in pieces[v] if co[u]}
+                     for v in tails if co[v]}  # fmt: skip
         dims.append((dim, parts, steps))
     return _BeatPlan(tuple(dims), padded_shape(ctx.graph, m.data) if tails else None)
 
@@ -261,20 +286,15 @@ def _beat_indices(
     when ``W * v_t + j`` is below the count; a pad lane is checked against the padding."""
     axes, valid = [], []
     padded = plan.padded
-    for d, ((dim, parts, steps), size) in enumerate(
-        zip(plan.dims, ctx.data[m.data].shape, strict=True)
-    ):
+    for (dim, parts, steps), size in zip(plan.dims, ctx.data[m.data].shape, strict=True):
         if len(parts) == 1:
             ax = np.array([_int(parts[0], env, what)])
         else:
             ax = np.arange(_int(parts[0], env, what), _int(parts[1], env, what), parts[2])
         ok = np.ones(len(ax), bool)
-        for v, w in steps.items():
-            ok &= w * env[v] + np.arange(len(ax)) < tails[v]
+        for v, ws in steps.items():
+            ok &= sum(w * env[u] for u, w in ws.items()) + np.arange(len(ax)) < tails[v]
         _check_bounds(ax[ok], size, m, dim, what)
-        if padded is not None:
-            _check_bounds(ax[~ok], padded[d], m, dim, f"{what} (a pad lane)")
-        ax[~ok] = 0
         axes.append(ax)
         valid.append(ok)
     mask = np.ones([len(a) for a in axes], bool)
@@ -282,6 +302,11 @@ def _beat_indices(
         shape = [1] * len(axes)
         shape[d] = len(ok)
         mask = mask & ok.reshape(shape)
+    if padded is not None and not mask.all():
+        mesh = np.ix_(*axes)
+        _check_pads([np.broadcast_to(a, mask.shape)[~mask] for a in mesh], padded, m, what)
+    for ax, ok in zip(axes, valid, strict=True):
+        ax[~ok] = 0
     return np.ix_(*axes), mask
 
 
@@ -485,12 +510,20 @@ def _run_accelerated(node: Node, ctx: Context) -> None:
     written = {m.data: np.zeros(ctx.data[m.data].shape, bool) for m in node.outputs.values()}
     carry = node.attrs.get("carry", False)  # the seed its own output, first the identity
     tails = {lp.var: valid_count(ctx.graph, lp.node) for lp in inner if tailed_split(lp.node)}
+    pieces = {lp.var: tuple(below.var for below in inner[i:]
+                            if below.node.attrs.get(DIM) == lp.node.attrs.get(DIM))
+              for i, lp in enumerate(inner) if lp.var in tails}  # fmt: skip
     pads = {m.data: pad_value(ctx.graph, m.data) for m in node.inputs.values()} if tails else {}
     in_what = {name: f"{what}.inputs.{name}" for name in node.inputs}
     out_what = {name: f"{what}.outputs.{name}" for name in node.outputs}
     plans = {  # the beats' shared work, once for the node
-        **{("in", n): _beat_plan(m, ctx, in_what[n], tails) for n, m in node.inputs.items()},
-        **{("out", n): _beat_plan(m, ctx, out_what[n], tails) for n, m in node.outputs.items()},
+        **{
+            ("in", n): _beat_plan(m, ctx, in_what[n], tails, pieces) for n, m in node.inputs.items()
+        },
+        **{
+            ("out", n): _beat_plan(m, ctx, out_what[n], tails, pieces)
+            for n, m in node.outputs.items()
+        },
     }
     for point in itertools.product(*(loop.values for loop in outer)):
         state: dict[str, Any] = {}
@@ -553,6 +586,8 @@ register_executor("accelerated", _run_accelerated)
 register_executor("link", lambda node, ctx: None)
 # A fork is one read given to several units; each still names the container
 register_executor("fork", lambda node, ctx: None)
+# A halo is one read cut into its unit's taps; each still names the container
+register_executor("halo", lambda node, ctx: None)
 
 
 def _run_transpose(node: Node, ctx: Context) -> None:

@@ -16,7 +16,7 @@ def rule(walked, **depths):
     """The group as the rule takes it (gen/rtl.py's rule_graph), its fork link's depth set."""
     desc = Description.from_dict(walked.accelerator)
     (acc,) = desc.accelerators
-    units, links, owner, forks, branches = rule_graph(acc.groups[0], acc.forks)
+    units, links, owner, forks, branches, _ = rule_graph(acc.groups[0], acc.forks)
     branches = [dict(b, **depths) for b in branches]
     return group_rule().GroupRule(units, links, owner, forks, branches)
 

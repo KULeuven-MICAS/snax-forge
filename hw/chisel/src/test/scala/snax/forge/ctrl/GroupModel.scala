@@ -24,12 +24,18 @@ package snax.forge.ctrl
   * (`forkLinks`) gives its fork's beat, when the fork's units fire, to a unit down the chain through a ring of D beats,
   * which that unit needs one of and pops on each firing; the fork is blocked, as a split one, while the ring is full
   * and its consumer does not pop (snax-gvsoc's `snax/snax_group_rule.py`). A bank's held outer inputs are not modelled.
+  *
+  * A halo (`halos`) on unit k counts its loads up to N + H, N the unit's firings: load i fires the unit when i >= H and
+  * pops the source (its outer input, whose valid is `haloIn`, or its in-edge) when i < N. A fill load (i < H) needs the
+  * source's beat (none once i >= N) and no room; a firing load is the unit's firing, which needs the source only while
+  * i < N. `Step.halos` gives each one's load, pop and zero (a load with i >= N).
   */
 class GroupModel(
   val units:     Seq[UnitDesc],
   val links:     Seq[Link],
   val forks:     Seq[Seq[Int]] = Nil,
-  val forkLinks: Seq[ForkLink] = Nil
+  val forkLinks: Seq[ForkLink] = Nil,
+  val halos:     Seq[HaloDesc] = Nil
 ) {
 
   case class UnitStep(
@@ -44,7 +50,15 @@ class GroupModel(
     take:   Boolean = false
   )
   case class LinkStep(load: Boolean, take: Boolean, wslot: Int, rslot: Int, occupancy: Int)
-  case class Step(units: Seq[UnitStep], links: Seq[LinkStep], cls: Int, end: Boolean, forks: Seq[LinkStep] = Nil)
+  case class HaloStep(load: Boolean, pop: Boolean, zero: Boolean)
+  case class Step(
+    units: Seq[UnitStep],
+    links: Seq[LinkStep],
+    cls:   Int,
+    end:   Boolean,
+    forks: Seq[LinkStep] = Nil,
+    halos: Seq[HaloStep] = Nil
+  )
 
   private val n    = units.size
   private val ins  = units.indices.map(k => links.indices.filter(links(_).to == k))
@@ -80,6 +94,11 @@ class GroupModel(
   private val l       = links.map(_ => new LinkState)
   private val fl      = forkLinks.map(_ => new LinkState)
   private val holding = units.indices.map(k => ins(k).exists(links(_).hold))
+  private val hl      = Array.fill(halos.size)(0L) // each halo's loads this run
+
+  /** Whether link i feeds a halo's first tap; halo x's unit's N, its source's beats. */
+  private def haloEdge(i: Int): Boolean = halos.exists(h => h.input.isEmpty && ins(h.to) == Seq(i))
+  private def nOf(x:      Int): Long    = counts(halos(x).to)
   private var rows    = units.map(_.rows.toLong)
   private var started = false
   private var startAt = 0L
@@ -115,16 +134,17 @@ class GroupModel(
     if (!idle) "refused"
     else if (jobs.contains(0L) || t.contains(0L)) "ignored"
     else {
-      started = true; startAt = cycle; endAt = -1; beats = t; rows = bankRows
-      counts  = firings(jobs, t)
+      started                  = true; startAt = cycle; endAt = -1; beats = t; rows = bankRows
+      counts                   = firings(jobs, t)
       u.foreach { x => x.firings = 0; x.lane = 0 }
-      classes = Array.fill(4)(0)
+      hl.indices.foreach(hl(_) = 0)
+      classes                  = Array.fill(4)(0)
       "taken"
     }
 
   private def finished: Boolean =
     u.indices.forall(k => u(k).firings == counts(k) && !u(k).slots.contains(true)) && l.forall(_.occupancy == 0) &&
-      fl.forall(_.occupancy == 0)
+      fl.forall(_.occupancy == 0) && halos.indices.forall(x => hl(x) == nOf(x) + halos(x).held)
 
   def step(inputs: Seq[Boolean], room: Boolean, seeds: Seq[Boolean]): Option[Step] =
     step(inputs, Seq.fill(sinks.size)(room), seeds)
@@ -136,30 +156,48 @@ class GroupModel(
   private def decide(
     outer:   Seq[Boolean],
     rooms:   Seq[Boolean],
-    blocked: Set[Int]
-  ): (Array[UnitStep], Boolean, Boolean) = {
+    blocked: Set[Int],
+    haloIn:  Seq[Boolean]
+  ): (Array[UnitStep], Boolean, Boolean, Array[Boolean]) = {
     val avail, wants, wouldFire, gives, head, offer = Array.fill(n)(false)
+    val fills                                       = Array.fill(halos.size)(false)
+    var fillWaits                                   = false
+    def filling(x: Int) = hl(x) < halos(x).held
+    def left(x:    Int) = hl(x) < nOf(x)
     for (k <- order) {
-      val c      = units(k); val us = u(k)
-      val taking = us.firings % rows(k) == 0
-      val linked = ins(k).forall { i =>
+      val c            = units(k); val us = u(k)
+      val taking       = us.firings                                                   % rows(k) == 0
+      val halo         = halos.indexWhere(_.to == k)
+      def beat(i: Int) =
         if (links(i).depth == 0) offer(links(i).from) else l(i).occupancy > 0 || (links(i).hold && !taking)
-      } && forkLinks.indices.filter(forkLinks(_).to == k).forall(fl(_).occupancy > 0)
+      val linked       = ins(k).forall(i => beat(i) || (haloEdge(i) && !left(halo))) &&
+        forkLinks.indices.filter(forkLinks(_).to == k).forall(fl(_).occupancy > 0)
       avail(k) = outer(k) && linked
       val iiOk = !us.hasFired || cycle >= us.lastFire + c.ii
-      wants(k)     = us.firings < counts(k) && iiOk      && !blocked(k)
-      wouldFire(k) = wants(k)               && avail(k)  && (c.span == 1 || us.lane == c.span - 1)
-      gives(k)     = wouldFire(k)           && us.firings % beats(k) >= beats(k) - rows(k)
-      head(k)      = c.latency > 0          && us.slots(c.latency - 1)
-      offer(k)     = if (c.latency > 0) head(k) else gives(k)
+      wants(k) = us.firings < counts(k) && iiOk && !blocked(k) && !(halo >= 0 && filling(halo))
+      if (halo >= 0 && filling(halo)) { // a fill load: the source's beat (none once it has none left), no room
+        val there = halos(halo).input.map(_ => haloIn(halo)).getOrElse(beat(ins(k).head))
+        fills(halo) = there || !left(halo)
+        fillWaits   = fillWaits || (halos(halo).input.nonEmpty && !fills(halo))
+      }
+      wouldFire(k) = wants(k) && avail(k) && (c.span == 1 || us.lane == c.span - 1)
+      gives(k) = wouldFire(k)  && us.firings % beats(k) >= beats(k) - rows(k)
+      head(k)  = c.latency > 0 && us.slots(c.latency - 1)
+      offer(k) = if (c.latency > 0) head(k) else gives(k)
     }
     val st = Array.fill(n)(UnitStep(false, false, false, false, 0, false, false))
-    var isBusy, waits = false
+    var isBusy = fills.contains(true)
+    var waits  = fillWaits
     for (k <- order.reverse) {
       val c        = units(k); val us = u(k)
       val mine     = if (sinks.contains(k)) rooms(sinks.indexOf(k)) else true
       val unitRoom = mine && outs(k).forall { i =>
-        val take = if (links(i).hold) st(links(i).to).take else st(links(i).to).fire
+        val to   = links(i).to
+        val x    = halos.indexWhere(_.to == to)
+        val take =
+          if (links(i).hold) st(to).take
+          else if (haloEdge(i)) (fills(x) || st(to).fire) && left(x) // the halo's pop
+          else st(to).fire
         if (links(i).depth == 0) take else l(i).occupancy < links(i).depth || take
       }
       val frozen   = (if (c.latency > 0) head(k) else gives(k)) && !unitRoom
@@ -179,13 +217,20 @@ class GroupModel(
       }
       st(k) = s.copy(seed = s.fire && first && c.seeded, take = s.fire && holding(k) && us.firings % rows(k) == 0)
     }
-    (st, isBusy, waits)
+    (st, isBusy, waits, fills)
   }
 
-  def step(inputs: Seq[Boolean], rooms: Seq[Boolean], seeds: Seq[Boolean]): Option[Step] = {
+  def step(inputs: Seq[Boolean], rooms: Seq[Boolean], seeds: Seq[Boolean]): Option[Step] =
+    step(inputs, rooms, seeds, Seq.fill(halos.size)(true))
+
+  /** A step with each halo's source valid (`haloIn`; any value for a link's), not in `inputs`. */
+  def step(inputs: Seq[Boolean], rooms: Seq[Boolean], seeds: Seq[Boolean], haloIn: Seq[Boolean]): Option[Step] = {
     if (!busy) { cycle += 1; return None }
-    val outer               = units.indices.map { k =>
-      inputs(k) && (!units(k).seeded || u(k).firings % beats(k) >= rows(k) || seeds.lift(k).getOrElse(true))
+    val outer                      = units.indices.map { k =>
+      val x      = halos.indexWhere(h => h.to == k && h.input.nonEmpty)
+      val source = x < 0 || haloIn(x) || hl(x) >= nOf(x) // a halo's source only while it has beats left
+      inputs(k)                        && source   &&
+      (!units(k).seeded || u(k).firings % beats(k) >= rows(k) || seeds.lift(k).getOrElse(true))
     }
     // NB (D189): a forked input's units fire together; one that would fire waits while another cannot, and a fork with
     // a buffered branch while its ring is full and its consumer does not pop
@@ -196,15 +241,19 @@ class GroupModel(
           val stuck = fl(i).occupancy >= forkLinks(i).depth && !st(forkLinks(i).to).fire
           if (stuck && f.exists(st(_).fire)) f else Nil
         }
-    var blocked             = Set.empty[Int]
-    var d                   = decide(outer, rooms, blocked)
-    var held                = split(d._1)
+    var blocked                    = Set.empty[Int]
+    var d                          = decide(outer, rooms, blocked, haloIn)
+    var held                       = split(d._1)
     while (held.nonEmpty) {
       blocked ++= held
-      d    = decide(outer, rooms, blocked)
+      d    = decide(outer, rooms, blocked, haloIn)
       held = split(d._1)
     }
-    val (st, isBusy, waits) = d
+    val (st, isBusy, waits, fills) = d
+    val haloSteps                  = halos.indices.map { x =>
+      val load = fills(x) || st(halos(x).to).fire
+      HaloStep(load, load && hl(x) < nOf(x), load && hl(x) >= nOf(x))
+    }
     for (k <- units.indices) {
       val c = units(k); val us = u(k); val s = st(k)
       if (!s.frozen) {
@@ -214,24 +263,27 @@ class GroupModel(
       if (s.fire) { us.hasFired = true; us.lastFire = cycle; us.firings += 1; us.lane = 0 }
       else if (s.read) us.lane += 1
     }
-    val linkSteps = links.indices.map { i =>
+    val linkSteps                  = links.indices.map { i =>
       val d = links(i).depth; val ls = l(i)
       if (d == 0) LinkStep(false, false, 0, 0, 0)
       else {
         val load = st(links(i).from).push
-        val take = if (links(i).hold) st(links(i).to).take else st(links(i).to).fire
+        val x    = halos.indexWhere(_.to == links(i).to)
+        val take =
+          if (links(i).hold) st(links(i).to).take else if (haloEdge(i)) haloSteps(x).pop else st(links(i).to).fire
         ring(ls, d, load, take)
       }
     }
-    val forkSteps = forkLinks.indices.map { i =>
+    val forkSteps                  = forkLinks.indices.map { i =>
       ring(fl(i), forkLinks(i).depth, st(forks(forkLinks(i).fork).head).fire, st(forkLinks(i).to).fire)
     }
+    for ((h, x) <- haloSteps.zipWithIndex if h.load) hl(x) += 1
     val cls = if (sinks.exists(st(_).frozen)) 2 else if (isBusy) 0 else if (waits) 1 else 3
     classes(cls) += 1
     val end = finished
     if (end) endAt = cycle
     cycle += 1
-    Some(Step(st.toSeq, linkSteps, cls, end, forkSteps))
+    Some(Step(st.toSeq, linkSteps, cls, end, forkSteps, haloSteps))
   }
 
   /** A buffer's cycle: its slots before the load and take, then its pointers and occupancy after. */

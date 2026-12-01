@@ -6,7 +6,7 @@ to an imported graph (CONTRACTS, "Recipe"). Each transform has its inverse and a
 graph-shape test of where it applies: split, tag, bind, interchange and encapsulate
 (transforms.py); split_reduce, fuse_map and link (compose.py); bake_scalar (scalar.py);
 fuse_seed (seed.py); factor_out (factor.py); mark_transpose and data_transpose (transpose.py); share (share.py); share_ports
-(share_ports.py); fork_read (fork.py); lift and apply_recipe (blocks.py). ``bind`` recognises a BRM's pattern
+(share_ports.py); fork_read (fork.py); halo_read (halo.py); lift and apply_recipe (blocks.py). ``bind`` recognises a BRM's pattern
 through the matchers of patterns.py. The runner (run.py) binds the recipe's symbols, applies
 every step, checks each against the reference executor and writes every step's graph. The
 command line is ``python -m snax_forge.sandbox RECIPE`` (pixi ``sandbox``); the editor's
@@ -17,6 +17,7 @@ from .blocks import lift, unlift
 from .compose import fuse_map, join_reduce, link, split_reduce, unfuse_map, unlink
 from .factor import factor_out, unfactor_out
 from .fork import fork_read, unfork_read
+from .halo import halo_read, unhalo_read
 from .patterns import PATTERNS, match, register_pattern
 from .recipe import Recipe, SandboxError, Step
 from .run import Result, apply_recipe, bind_recipe_symbols, write_steps
@@ -55,6 +56,7 @@ __all__ = [
     "fork_read",
     "fuse_map",
     "fuse_seed",
+    "halo_read",
     "interchange_map",
     "join_map",
     "join_reduce",
@@ -76,6 +78,7 @@ __all__ = [
     "unfork_read",
     "unfuse_map",
     "unfuse_seed",
+    "unhalo_read",
     "unlift",
     "unlink",
     "unmark_transpose",

@@ -37,6 +37,7 @@ from snax_forge.design.streamers import (
     accelerators,
     firing_loops,
     group_runs,
+    halo_of,
     instances,
     no_streamer,
     port_loops,
@@ -112,6 +113,20 @@ def packed_values(values: dict[str, Any], d: int) -> dict[str, Any]:
     if k is not None:
         bounds[k], strides[k] = -(-bounds[k] // d), strides[k] * d
     return {**values, "temporal_bounds": bounds, "temporal_strides": strides}
+
+
+def halo_values(values: dict[str, Any], halo: Node, dtype: str, what: str) -> dict[str, Any]:
+    """A halo's stream: its first tap's beats as one loop, each beat W elements on from
+    the one before (CONTRACTS, "Task list"); the link flushes its last H windows itself. A
+    first tap whose beats do not follow each other is a ``LowerError``."""
+    bounds = values["temporal_bounds"]
+    step = halo.attrs["lanes"] * np.dtype(dtype).itemsize
+    starts = addresses({**values, "spatial_strides": []}, [])[:, 0]
+    if len(starts) > 1 and not np.array_equal(np.diff(starts), np.full(len(starts) - 1, step)):
+        raise LowerError(f"{what}: the halo's beats start at {starts[:4].tolist()}...; a halo's "
+                         f"stream takes one beat after another, {step} bytes apart")  # fmt: skip
+    beats = int(np.prod(bounds)) if bounds else 1
+    return {**values, "temporal_bounds": [beats], "temporal_strides": [step]}
 
 
 def addresses(values: dict[str, Any], spatial_bounds: list[int]) -> np.ndarray:
@@ -593,6 +608,8 @@ class _Derivation:
                             f"{what}.{p}: the memlet gives {values}, the BRM's nest gives {want}: "
                             "they take the elements in different orders"
                         )
+                if (h := halo_of(self.g, f"{u}.{p}")) is not None:
+                    values = halo_values(values, h, s.dtype, f"{what}.{p}")
                 if max(s.d_out, s.d_in) > 1:  # words, on one channel
                     values, sb = packed_values(values, max(s.d_out, s.d_in)), [1, *sb[1:]]
                 task = f"{un.id}_{s.name}"

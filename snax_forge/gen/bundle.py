@@ -51,8 +51,9 @@ class Bundle(Config, JsonFile):
 
 def module_tree(acc: Description) -> dict[str, list[str]]:
     """The wrapper's modules and the submodules each holds: ``bundle.json``'s ``modules``
-    (CONTRACTS, "Bundle"); then the stream blocks the wrapper holds, unit by unit, a sliced
-    input's ``FifoSlicer`` and a packed output's ``FifoPacker``, each module once."""
+    (CONTRACTS, "Bundle"; a halo's ``<tag>_<name>_halo``); then the stream blocks the wrapper
+    holds, unit by unit, a sliced input's ``FifoSlicer`` and a packed output's ``FifoPacker``,
+    each module once."""
     t = acc.tag
     tree = {
         f"{t}_csr": [f"{t}_peripherals"],
@@ -60,7 +61,8 @@ def module_tree(acc: Description) -> dict[str, list[str]]:
         f"{t}_datapath": [
             *(name for g in acc.groups for name in
               [*(f"{t}_{u.name}" for u in g.units), *(f"{t}_{k.name}" for k in g.links if k.depth),
-               *(f"{t}_{k.name}" for k in g.fork_links)])
+               *(f"{t}_{k.name}" for k in g.fork_links),
+               *(f"{t}_{h.name}_halo" for h in g.halos)])
         ],
         **{f"{t}_{a.name}_port_mux": [] for a in acc.accelerators if a.port_mux is not None},
     }  # fmt: skip

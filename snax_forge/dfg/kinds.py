@@ -8,7 +8,7 @@ stored form) and ``check`` (everything else about one node, given its ``Scope``)
 attrs have no namespace; an unknown one without a namespace is an error, and a namespaced one
 (``loop.*``, ``mem.*``, ``hw.*``, ``user.*``) passes through for its owner to check.
 
-The built-in kinds, ``map``, ``tasklet``, ``accelerated``, ``link`` and ``transpose``, and their
+The built-in kinds, ``map``, ``tasklet``, ``accelerated``, ``link``, ``fork``, ``halo`` and ``transpose``, and their
 attrs are CONTRACTS, "SNAX-DFG". ``loop`` and ``branch`` come with the kernels that need them.
 """
 
@@ -327,6 +327,31 @@ def _check_fork(node: Node, scope: Scope, what: str) -> None:
 register_kind(
     "fork", required=("container", "readers", "groups"), optional=("buffers",), check=_check_fork
 )
+
+
+# =============================================================================
+# halo
+# =============================================================================
+
+
+def _check_halo(node: Node, scope: Scope, what: str) -> None:
+    a = node.attrs
+    if node.inputs or node.outputs:
+        raise DfgError(f"{what}: a halo has no connectors; its unit's memlets name the container")
+    if a["container"] not in scope.containers:
+        raise DfgError(f"{what}.attrs.container: {a['container']!r} is not a container")
+    ident(a["instance"], f"{what}.attrs.instance")
+    ports = a["ports"]
+    if not isinstance(ports, list) or len(ports) < 2 or len(set(ports)) != len(ports):
+        raise DfgError(f"{what}.attrs.ports: {ports!r}; a halo cuts one stream into two or more "
+                       "taps, each a port of its unit, in tap order")  # fmt: skip
+    for k, p in enumerate(ports):
+        ident(p, f"{what}.attrs.ports[{k}]")
+    if type(a["lanes"]) is not int or a["lanes"] < 1:
+        raise DfgError(f"{what}.attrs.lanes: {a['lanes']!r}; the lanes of a beat, 1 or more")
+
+
+register_kind("halo", required=("container", "instance", "ports", "lanes"), check=_check_halo)
 
 
 # =============================================================================

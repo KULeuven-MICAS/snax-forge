@@ -44,6 +44,8 @@ from .streamers import (
     accelerated,
     accelerators,
     firing_loops,
+    halo_taps,
+    halos,
     instance_nodes,
     instance_of,
     linked_ports,
@@ -583,10 +585,11 @@ def _connect_pack(design: Design) -> Iterable[Problem]:
     memory.align's. At any k, a memlet stays inside its container's padded shape (a tail's
     padding, as the reference executor requires)."""
     g, pf = design.graph, design.platform
+    taps = halo_taps(g)  # a halo's tap but its first: a window of the first's stream
     for n in accelerated(g):
         slots = slot_connectors(n)  # a CSR's value: no streamer, nothing packed
         for conn, m in (n.inputs | n.outputs).items():
-            if conn in slots:
+            if conn in slots or f"{n.attrs['instance']}.{conn}" in taps:
                 continue
             yield from _reach(design, n, conn)
             dtype = g.containers[m.data].dtype
@@ -837,6 +840,40 @@ def _connect_pad(design: Design) -> Iterable[Problem]:
             yield Problem("connect.pad", f"container {c}", str(e).split(": ", 1)[1])
 
 
+def _connect_halo(design: Design) -> Iterable[Problem]:
+    """A halo names a bound unit that reads its container on its taps."""
+    g = design.graph
+    nodes = {n.attrs["instance"]: n for n in accelerated(g)}
+    for h in halos(g):
+        c, unit, ports = h.attrs["container"], h.attrs["instance"], h.attrs["ports"]
+        where = f"halo {h.id}"
+        n = nodes.get(unit)
+        if n is None or any(n.inputs.get(p) is None or n.inputs[p].data != c for p in ports):
+            yield Problem("connect.halo", where,
+                          f"unit {unit} does not read {c} on {ports}; unhalo_read it and "
+                          "halo_read it again on the bound unit")  # fmt: skip
+
+
+def _memory_halo(design: Design) -> Iterable[Problem]:
+    """A halo's container lies in L1 as contiguous rows (no pitch): its stream runs on across
+    rows, the first tap's beats one run of addresses."""
+    if design.memory is None:
+        return
+    for h in halos(design.graph):
+        c, where = h.attrs["container"], f"halo {h.id}"
+        lay = design.memory.layouts.get(c, {}).get("l1")
+        if lay is None:
+            continue
+        ctx = design.context()
+        flat = type(lay).contiguous(lay.base, ctx.block(c, lay).shape, ctx.elem_bytes(c))
+        if lay.strides != flat.strides:
+            yield Problem("memory.halo", where,
+                          f"{c}'s L1 strides {list(lay.strides)} are not contiguous "
+                          f"{list(flat.strides)}; a halo's stream runs on across rows, so its "
+                          "container's rows are not pitched",
+                          "--set memory.passes.layout=contiguous")  # fmt: skip
+
+
 def _port_spatial_bounds(design: Design, s: str, i: str, p: str) -> list[int] | None:
     """A streamer's spatial bounds as the shell resolves them (streamers.py); None if they
     cannot be read (connect.lanes reports it)."""
@@ -1036,10 +1073,13 @@ def _memory_residency(design: Design) -> Iterable[Problem]:
         if not cont.transient and not lays.get(c):
             yield Problem("memory.residency", f"container {c}", "lives in no memory")
     linked = linked_ports(design.graph)
+    taps = halo_taps(design.graph)
     for n in accelerated(design.graph):
         slots = slot_connectors(n)
         for conn, mlet in {**n.inputs, **n.outputs}.items():
             if f"{n.attrs['instance']}.{conn}" in linked:  # a link: no L1, no streamer
+                continue
+            if f"{n.attrs['instance']}.{conn}" in taps:  # its halo's first tap is checked
                 continue
             if conn in slots:  # a CSR's value: the core reads it where it lives
                 continue
@@ -1279,6 +1319,7 @@ for _code, _stage, _fn in (
     ("connect.dtype", "connect", _connect_dtype),
     ("connect.pack", "connect", _connect_pack),
     ("connect.pad", "connect", _connect_pad),
+    ("connect.halo", "connect", _connect_halo),
     ("connect.num_ch", "connect", _connect_num_ch),
     ("share.shape", "connect", _connect_share),
     ("connect.xbar_inputs", "connect", _connect_xbar_inputs),
@@ -1287,6 +1328,7 @@ for _code, _stage, _fn in (
     ("memory.residency", "memory", _memory_residency),
     ("memory.layout", "memory", _memory_layout),
     ("memory.align", "memory", _memory_align),
+    ("memory.halo", "memory", _memory_halo),
     ("memory.fit", "memory", _memory_fit),
     ("memory.runtime", "memory", _memory_runtime),
     ("memory.overlap", "memory", _memory_overlap),

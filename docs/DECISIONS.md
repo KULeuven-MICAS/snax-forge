@@ -7,7 +7,7 @@ Rules (D117):
 - An entry is a choice with a real alternative that someone may want to reverse: direction, ownership, the interfaces between components, the order of work. Implementation details live in the module's docstring and its tests.
 - An entry says what was decided, why, and where the detail lives, in a few short bullets; an edge case only when there is one. A change is written into the entry, not chained after it.
 - Entries merged into one keep all their numbers in its heading, so a cite of any of them still finds it. A number is never changed or reused; the text of a removed entry is in git history.
-- A new decision gets the next free number, under the area it belongs to. Next free number: **D217** (D211–D214 left to E2E1's image pipeline).
+- A new decision gets the next free number, under the area it belongs to. Next free number: **D217** (D212–D214 left to E2E1's image pipeline).
 
 Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29–D45, D47–D50, D53, D54, D56, D58–D63, D65–D67, D69, D74, D76–D78, D80, D81, D83, D88–D97, D100, D101, D103, D104, D106, D107, D109, D110, D114, D115, D119, D124, D127, D128, D132, D133, D138–D141, D151, D156, D159, D160, D181.
 
@@ -263,9 +263,15 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 
 ### D206 — A halo link: one stream as a row's shifted windows
 
-- **Decided:** a halo link gives one stream's beat to a unit's T inputs as windows shifted by 0 … T − 1 elements. It holds ⌈(T − 1)/W⌉ beats, the taps are wires, `load` is its one pin, and a job gives beats in − H outputs.
+- **Decided:** a halo link gives one stream's beat to a unit's T inputs as windows shifted by 0 … T − 1 elements. It holds ⌈(T − 1)/W⌉ beats, the taps are wires, `load` is its one pin, and a run (START) gives beats in − H outputs (D211).
 - **Why:** a row's neighbours start mid-word and a packed stream starts on a word (D12 · D142), so three shifted streams cannot read them; a 3 × 3 window needs line buffers (open item 180).
-- **Where:** `datapath/HaloLink.scala`, SNAX-GVSoC's `SnaxHaloLink`; CONTRACTS, "Accelerator RTL spec".
+- **Where:** `datapath/HaloLink.scala`, its place and control in `shell/AccDatapath.scala` and `ctrl/GroupRule.scala`; SNAX-GVSoC's `SnaxHaloLink` and `SnaxGroupRule` (`snax/snax_group.hpp`, its twin `snax/snax_group_rule.py`); CONTRACTS, "Accelerator RTL spec".
+
+### D211 — A halo takes one stream and flushes its last windows itself
+
+- **Decided:** `halo_read`, a recipe step on a bound unit, puts a halo link (D206) on the T input ports that read one container at shifts 0 … T − 1 elements (the row blur's `Y[j]`, `Y[j + 1]`, `Y[j + 2]`). One stream gives the first tap's beats, each W elements after the one before over the whole run: a streamer, or a `link` from the unit that writes the container (I2's gray, linked after the step). The later taps have neither. The link fills once a run, at START, not once a job: an elementwise unit's job is one firing. Its last H windows need H beats past the source's last, which it flushes itself (zeros loaded after the last beat), so the source gives exactly the unit's beats. A row the lanes do not fill (62 at 1 or 2 lanes) is split by a 64-bit word's elements first, then by W, so it pads to whole words and the stream runs on; a pad lane's read at an offset runs on into the next row, so the container gets whole rows after its end for the reference executor. `accelerator.json` gives the halo on its unit's group, `halos: [{name, taps}]`, its later taps in no `inputs`, a link into it to its first tap.
+- **Why:** the windows start mid-word, which three streams cannot read (D12 · D142); one stream over the run serves every window, and an elementwise unit has no per-job state to refill. The flushed beats reach pad lanes only (a valid window ends inside the padded row), so any value does; flushing keeps the source as it is, where reading H beats more would make a linked producer fire H more times on pad rows of its own inputs (Ryan, 30 Nov). A property of the unit's input takes a reader or a link alike, where the agreed link form `{"kind": "halo"}` needed a writer unit, which I1's y does not have.
+- **Where:** `sandbox/halo.py`, `dfg/pad.py`, `design/check.py` (`connect.halo`, `memory.halo`), `lower/derive.py` (`halo_values`), `gen/accelerator.py`, `estimate/cycles.py`; CONTRACTS, "Recipe", "Task list", "Accelerator RTL spec" and "Estimate".
 
 ### D197 — A held input may come over a link
 

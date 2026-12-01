@@ -69,6 +69,7 @@ Every node has `id` (unique, D75), `kind`, `inputs`, `outputs`, `attrs` and, for
 | `tasklet` | `code`: one `output = expression` per output connector; its connectors are single elements | none |
 | `link` | `container` (the transient it replaced, which writer and reader still name), `depth` (0 a wire, ≥ 1 a buffer), `from`, `to` (the units' instances) | none |
 | `fork` | `container` (read by every reader), `readers` (`"<instance>.<port>"`, the graph's order, the first's streamer reading for all), `groups` (each member's group before, null for none); optional `buffers`, a reader down a chain to its buffer's depth ≥ 1 (D196) | none (D189) |
+| `halo` | `container` (read on every tap), `instance` (the unit), `ports` (its input ports in tap order, the first shifted by 0), `lanes` (W) | none (D206, D211) |
 | `transpose` | `perm` (a permutation of its input's dimensions), `by` (`dma` or `core`: what makes the copy); one input `src` and one output `dst`, each its whole container (`0:<extent>` in every dimension), the output's shape the input's permuted by `perm`, the same dtype; the reference executor copies `np.transpose(src, perm)` into it | none |
 | `accelerated` | `instance`, `brm`, `implementation`, `code` (the BRM's matched entry), `params` (design params), `replaced` (the subtree `bind` replaced), `locals`, `accelerator`, `group`, `opType` (the last four only when set; `opType` the op's type where the tasklet's casts set it, D143 · D175) | empty for a leaf block |
 
@@ -251,8 +252,9 @@ Each has an inverse, and each refuses with the fix named. The loop names follow 
 | `data_transpose` | `node`, `container`, `by` (`dma`; `core` refused, not built yet) | the container copied transposed into `<container>_T` by a `transpose` node before the nest, which reads the copy in loop order (section 2, D182). Its sites are `mark_transpose`'s. Refused: an existing `<container>_T`, a nest reading the container in two orders. No inverse yet: the step is undone by removing it |
 | `share` / `unshare` | `group`, `with` | `group` runs on `with`'s units: the same shape unit by unit (BRM, implementation, params, links and depths), its nodes renamed to `with`'s (D165). Refused naming what differs (`vmul_x2 and vmul_x1 differ: W = 4 against 8`) |
 | `share_ports` / `unshare_ports` | `container`, `accelerator` | the container's writer's and reader's groups go on one accelerator whose movers they share, the k-th widest port of each on mover k (D169); the container is marked `hw.share_ports` |
-| `link` / `unlink` | `container`, `depth`, `group` | a transient between two bound units becomes a link node, their groups merge under `group`, and the transient leaves L1; a held input counts one beat a bank row (D197). On a forked container, a buffer of `depth` on the branch to the reader down a chain, the fork's `buffers` (D196); the link into that reader comes after it. Refused: not one writer and one reader (`link.container`), an end not bound (`link.unbound`), the beats not in the same order (`link.order`), a clashing name (`link.group`), a unit giving to two links or a link going back (`link.chain`; a second link into another input of a unit is a join, D215), a fork's branch not buffered or not down a chain (`link.fork`) |
+| `link` / `unlink` | `container`, `depth`, `group` | a transient between two bound units becomes a link node, their groups merge under `group`, and the transient leaves L1; a held input counts one beat a bank row (D197). On a forked container, a buffer of `depth` on the branch to the reader down a chain, the fork's `buffers` (D196); the link into that reader comes after it. Refused: not one writer and one reader (`link.container`), an end not bound (`link.unbound`), the beats not in the same order (`link.order`), a clashing name (`link.group`), a unit giving to two links or a link going back (`link.chain`; a second link into another input of a unit is a join, D215), a fork's branch not buffered or not down a chain (`link.fork`), a reader on several ports with no halo (`link.halo`). Into a halo the link gives its first tap (D211) |
 | `fork_read` / `unfork_read` | `container`, `group` | the bound units reading the container (each a chain's head, one port each) get one reader, a fork node recording them and their groups, which merge under `group` (D189). Refused: fewer than two readers, a reader not bound, a seed or two ports of one unit (`fork.container`, `fork.unbound`, `fork.port`), other beats or the same in another order (`fork.order`, naming `interchange_map`), a head fed by a link (`fork.head`), a shared unit (`fork.shared`), a clashing name (`fork.group`); `unfork_read` after the group changed (`fork.changed`) |
+| `halo_read` / `unhalo_read` | `container` | a bound unit reading the container on T ≥ 2 input ports, each one element further along the lanes (the row blur's `Y[j]`, `Y[j + 1]`, `Y[j + 2]`), gets a halo node: one stream, the first tap's, cut into the T windows by a halo link that holds H = ⌈(T − 1) / W⌉ beats and flushes its last H windows itself (D206, D211). The first tap's beats must run on over the whole run: a row the lanes do not fill is split by a 64-bit word's elements first, then by W. No memlet changes; a `link` after the step feeds the first tap from the container's writer. Refused: no such container, or one a halo, fork or link takes (`halo.container`; a link: unlink, `halo_read`, link), not one bound reader (`halo.reader`), fewer than two ports, a seed or taps not one element apart (`halo.ports`), beats that do not run on (`halo.stream`); `unhalo_read` under a link |
 | `lift` / `unlift` | `kernel`, `at` | the region matching a kernel's import becomes a block, `sandbox.block` = `{name, kernel, heads}` (D166) |
 | `apply_recipe` / `unapply` | `recipe`, `region` or `block`, `params`, `name` | another recipe's steps run on the region, its names renamed onto it (`_1`, `_2` on a clash); a param its symbols name is the region's, refused in `params`; one step, one reference check (D166) |
 | `name_block` | `nodes`, `name` | a region becomes a block by hand, with no kernel or recipe |
@@ -299,7 +301,7 @@ The `drawing` is `{nodes, edges, outlines, tasks}`; positions are the page's, ne
 
 | Field | Holds |
 |---|---|
-| node `id` | a container version `A@1`, a map or node id, or a hardware key: `unit:<instance>`, `link:<from>.<port>><to>.<port>`, `fifo:<fork>><instance>.<port>` (a fork's buffered branch, D196), `slicer:<instance>.<port>`, `packer:<instance>.<port>`, `mux:<instance>[.<port>]`, `demux:<instance>.<port>` |
+| node `id` | a container version `A@1`, a map or node id, or a hardware key: `unit:<instance>`, `link:<from>.<port>><to>.<port>`, `fifo:<fork>><instance>.<port>` (a fork's buffered branch, D196), `halo:<instance>.<container>` (a halo, its outs the taps, D211), `slicer:<instance>.<port>`, `packer:<instance>.<port>`, `mux:<instance>[.<port>]`, `demux:<instance>.<port>` |
 | node `kind`, `text`, `sub` | container, loop, tasklet, unit, link, slicer, packer, mux, demux, copy or block; its text; a loop's `var · n`, a tasklet fold's `over …`, a unit's loops by the drawn loops' variables, its own in brackets where its loop is drawn on another's (`per n_t (n_1_t)`, `per n_t · fold over j_1_t`), a link's `a beat per …` (its writer's) |
 | node `sel` | what a click selects (a node, map or container name; a unit its first node) |
 | node `ins`, `outs` | port names in order; none on a container or loop, whose edges get a port each |
@@ -412,6 +414,7 @@ The `platform` and `graph` stages run independently, `connect` when both passed,
 | `connect.dtype` | containers that break the BRM's dtype rule (`brm/dtypes.py`, D143: each port's dtype allowed, every output at least as wide as every input unless a SIMD node's code bounds its values to the output's range (D203), no signed input with a `uint64` one), or two dtypes on one port of an instance |
 | `connect.pack` | a port neither wired nor sliced (an input) or packed (an output) (D142 · D174 · D180), below |
 | `connect.pad` | a fold reading through a tail what an accelerator wrote, unless the producer's tasklet on its pad values gives the fold's identity (D144), below |
+| `connect.halo` | a halo whose unit does not read its container on its taps (D211) |
 | `connect.num_ch` | a `num_ch` other than the derived one (W / num_slc, or 1 for a packed output or a sliced input; D142 · D174 · D180); the message lists the values that would fit |
 | `connect.xbar_inputs` | more crossbar inputs than `l1.max_xbar_inputs`, below |
 | `share.shape` | a shared set's user whose spatial bounds do not fit in its mover's first channels (D169, `design/streamers.py`'s `shared_movers`) |
@@ -420,6 +423,7 @@ The `platform` and `graph` stages run independently, `connect` when both passed,
 | `memory.residency` | a layout in a memory the platform lacks; a non-transient container that lives nowhere; an accelerator operand without an L1 layout |
 | `memory.layout` | a layout whose shape is not its container's |
 | `memory.align` | an L1 base not on a word, a stride not a multiple of the itemsize; a container the DMA moves whose L1 layout is not contiguous whole wide beats on a beat (open item 38) |
+| `memory.halo` | a halo's container whose L1 layout is not contiguous rows: its stream runs on across them (D211) |
 | `memory.fit` | an L1 layout past L1's end (the message names its bytes), or an L2 layout larger than L2 |
 | `memory.runtime` | an L1 layout reaching into the top of L1 that snRuntime keeps: a 1 KiB stack per core plus `RUNTIME_MARGIN` (256 B) |
 | `memory.overlap` | two L1 layouts that share bytes |
@@ -449,7 +453,7 @@ A note is registered (`register_note(code, fn)`) and runs once the checks passed
 | Pass | Decides | Default |
 |---|---|---|
 | `residency` | each container's memories | a non-transient container in L2 and L1 (L1 alone without an L2); a transient in L1, but none for a link's container or a fused nest's local value |
-| `layout` | shape and strides, base 0 | `contiguous`: row-major over the padded shape (a tail pads to a multiple of W, D144), each element its itemsize |
+| `layout` | shape and strides, base 0 | `contiguous`: row-major over the padded shape (a tail pads to a multiple of W, D144; whole rows after the end where a pad lane's read at an offset runs past it, D211), each element its itemsize |
 | `placement` | each L1 base (an L2 layout stays at 0: the program's link places its array) | `contiguous`: in graph order from L1's first byte, around the pins; a container in both memories on a wide beat, padded to whole beats (D105), the others on a word |
 
 - `padded_rows` (`--set memory.passes.layout=padded_rows`): as `contiguous`, but the last dimension's pitch of a container of two or more dimensions is rounded up to an odd number of words.
@@ -517,6 +521,7 @@ A task list is `name` and `steps`, each with an `op`:
 - **A linked group** is one task `<node>_<group>`: streamers only on the ports on no link, and one accelerator task whose `values` are each unit's, by unit. The program writes JOBS = n_s / T_s of the chain's last unit s (n_u / ∏ T_v over its first unit u and its folds v, but across a held link, D197), each fold's JOB_BEATS, each bank's ROWS (D191), each carried unit's CARRY (D192), and a `JOBS_<SINK>` per chain (D189), a chain with a join one JOBS at its sink (D215). A fork's buffer holds at least the folds' T between the fork and its reader's held input (D196). A join behind a fork is refused when one branch into it holds no beat (every unit before it at latency 0, its links wires, back to the fork) and another from the same fork does: the error says to link the first with a depth of 1 (D215).
 - **In place**: a writer never waits for a reader it starts with, allowed only when the reader is a port of its own unit visiting the same addresses in the same order.
 - **A packed output** (D174): its writer's innermost loop of n pushes at stride s = W · b / 8 bytes becomes $(\lceil n / d_{out} \rceil, d_{out}\thinspace s)$; a sliced input's reader (D180) the same with d_in.
+- **A halo** (D211): its first tap's reader is one loop of its beats, W elements a step (a sliced reader then over d_in as any), or a link gives them; its later taps have no streamer.
 - **A copy** (D182): a `transpose` node is the DMA task `transpose_<dst>`, `l1_to_l1`, one burst of an element a step (`size`). Rank 2 only.
 - **Schedules**: `serial` (D158) puts one `sync` on the previous accelerator's task before each accelerator's `start`; `sequential` (D183) a `sync` after every start; `pipeline` (D179) no serial sync, each store moving down past other accelerators' blocks; `pipeline_compute` also gathers consecutive blocks that share no component and wait only on DMA tasks.
 
@@ -612,7 +617,7 @@ The streamer file and `accelerator.json` have snax-forge's schemas (`gen/schema/
 | `design_point` | the design point's path, as section 9's files name it |
 | `tag` | the generated entry's name, `<accelerator_slot>_<design>` (D131); the modules are named after it |
 | `accelerators` | in CSR order, each one streamer set (D157): `name`, `inputs` and `outputs` (its outer ports as `"<unit>.<port>"`, in reader and writer order; a forked input one entry, the list of the ports its reader feeds, the first the reader's, D189), `groups`; with `share_ports` (D169) also `movers` and `port_mux` (below) |
-| a group | `name`, `csrs` (its own: START, JOBS, STATUS, BUSY_COUNTER; with several chains a `JOBS_<SINK>` per chain in place of JOBS, in the order of their sinks, D189), `units`, `links`, each link `{name, from, to, depth}` from an `out` port to an `in` port (a held, broadcast `in` port one lane, D197); `fork_links` when there is one, each `{name, to, depth}`, a forked port down a chain fed by a ring buffer of `depth` beats (D196) (depth 0 a wire, ≥ 1 a buffer of that many beats) |
+| a group | `name`, `csrs` (its own: START, JOBS, STATUS, BUSY_COUNTER; with several chains a `JOBS_<SINK>` per chain in place of JOBS, in the order of their sinks, D189), `units`, `links`, each link `{name, from, to, depth}` from an `out` port to an `in` port (a held, broadcast `in` port one lane, D197); `fork_links` when there is one, each `{name, to, depth}`, a forked port down a chain fed by a ring buffer of `depth` beats (D196) (depth 0 a wire, ≥ 1 a buffer of that many beats); `halos` when there is one, each `{name, taps}`, the container and its unit's ports in tap order, the first the reader's, the others in no `inputs` (D211) |
 
 A unit:
 
@@ -695,7 +700,7 @@ dot 4's file, snax-gvsoc's fixture:
 
 ### Refused
 
-Each a `GenError`, before anything is written: the entry (`gen.tag`); a unit (`gen.binding`, `gen.datapath`, `gen.controller`, `gen.drain`, `gen.timing`, `gen.args`, `gen.op`, `gen.ports`, `gen.rate`, `gen.lanes`, `gen.dtype`, `gen.seed`, `gen.broadcast`); links and groups (`gen.link`, `gen.link_port`, `gen.outer`, `gen.group`, `gen.fork`, `gen.share`); and until lifted, a group whose links do not each go forward in unit order, one out of a unit at most, with an outer output on exactly the units no link leaves (`gen.chain`; chains, each a tree of links into its sink, D215) or a unit of span > 1 on an outer input (`gen.span`).
+Each a `GenError`, before anything is written: the entry (`gen.tag`); a unit (`gen.binding`, `gen.datapath`, `gen.controller`, `gen.drain`, `gen.timing`, `gen.args`, `gen.op`, `gen.ports`, `gen.rate`, `gen.lanes`, `gen.dtype`, `gen.seed`, `gen.broadcast`); links and groups (`gen.link`, `gen.link_port`, `gen.outer`, `gen.group`, `gen.fork`, `gen.share`, `gen.halo`); and until lifted, a group whose links do not each go forward in unit order, one out of a unit at most, with an outer output on exactly the units no link leaves (`gen.chain`; chains, each a tree of links into its sink, D215) or a unit of span > 1 on an outer input (`gen.span`).
 
 ### Types, groups and firings
 
@@ -740,7 +745,7 @@ The header names a CSR `<ACC>_<RW|RO>_[<GROUP>_][<UNIT>_]<NAME>` (`Accelerator.d
 | `LaneAccumulate(inType, outType, lanes)` | per lane s ← first ? a : s + a | 1 | `fire`, `first` | `lanes * width(outType)` |
 | `SerialAccumulate(inType, outType, lanes, seed)` | lane k in cycle k, acc ← (first ∧ k = 0) ? x_k : acc + x_k; span = lanes | 1 | `read`, `lane`, `first` | `width(outType)` |
 | `LinkBuffer(depth, lanes, dtype)` | D beats, depth ≥ 1 | 1 | `load`, `wslot`, `rslot` | `depth * lanes * width(dtype)` |
-| `HaloLink(taps, lanes, dtype)` | one stream as T ≥ 2 windows (D206): H = ⌈(T − 1)/W⌉ beats held; with e the held beats' elements, oldest first, then `in`'s, `taps` (T beats of W lanes) tap t lane l = e_(l+t), wires read in `in`'s cycle; on `load` the held beats shift by one, `in` the newest; a job's first H beats only fill (the control's count), so beats in − H outputs; filled from a link by `link.taps`, `link.lanes`, `link.dtype` | 0 | `load` | `(taps + lanes - 2) // lanes * lanes * width(dtype)` |
+| `HaloLink(taps, lanes, dtype)` | one stream as T ≥ 2 windows (D206): H = ⌈(T − 1)/W⌉ beats held; with e the held beats' elements, oldest first, then `in`'s, `taps` (T beats of W lanes) tap t lane l = e_(l+t), wires read in `in`'s cycle; on `load` the held beats shift by one, `in` the newest; a run loads it N + H times for its unit's N firings (the control's fill and flush, below); filled from a link by `link.taps`, `link.lanes`, `link.dtype` | 0 | `load` | `(taps + lanes - 2) // lanes * lanes * width(dtype)` |
 
 A wire is no datapath: plain connections with the same dtype and lanes at both ends.
 
@@ -753,7 +758,7 @@ One set of modules per design, shared by its accelerators (D168):
 | `<tag>_shell_wrapper` | the ports snax_cluster connects (below) |
 | `<tag>_csr` ⊃ `<tag>_peripherals` | the CSRs by offset (ReqRspManager's protocol, D130), STATUS's done bit, the read answer, the hold of a busy group's writes, PORT_MUX_SEL; the peripherals hold the BUSY_COUNTERs, left out of every reported figure |
 | `<tag>_ctrl` ⊃ `<tag>_<group>_ctrl` | per group: busy, the counters, the done pulse, the pins |
-| `<tag>_datapath` | a submodule per unit, per buffer and per fork link (D196); no valid, ready or counter inside |
+| `<tag>_datapath` | a submodule per unit, per buffer, per fork link (D196) and per halo (D211); no valid, ready or counter inside |
 | `<tag>_<accelerator>_port_mux` | per accelerator whose groups share its movers (D169) |
 
 A group's control unit follows snax-gvsoc's `SnaxGroupRule` (`snax/snax_group.hpp`), with a Python twin (`snax/snax_group_rule.py`) and Chisel's `GroupRule` (D147):
@@ -765,6 +770,7 @@ A group's control unit follows snax-gvsoc's `SnaxGroupRule` (`snax/snax_group.hp
 - **A bank** (D191): R rows of sums, `row` = the beat mod ROWS (ROWS ≤ R); a job of T firings gives ROWS results; a chain's sink only, seeded a beat a row (D194).
 - **A carried seed** (D192) is 0 while the unit's jobs counter is below CARRY; **a held input** (D190) is taken where `row` = 0; a **forked input** (D189) when every head fires.
 - **A held link** (D197) into a bank is popped where `row` = 0 (the unit's `take`), so its producer gives a result every ROWS of the bank's firings; **a fork link** (D196) is a ring of D beats in the control unit (`<head>_<to>_fork_occupancy` and its slots), loaded when the fork's units fire and popped by its consumer's firing, the fork held while the ring is full and its consumer does not pop.
+- **A halo** (D211) on a unit of span 1 and no bank: a `HaloLink` (`<tag>_<container>_halo`) between its first tap's slicer, reader or link and the unit's taps, `load` the control's. Its link loads N + H times a run, N the unit's firings: **fill**, the first H loads take the source's beats and the unit does not fire, with no room needed (`<unit>_halo_fill`); **steady**, each later source beat is loaded as the unit fires once, taking every tap in that cycle; **flush**, after the source's last beat (a source counter, the unit's digits, tells) the control loads H zeros (`in` held at 0), the unit firing on each, the source not popped. So the source gives N beats, popped by the loads (a reader's ready, a link's take), and the run takes H cycles more than N. A fill load is busy, one waiting for its reader stall_in.
 - **Counting** (D153): a register only for what a firing changes, counting up; every counter job_width bits, a fixed T a ⌈log₂ T⌉-bit counter. Done is the sink's JOBS-th push.
 
 ### Cycles
@@ -804,7 +810,7 @@ What `pixi run bundle DP [--out DIR]` writes per design point (D111, D130, `gen/
 | the root | section 9's files, the cluster file and `accelerator.json` among them |
 | `rtl/sv/`, `rtl/emitted.json` | what `Emit --spec` wrote (section 10) |
 | `rtl/files.f` | the RTL's file list, one path per line relative to `rtl/`, in `emitted.json`'s order |
-| `bundle.json` | `design_point`, `tag`, `snax_forge_commit` (null outside git), `dirty` (uncommitted changes to tracked files; untracked ones such as `recipes/custom/` do not count), `top` (`<tag>_shell_wrapper`), `modules` (each of the wrapper's modules with its submodules, from `accelerator.json`, section 10's names, a group's units, buffers and fork links in that order, then each stream block module once: a sliced input's `FifoSlicer`, a packed output's `FifoPacker`), `expected` (`forge_expected.txt` or null) |
+| `bundle.json` | `design_point`, `tag`, `snax_forge_commit` (null outside git), `dirty` (uncommitted changes to tracked files; untracked ones such as `recipes/custom/` do not count), `top` (`<tag>_shell_wrapper`), `modules` (each of the wrapper's modules with its submodules, from `accelerator.json`, section 10's names, a group's units, buffers, fork links and halos (`<tag>_<container>_halo`) in that order, then each stream block module once: a sliced input's `FifoSlicer`, a packed output's `FifoPacker`), `expected` (`forge_expected.txt` or null) |
 | `forge_expected.txt` | written by `pixi run forge` only, from the bundle's SNAX-GVSoC run: its `forge counter` lines, then its `forge data: 0 errors` line, then per counter `forge fill <task>: <n>`, the fill of the task's group (section 13's `fill`) |
 
 Refused: what sections 9 and 10 refuse, then `bundle.empty` (`emitted.json` lists no file).
@@ -951,7 +957,7 @@ The ideal estimate of a bound graph (D155, `estimate/`), with or without a platf
 | `total_cycles` | `accelerator_cycles` + `unmapped_cycles` + `copy_cycles`, so a step before any bind compares with a bound one |
 | `containers` | per container: `placement` (`l1`, `local`, `link` with its `depth`), `bytes` (the padded shape, D144), `reads` and `writes` in 64-bit words (a link's and a local value's traffic is not L1's) |
 | `l1_footprint`, `l1_size` | the bytes placed in L1, and the platform's L1 size |
-| `ports` | per outer port `<instance>.<port>`: `container`, its streamer's `loops`, `beats`, `num_ch` |
+| `ports` | per outer port `<instance>.<port>`: `container`, its streamer's `loops`, `beats` (a halo's stream one loop, D211), `num_ch` |
 | `splits` | per split map with a tail: `n`, `w`, `lane_use` = n / (⌈n / W⌉ · W) |
 | `cost` | on a technology (section 14): `tech`, `source`, the design's `area`, `area_design`, `energy`, `kernel_energy`, `parts`, `xbar`, `memory`, `missing`, `not_costed`, `extrapolated`, and each accelerator's figures |
 | `hw_counts` | per streamer its FIFO depth, loops, channels, words and beats; the crossbar's inputs; the banks' shape; `superbank_banks`, the banks a DMA beat on L1 reads or writes, `l1.wide_bits` / `l1.width_bits` (the DMA's beat over the bank's word, 8 on `snax_forge.json`; null without a platform) (section 14) |
@@ -961,9 +967,9 @@ A group's fields:
 | Field | Holds |
 |---|---|
 | `name`, `units`, `links` | the group (one unit, or linked units, D146) |
-| `cycles` | snax-gvsoc's group rule (`snax_group_rule.py`) stepped by `estimate/cycles.py`'s `group_cycles`, every input valid and every output ready, JOBS (one per chain, D189) and each T as the program writes them, a forked input once, a sliced input through its slicer (one cycle more a run, D180) |
+| `cycles` | snax-gvsoc's group rule (`snax_group_rule.py`) stepped by `estimate/cycles.py`'s `group_cycles`, every input valid and every output ready, JOBS (one per chain, D189) and each T as the program writes them, a forked input once, a sliced input through its slicer (one cycle more a run, D180), a halo's fill and flush in the rule (H cycles more a run, D211) |
 | `bottleneck` | the max over its units of n · max(II, span), summed over the runs when several nests share the group (D165) |
-| `ramp` | the sum over its units of L + span − 1, plus 1 per buffer link, once per run |
+| `ramp` | the sum over its units of L + span − 1, plus 1 per buffer link and H per halo, once per run |
 | `stall` | `cycles` − `bottleneck` − `ramp` |
 | `fill` | the streamers' fill a run adds: 3, or 2 for a group with one outer input |
 | `counter` | `cycles` + `fill`: the expected BUSY_COUNTER (below) |
@@ -987,6 +993,7 @@ A run's BUSY_COUNTER counts from its group's START until busy drops (section 10)
 | per unit `v` | max(L, 1), none at L 0 |
 | per unit `lane` | ⌈log₂ span⌉ |
 | per buffer link | occupancy ⌈log₂(depth + 1)⌉, `wslot` and `rslot` ⌈log₂ max(depth, 2)⌉; none for a wire or a depth-1 buffer |
+| per halo (D211) | `<u>_halo_fill` ⌈log₂(H + 1)⌉, and its source's count in the unit's own digits (`<u>_halo_job_beats_counter` but at a fixed T of 1, `<u>_halo_<j>_job_beats_counter` per later unit j, `<u>_halo_jobs_counter` job_width); a unit feeding a halo over a wire does not borrow |
 
 ## 14. Cost model
 

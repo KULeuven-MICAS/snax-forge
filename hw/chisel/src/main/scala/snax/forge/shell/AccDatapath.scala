@@ -27,6 +27,11 @@ class Block(name: String, d: Datapaths.Datapath, p: Map[String, ujson.Value]) ex
   * is loaded with the fork's reader's beat (its first unit's port) and read by its consumer. Outside, per unit its
   * outer ports' data (and a held link's port), by BRM port, and the pins its catalogue entry has live (`fire`, `first`,
   * `read`, `lane`, `en`); per buffer its pins (`load`, `wslot`, `rslot`), group by group.
+  *
+  * A halo (`halos`) is a `HaloLink`, `<tag>_<name>_halo`, made after its group's buffers: its `in` is its first tap's
+  * beat, from the wrapper (its reader's or slicer's) or its link (the producer's output, or its buffer's), zeros while
+  * `zero` (the flush), and its taps go to the unit's tap ports in order; `load` and `zero` from the group's control
+  * unit (`io.halos`, in the file's order).
   */
 class AccDatapath(spec: AcceleratorSpec) extends Module {
   override def desiredName: String = s"${spec.tag}_datapath"
@@ -57,6 +62,12 @@ class AccDatapath(spec: AcceleratorSpec) extends Module {
         val b  = Module(new Block(s"${spec.tag}_${f.name}", d, p)).suggestName(s"bufs_${i}_4")
         i += 1
         f.name -> (d, p, b)
+      } ++ g.halos.map { h =>
+        val d     = Datapaths("HaloLink")
+        val first = spec.unit(h.taps.head._1).port(h.taps.head._2)
+        val p     = d.fillLink(0, first.lanes, first.dtype, h.taps.size)
+        val b = Module(new Block(s"${spec.tag}_${h.name}_halo", d, p)).suggestName(s"halos_${spec.halos.indexOf(h)}_4")
+        s"halo:${h.name}" -> (d, p, b)
       }
     }.toMap
   }
@@ -99,13 +110,26 @@ class AccDatapath(spec: AcceleratorSpec) extends Module {
     def apply(name: String): Data = elements(name)
   }
 
+  /** One halo's side: its link's `load` and the flush's `zero`. */
+  class HaloIo extends Bundle {
+    val load = Input(Bool())
+    val zero = Input(Bool())
+  }
+
   val io = IO(new Bundle {
     val units   = MixedVec(blocks.map { case (u, d, p, b) => new UnitIo(u, d, p, b) })
     val buffers = MixedVec(bufs.map { case (_, d, p, b) => new BufferIo(d, p, b) })
     val held    = Option.when(heldLinks.nonEmpty)(MixedVec(heldLinks.map { l =>
       Output(chiselTypeOf(made(l.name)._3.io.elements("out")))
     }))
+    val halos   = Option.when(spec.halos.nonEmpty)(Vec(spec.halos.size, new HaloIo))
   })
+
+  /** Each halo's first tap: its beat goes into the halo link, not into the unit's port. */
+  private val firstTaps: Set[(String, String)] = spec.halos.map(_.taps.head).toSet
+
+  /** Each halo's source, by its first tap: the wrapper's beat or its link's, set below. */
+  private val sources = scala.collection.mutable.Map.empty[(String, String), Data]
 
   /** Each held link's place in `io.held`, by its link's name. */
   val heldOf: Map[String, Int] = heldLinks.map(_.name).zipWithIndex.toMap
@@ -118,8 +142,9 @@ class AccDatapath(spec: AcceleratorSpec) extends Module {
   for (((u, d, p, b), k) <- blocks.zipWithIndex) {
     val dirs = d.ports.map(x => x.name -> x.dir).toMap
     for ((brm, x) <- u.ports if io.units(k).elements.contains(brm)) {
-      if (dirs(x.port) == "in") b.io.elements(x.port) := io.units(k)(brm)
-      else io.units(k)(brm)                           := b.io.elements(x.port)
+      if (firstTaps(u.name -> brm)) sources(u.name -> brm) = io.units(k)(brm)
+      else if (dirs(x.port) == "in") b.io.elements(x.port) := io.units(k)(brm)
+      else io.units(k)(brm)                                := b.io.elements(x.port)
     }
     d.livePins(p).foreach(n => b.io.elements(n.name) := io.units(k)(n.name))
   }
@@ -134,14 +159,17 @@ class AccDatapath(spec: AcceleratorSpec) extends Module {
   } {
     val from = port(l.from._1, l.from._2)
     val to   = port(l.to._1, l.to._2)
+    val halo = firstTaps(l.to)
     buffered.get(l.name) match {
-      case None    => to := from.asTypeOf(to)
-      case Some(i) =>
+      case None if halo => sources(l.to) = from
+      case None         => to := from.asTypeOf(to)
+      case Some(i)      =>
         val (_, d, p, b) = bufs(i)
         b.io.elements("in") := from.asTypeOf(b.io.elements("in"))
         heldOf.get(l.name) match { // NB (D197): a held link's beat to the wrapper's hold register
-          case Some(h) => io.held.get(h) := b.io.elements("out")
-          case None    => to             := b.io.elements("out").asTypeOf(to)
+          case Some(h)      => io.held.get(h) := b.io.elements("out")
+          case None if halo => sources(l.to) = b.io.elements("out")
+          case None         => to := b.io.elements("out").asTypeOf(to)
         }
         d.livePins(p).foreach(n => b.io.elements(n.name) := io.buffers(i)(n.name))
     }
@@ -161,5 +189,19 @@ class AccDatapath(spec: AcceleratorSpec) extends Module {
     b.io.elements("in") := io.units(k)(reader._2).asTypeOf(b.io.elements("in"))
     to                  := b.io.elements("out").asTypeOf(to)
     d.livePins(p).foreach(n => b.io.elements(n.name) := io.buffers(i)(n.name))
+  }
+
+  // The halos: the source's beat into the link (zeros in the flush), its taps into the unit's ports in tap order
+  for ((h, x) <- spec.halos.zipWithIndex) {
+    val (_, _, b) = made(s"halo:${h.name}")
+    val in        = b.io.elements("in")
+    val taps      = b.io.elements("taps").asInstanceOf[Vec[Data]]
+    val e         = io.halos.get(x)
+    in                    := Mux(e.zero, 0.U.asTypeOf(in), sources(h.taps.head).asTypeOf(in)) // NB (D211): the flush
+    b.io.elements("load") := e.load
+    for ((t, i) <- h.taps.zipWithIndex) {
+      val to = port(t._1, t._2)
+      to := taps(i).asTypeOf(to)
+    }
   }
 }

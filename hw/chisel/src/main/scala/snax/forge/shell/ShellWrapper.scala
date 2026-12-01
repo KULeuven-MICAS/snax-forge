@@ -96,6 +96,10 @@ class ShellPorts(val readers: Seq[Int], val writers: Seq[Int], val groups: Seq[S
   * other units' and its control unit holds it while the buffer is full. A carried seed (`carry`) reaches the datapath
   * ANDed with its control unit's `<unit>_use_seed`, so 0 on the unit's first CARRY jobs; its reader runs every job.
   *
+  * A halo (`halos`) takes its first tap's beat from its reader (or slicer) as an outer input, its ready the halo's pop
+  * from the control unit, so a slicer pops on the fill's and the steady loads, never in the flush; the datapath cuts
+  * the beat into the taps (`<tag>_datapath`), its `load` and `zero` from the control unit.
+  *
   * Clock `clk_i`, reset `rst_ni` active low and asynchronous, as snax_cluster's (`RequireAsyncReset` in ReqRspManager).
   */
 class ShellWrapper(spec: AcceleratorSpec) extends RawModule {
@@ -358,6 +362,13 @@ class ShellWrapper(spec: AcceleratorSpec) extends RawModule {
             case "rslot" => e.rslot
             case other   => throw new IllegalArgumentException(s"$l: unknown pin $other")
           })
+      }
+
+      // A halo's load and flush, from the group's control unit (its halos in the file's order)
+      for ((h, x) <- g.halos.zipWithIndex) {
+        val e = dp.io.halos.get(spec.halos.indexOf(h))
+        e.load := c.halos.get(x).load
+        e.zero := c.halos.get(x).zero
       }
     }
   }
