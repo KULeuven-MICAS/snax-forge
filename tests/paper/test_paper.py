@@ -74,12 +74,12 @@ def test_the_estimate_does_not_see_the_layout_and_flags_the_bank_bound():
 
 
 def test_a_point_past_snaxs_crossbar_raises_the_limit_or_is_refused():
-    p, platform = point("limits", "bicg_pipeline_padded_w32")
+    p, platform = point("limits", "mvt_pipeline_padded_w32")
     row = paper.row_of(p, platform, run=False)
-    assert row["status"] == "ok" and row["xbar_inputs"] == 132 and row["est_cycles"] > 0
+    assert row["status"] == "ok" and row["xbar_inputs"] == 165 and row["est_cycles"] > 0
     p.sets = [s for s in p.sets if not s.startswith("platform.l1.max_xbar_inputs")]
     row = paper.row_of(p, platform, run=False)
-    assert row["status"].startswith("refused: [connect.xbar_inputs]") and "132" in row["status"]
+    assert row["status"].startswith("refused: [connect.xbar_inputs]") and "165" in row["status"]
     assert "est_cycles" not in row
 
 
