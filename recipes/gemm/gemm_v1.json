@@ -1,0 +1,122 @@
+{
+ "name": "gemm_v1",
+ "id": "gemm_colbank_scale_add_i8_o32",
+ "description": "gemm as NPBench writes it, `alpha A B + beta C`, at int8 in, int32 out: alpha A and beta C each a `simd` unit through L1 (alpha A at int32), the product `matmul/matmul_v2` by reuse (`lift matmul`), reading alpha A, and the add a `simd` unit; alpha and beta from CSRs.",
+ "kernel": "gemm_types",
+ "params": {
+  "NI": 16,
+  "NJ": 24,
+  "NK": 32,
+  "W": 8,
+  "R": 3
+ },
+ "symbols": {
+  "NI": "NI",
+  "NJ": "NJ",
+  "NK": "NK"
+ },
+ "types": "i8",
+ "steps": [
+  {
+   "transform": "bake_scalar",
+   "params": {
+    "container": "alpha",
+    "value": "csr"
+   }
+  },
+  {
+   "transform": "bake_scalar",
+   "params": {
+    "container": "beta",
+    "value": "csr"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "mult_map",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "mult_map_1",
+    "factor": "W"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "mult",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "scale_a"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "mult_map_2",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "mult_map_3",
+    "factor": "W"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "mult_1",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "scale_c"
+   }
+  },
+  {
+   "transform": "lift",
+   "params": {
+    "kernel": "matmul",
+    "at": "tmp2_mult_map"
+   }
+  },
+  {
+   "transform": "apply_recipe",
+   "params": {
+    "block": "matmul",
+    "recipe": "matmul/matmul_v2",
+    "params": {
+     "W": "W",
+     "R": "R"
+    }
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "add_map",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "add_map_1",
+    "factor": "W"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "add",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "add"
+   }
+  }
+ ]
+}

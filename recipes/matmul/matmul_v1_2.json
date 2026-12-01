@@ -1,0 +1,96 @@
+{
+ "name": "matmul_v1_2",
+ "id": "matmul_dot3_i8_o32_dmaT",
+ "description": "`matmul_v1` at int8 in, int32 out (`types` i8): the DMA copies B into `B_T` (`data_transpose`, D182) so each dot reads a row of it, its lanes along K.",
+ "kernel": "matmul",
+ "params": {
+  "M": 16,
+  "N": 24,
+  "K": 32,
+  "W": 8
+ },
+ "symbols": {
+  "M": "M",
+  "N": "N",
+  "K": "K"
+ },
+ "steps": [
+  {
+   "transform": "data_transpose",
+   "params": {
+    "node": "c_mult_map",
+    "container": "B",
+    "by": "dma"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "c_mult_map",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "c_mult_map_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "c_mult_map_2",
+    "factor": "W"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "c_mult",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "mul"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_2",
+    "factor": "W"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "sum"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "c_prod",
+    "depth": 0,
+    "group": "matmul"
+   }
+  }
+ ],
+ "types": "i8"
+}
