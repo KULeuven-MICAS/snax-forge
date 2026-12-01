@@ -9,7 +9,7 @@ The PolyBench and DL kernels are NPBench's DaCe sources (BSD-3, `NPBENCH_LICENSE
 - they are `int64` where the kernel is integer arithmetic, at PolyBench's MINI sizes; `softmax`, `mlp`, `lenet` and `resnet` keep NPBench's `float32` (`float-staged`) until their tier decides the integer form;
 - the tiers are PAPER §6.1's.
 
-The kernels that run at narrow types (`vecadd`, `vecmul`, `matadd`, `relu`, `axpy`, `vsum`, `rowsum`, `dot`, `matvec`, `mvt_types`, `bicg_types`, `atax_types`, `gesummv_types`) list type presets in their `SPEC` (`presets`), chosen with `--set types=` (D113 · D173):
+The kernels that run at narrow types (`vecadd`, `vecmul`, `matadd`, `relu`, `axpy`, `vsum`, `rowsum`, `dot`, `matvec`, `matmul`, `mvt_types`, `bicg_types`, `atax_types`, `gesummv_types`, `gemm_types`) list type presets in their `SPEC` (`presets`), chosen with `--set types=` (D113 · D173):
 
 | Preset | Inputs | Outputs and `OP_TYPE` |
 |---|---|---|
@@ -51,6 +51,16 @@ $$q = A p, \quad A \in \mathbb{Z}^{M \times N}$$
 
 - Written as `q[:] = np.sum(A * p, axis=1)`, so the import mirrors dot's: a multiply map into the transient `tmp0[M, N]`, then a sum map folding into `q[i]`, each inside its own row map `i` (`mult_map` ⊃ `mult_map_1` ⊃ `mult`, `sum_map` ⊃ `sum_map_1` ⊃ `sum`).
 - `recipes/matvec/matvec_<k>.json` bind it as dot's variants with the row loop tagged temporal, the jobs; `p` is read again for every row (stride 0). matvec 1 runs at 8 × 512: at 16 × 512 its `tmp0` does not fit the L1 (open item 97).
+
+### matmul
+
+`blas/matmul.py` · no tier · int64, presets `i8`, `i16`, `i32` · the block gemm lifts
+
+$$C = A B, \quad A \in \mathbb{Z}^{M \times K}, \quad B \in \mathbb{Z}^{K \times N}$$
+
+- Written as `C[:] = A @ B.astype(OP_TYPE)`: DaCe's MatMul expands into dot's shape over three loops, a multiply map into the transient `c_prod[M, N, K]`, then a sum over k folding into `C[i, j]` (`c_mult_map` ⊃ `c_mult_map_1` ⊃ `c_mult_map_2` ⊃ `c_mult`, `sum_map` ⊃ `sum_map_1` ⊃ `sum_map_2` ⊃ `sum`).
+- `recipes/matmul/` bind it as a `dot_v3` per output (B read down its columns, so at int8 the DMA copies it transposed first) and as the column form per row of C (B along its rows, A[i, k] held for a bank row). gemm's product lifts onto it (`lift matmul`) once alpha is moved past the sum.
+- Its import does not match matvec's under the row loop: the product's operands are the other way round (`A[i, k] * B[k, j]` against matvec's matrix first), so the column form is written out on matmul's own names.
 
 ### matvec_acc
 
@@ -240,6 +250,16 @@ $$C \leftarrow \alpha A B + \beta C$$
 - Reuse on every operand: a row of `A` across `j`, a column of `B` across `i`, `C` across `k` (the accumulator). SNAX's GeMM is spatial over all three (8 × 8 × 8), the rest temporal.
 - `int8` in and `int32` accumulate from tier P on (PACK1).
 - `C` in place; two scalars.
+
+### gemm_types
+
+`polybench/gemm_types.py` · tier D · int64, presets `i8`, `i16`, `i32`
+
+gemm with B cast to `OP_TYPE`: `C[:] = alpha * A @ B.astype(OP_TYPE) + beta * C`, at 16 × 24 × 32 by default.
+
+- At `i8` A and B are int8; alpha, beta and C int32 (`i32`: int64).
+- As written the import scales A and C first (`tmp0 = alpha A`, `tmp2 = beta C`, each a nest through L1), then the product (`tmp2_prod`, its sum `tmp1`) and the add. `factor_out` moves alpha past the sum, so the product reads A at int8 and lifts as `matmul`; beta C then fuses into the add as one axpby (`recipes/gemm/`).
+- beta C cannot be the fold's seed as written: its nest comes after the fold, which would read it first (`fuse_seed` refuses it).
 
 ### k2mm
 
