@@ -70,37 +70,38 @@ In the editor `factor_out` is offered on alpha and beta, `unfactor_out` on a fac
 
 ## 5. The runs
 
-All runs: data 0 errors; area without the 433 000 µm² of L1 banks. W = 8:
+All runs on `--set design.data=full` (every input uniform over its dtype, as the netlists' runs and `paper/forms.csv`), data 0 errors. Energy is the program window's, from the first step to the result check, in the six parts: datapath, control, streamers, crossbar, banks, and the DMA with the L2 ↔ L1 transfers; the streamers, the crossbar and the DMA pay their idle floor every cycle, the run over its window, the static estimate over its own cycles (Estimate). Area is without the 433 000 µm² of L1 banks; vsim only where given. W = 8:
 
-| # | Form | Size, type | Window | vsim | Verdict | Dynamic (nJ) | Static (nJ) | Without banks (µm²) |
-|---|---|---|---:|---:|---|---:|---:|---:|
-| 1 | `gesummv_v1` | 32, int64 | 969 | 1 005 | NEAR, in the fill | 119.27 | 118.93 | 888 958 |
-| 2 | `gesummv_v2` | 32, int64 | 681 | 697 | NEAR, in the fill | 62.73 | 62.39 | 665 198 |
-| 3 | `gesummv_v1_1` | 64, int8 | 2 454 | 2 516 | NEAR 0.8 % | 127.20 | 126.27 | 298 842 |
-| 4 | `gesummv_v1_1_1` | 64, int8 | 2 494 | 2 583 | NEAR 0.8 % | 127.21 | 126.28 | 135 299 |
-| 5 | `gesummv_v2_1` | 64, int8 | 1 372 | 1 432 | NEAR, in the fill | 32.54 | 32.47 | 188 739 |
-| 6 | `gesummv_v2_1`, `pipeline` | 64, int8 | 918 | 959 | NEAR, in the fill | 32.71 | 32.47 | 188 739 |
-| 7 | `gesummv_v2_1_1` | 64, int8 | 1 383 | 1 432 | NEAR, in the fill | 32.54 | 32.47 | 158 153 |
-| 8 | `gesummv_v2_1_2` | 64, int8 | 1 381 | 1 449 | NEAR 1.1 % | 32.54 | 32.48 | 141 782 |
-| 9 | `gesummv_v3` | 64, int8 | 892 | 919 | NEAR, in the fill | 28.28 | 28.03 | 180 593 |
+| # | Form | Size, type | Estimate | Window | vsim | Verdict | Dynamic (nJ) | Static (nJ) | Without banks (µm²) |
+|---|---|---|---:|---:|---:|---|---:|---:|---:|
+| 1 | `gesummv_v1` | 32, int64 | 520 | 983 | – | – | 178.00 | 158.25 | 888 958 |
+| 2 | `gesummv_v2` | 32, int64 | 264 | 707 | – | – | 106.41 | 94.30 | 665 198 |
+| 3 | `gesummv_v1_1` | 64, int8 | 2 060 | 2 438 | – | – | 175.59 | 165.89 | 298 842 |
+| 4 | `gesummv_v1_1_1` | 64, int8 | 2 060 | 2 468 | – | – | 161.00 | 163.20 | 135 299 |
+| 5 | `gesummv_v2_1` | 64, int8 | 1 036 | 1 366 | 1 433 | NEAR, in the fill | 61.02 | 55.90 | 188 739 |
+| 6 | `gesummv_v2_1`, `pipeline` | 64, int8 | 522 | 912 | 951 | NEAR, in the fill | 54.68 | 51.11 | 188 739 |
+| 7 | `gesummv_v2_1_1` | 64, int8 | 1 036 | 1 377 | – | – | 59.50 | 54.91 | 158 153 |
+| 8 | `gesummv_v2_1_2` | 64, int8 | 1 036 | 1 379 | – | – | 58.09 | 55.53 | 141 782 |
+| 9 | `gesummv_v3` | 64, int8 | 522 | 918 | 960 | NEAR 0.2 % | 51.22 | 46.58 | 180 593 |
 
 By W (int8, 64 × 64), x read once against the two engines side by side:
 
 | W | Window, `v3` / `v2_1` `pipeline` | vsim | Dynamic nJ | Without banks (µm²) |
 |---|---|---|---|---|
-| 8 | 892 / 918 | 919 / 959 | 28.28 / 32.71 | 180 593 / 188 739 |
-| 16 | 634 / 660 | 661 / 701 | 27.28 / 31.70 | 326 161 / 341 955 |
-| 32 | 512 / 548 | 545 / 579 (NEAR 1.3 %) | 27.03 / 31.79 | 617 849 / 646 727 |
+| 8 | 918 / 912 | 960 / 951 | 51.22 / 54.68 | 180 593 / 188 739 |
+| 16 | 663 / 657 | – | 50.02 / 52.98 | 326 161 / 341 955 |
+| 32 | 531 / 535 | – | 51.66 / 54.30 | 617 849 / 646 727 |
 
-- **Counters.** The second dot and the axpby within their fill of the estimate (517, 11). The first dot runs 524–533 against 517: the program starts it, then loads B, whose copy wins banks from its readers (open item 173); `gesummv_v3`, which loads everything first, gives 518. The literal's scales run 522–528 against 514, their own int8 reader against their int32 writer (open item 175). Beyond the fill on vsim: `gesummv_v2_1_2`'s first dot, 533 against SNAX-GVSoC's 524, and `gesummv_v2_1` at W = 32 under `pipeline` (open item 174).
-- **Energy** within 0.2–3.8 % of static: the larger gaps where two dots read at once (`pipeline`, the fork at W = 32) and meet in the banks.
+- **Counters.** The second dot (514–519) and the axpby (11) within their fill of the estimate (517, 11). The first dot runs 533–534 against 517: the program starts it, then loads B, whose copy wins banks from its readers (open item 173); `gesummv_v3`, which loads everything first, gives 518. The literal's scales run 528 against 514, their own int8 reader against their int32 writer (open item 175). On vsim every counter is within its fill but `gesummv_v3`'s dot, 514 against 518 (one beyond).
+- **The window and the inputs.** The window moves with the inputs' values by code placement alone: `gesummv_v3` takes 918 cycles here and 892 on the kernel's own small inputs (vsim 960 and 919), with the same counters and the accelerator's 513 cycles from start to done in both. Alpha and beta reach their CSRs as constants: 3 and 2 fit a `csrwi`, full-range values need a `lui` and an `addi` each, and the result check grows by one instruction, so `forge_core_0` starts 4 bytes later and is 20 bytes longer. Its 32-byte instruction-cache blocks fall elsewhere, and each new block costs the core about 10 cycles: 6 more before the start, 9 after the done, 11 to the check. `gesummv_v2_1` moves the other way for the same reason (1 366 against 1 372).
+- **Energy** 4.6–21.4 % above static, the literal's shared movers 1.4 % below. The gap is the floor over the cycles the estimate leaves out (the loads, the configuration, the waits): for `gesummv_v3` 4.64 nJ, of which 4.60 are the floor (9.0 pJ a cycle) over the energy run's program window, 1 033 cycles in the quiet build that waits on each start, against the estimate's 522.
 
 ## 6. How to read it
 
-- **The rewrite.** At int64 `gesummv_v2` takes 30 % off the window (681 against 969) about half the energy (62.73 against 119.27 nJ) and a quarter of the area. At int8 the literal pays more: each scale reads A at int8 and writes it back at int32 (31.8 nJ a scale: memory 15.1, streamers 7.9, datapath 4.7, crossbar 4.1), and each dot then reads the scaled matrix at int32, 2 560 bank reads against 1 024. `gesummv_v2_1` takes 44 % off the window (1 372 against 2 454), three quarters of the energy (32.54 against 127.20 nJ) and 37 % of the area.
-- **Sharing.** One dot group for both halves (`gesummv_v2_1_1`) saves 16 % of the area for 11 cycles and no energy; shared movers (`gesummv_v2_1_2`) save 25 % for nothing. On the literal, shared movers save 55 % (135 299 against 298 842 µm²) for 40 cycles, the shared set writing every port's CSRs at each section.
-- **Two engines at once.** `pipeline` runs the halves side by side: 918 against 1 372 cycles, at 0.5 % more energy from their bank conflicts.
-- **x read once.** `gesummv_v3` gets the side-by-side time (892) from one group, saving x's second read and a configuration: 13 % less energy than `pipeline` and 4 % less area, at every W (13–15 % less energy, 3–7 % fewer cycles, 4–5 % less area). Its energy falls with W (28.28 to 27.03 nJ) as the per-group costs spread; its area grows with the lanes (the axpby at int32 is 3 841 µm² a lane).
+- **The rewrite.** At int64 `gesummv_v2` takes 28 % off the window (707 against 983), 40 % off the energy (106.41 against 178.00 nJ) and a quarter off the area. At int8 the literal pays more: each scale reads A at int8 and writes it back at int32 (38.3 nJ a scale's run: banks 15.0, streamers 11.0, crossbar 5.8, datapath 4.7, the DMA's floor 1.8), and each dot then reads the scaled matrix at int32, 2 560 bank reads against 1 024. `gesummv_v2_1` takes 44 % off the window (1 366 against 2 438), 65 % off the energy (61.02 against 175.59 nJ) and 37 % off the area.
+- **Sharing.** One dot group for both halves (`gesummv_v2_1_1`) saves 16 % of the area and 2.5 % of the energy for 11 cycles; shared movers (`gesummv_v2_1_2`) save 25 % of the area and 4.8 % of the energy for 13 cycles, fewer movers and crossbar inputs paying a lower floor. On the literal, shared movers save 55 % of the area (135 299 against 298 842 µm²) and 8.3 % of the energy for 30 cycles, the shared set writing every port's CSRs at each section.
+- **Two engines at once.** `pipeline` runs the halves side by side: 912 against 1 366 cycles and 10.4 % less energy, the streamers', crossbar's and DMA's floor paid over fewer cycles outweighing the two dots' bank conflicts.
+- **x read once.** `gesummv_v3` runs in the side-by-side time (918 against 912) from one group, saving x's second read and a configuration: 6.3 % less energy than `pipeline` and 4 % less area. Over W it keeps 4.9–6.3 % less energy and 4–5 % less area, its cycles within 1 % of `pipeline`'s (663 against 657 at W = 16, 531 against 535 at W = 32). Its energy no longer falls with W (51.22, 50.02, 51.66 nJ): the datapath, control and DMA fall, the streamers' and crossbar's floor grows with the channels. Its area grows with the lanes (the axpby at int32 is 3 841 µm² a lane).
 
 ## 7. What this gives the designer
 
@@ -108,10 +109,10 @@ At 64 × 64, int8, best first:
 
 | Measure | Forms |
 |---|---|
-| Cycles | `gesummv_v3` W = 32 (512), `gesummv_v2_1` W = 32 `pipeline` (548), `gesummv_v3` W = 16 (634), `gesummv_v2_1` W = 16 `pipeline` (660), `gesummv_v3` (892), `gesummv_v2_1` `pipeline` (918), `gesummv_v2_1` (1 372) |
-| Energy | `gesummv_v3` W = 32 (27.03), W = 16 (27.28), W = 8 (28.28), `gesummv_v2_1` W = 16 `pipeline` (31.70), `gesummv_v2_1` (32.54) |
+| Cycles | `gesummv_v3` W = 32 (531), `gesummv_v2_1` W = 32 `pipeline` (535), `gesummv_v2_1` W = 16 `pipeline` (657), `gesummv_v3` W = 16 (663), `gesummv_v2_1` `pipeline` (912), `gesummv_v3` (918), `gesummv_v2_1` (1 366) |
+| Energy | `gesummv_v3` W = 16 (50.02), W = 8 (51.22), W = 32 (51.66), `gesummv_v2_1` W = 16 `pipeline` (52.98), W = 32 `pipeline` (54.30), W = 8 `pipeline` (54.68), `gesummv_v2_1_2` (58.09), `gesummv_v2_1` (61.02) |
 | Area without banks | `gesummv_v1_1_1` (135 299), `gesummv_v2_1_2` (141 782), `gesummv_v2_1_1` (158 153), `gesummv_v3` (180 593), `gesummv_v2_1` (188 739) |
 
-**`factor_out` first, always:** it is exact and only removes work. Then **`gesummv_v3`** for time and energy at any W; for the least area, the two passes on shared movers (`gesummv_v2_1_2`) at 1.5× the window. The literal form's shared movers are smaller still, at 2.8× `gesummv_v3`'s window and 4.5× its energy.
+**`factor_out` first, always:** it is exact and only removes work. Then **`gesummv_v3`** for energy at any W, within 1 % of `pipeline`'s cycles; for the least area, the two passes on shared movers (`gesummv_v2_1_2`) at 1.5× the window. The literal form's shared movers are smaller still, at 2.7× `gesummv_v3`'s window and 3.1× its energy.
 
-How far this holds: vsim within 2–7 % of SNAX-GVSoC's windows, every counter within its fill or open items 173–175; energy first order against gate level (D154), the scalar forms priced at W = 1 and copied over lanes (X99). The halves' sums still meet in L1; the join (open item 172) would keep them in the group, worth 4N int32 accesses and the axpby's own pass.
+How far this holds: vsim 4.3–4.9 % above SNAX-GVSoC's windows where run, every counter within its fill or open items 173–175; SNAX-GVSoC's program-window energy 1.02, 1.01 and 1.05 of the netlist's on `gesummv_v2_1`, its `pipeline` and `gesummv_v3` (59.6, 53.9, 48.9 nJ; snax-forge-experiments X122), the scalar forms priced at W = 1 and copied over lanes (X99). The halves' sums still meet in L1; the join (open item 172) would keep them in the group, worth 4N int32 accesses and the axpby's own pass.
