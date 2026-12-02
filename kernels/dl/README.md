@@ -6,6 +6,9 @@ Neural-network layers and small models. NPBench's sources keep their `float32` (
 |---|---|---|---|
 | `mlp_int` | three dense layers at batch 1, requantized between them | int8 in, int32 sums and out | yes |
 | `mlp_int_col3` | `mlp_int` with layer 3 stored for the column form | int8 in, int32 sums and out | yes |
+| `conv2d_int` | a 10 × 4 conv at stride 2 with a bias and a requant, keyword spotting's first layer | int8 values (x stored int32), int32 sums, int8 out | yes |
+| `dwconv2d_int` | a depthwise 3 × 3 conv with a bias and a requant | int8 in and out, int32 sums | yes |
+| `pwconv2d_int` | a pointwise (1 × 1) conv as a matmul over the pixels, with a bias and a requant | int8 in and out, int32 sums | yes |
 | `mlp` | NPBench's MLP, with softmax | float32 | no (staged) |
 | `softmax` | row-wise softmax | float32 | no (staged) |
 | `conv2d_bias` | 2-D convolution plus a bias | int64 | no (staged) |
@@ -40,6 +43,25 @@ $$a_{l-1} = \begin{pmatrix}3 \cr -2 \cr 5 \cr 1\end{pmatrix}, \quad W_l = \begin
 $$z_l = \begin{pmatrix}60 - 10 + 50 - 4 + 10 \cr -21 - 60 - 60 + 9 - 20 \cr 120 + 120 + 250 + 30 + 5\end{pmatrix} = \begin{pmatrix}106 \cr -152 \cr 525\end{pmatrix}, \quad \Big\lfloor \frac{z_l}{4} \Big\rfloor = \begin{pmatrix}26 \cr -38 \cr 131\end{pmatrix}, \quad a_l = \begin{pmatrix}26 \cr 0 \cr 127\end{pmatrix}$$
 
 The second output is cut to 0 by the relu, the third clamped to 127.
+
+## conv2d_int, dwconv2d_int, pwconv2d_int
+
+`conv2d_int.py`, `dwconv2d_int.py`, `pwconv2d_int.py` · int8 data, int32 sums · the layers of MLPerf Tiny's keyword spotting (DS-CNN), at its sizes, with random data
+
+$$z[i, j, o] = b[o] + \sum_{t} x[S i + k_h, S j + k_w, c] \, w[\ldots], \qquad \mathit{out} = \min\Big(\max\Big(\Big\lfloor \frac{z}{2^{s}} \Big\rfloor, 0\Big), 127\Big)$$
+
+summed over the taps t: (c, k_h, k_w) for the conv with $w[k_h, k_w, c, o]$; (k_h, k_w) with c = o for the depthwise, $w[k_h, k_w, c]$; c alone for the pointwise, a matmul with the P = H W pixels as rows.
+
+| Kernel | Input | Output | Taps a sum | Shift s |
+|---|---|---|---|---|
+| `conv2d_int` | 58 × 12 × 1 (49 × 10 padded), stride 2 | 25 × 5 × 64 | 40 | 10 |
+| `dwconv2d_int` | 27 × 7 × 64 (25 × 5 padded) | 25 × 5 × 64 | 9 | 9 |
+| `pwconv2d_int` | 125 × 64 | 125 × 64 | 64 | 10 |
+
+- Each kernel takes its input padded, as TF's "same" does: half the padding, rounded down, on top and at the left (the conv's 9 rows as 4 and 5, its 2 columns as 1 and 1; the depthwise's one pixel all round). The padding is data, written by `make_inputs` and data.h.
+- The conv's input is stored as int32 with its values over int8's range (`ranges`): with Cin = 1 a window row is 4 pixels from column 2j, so as int8 it would start mid-word, as int32 it is two whole words.
+- The shift brings $\sigma(z) / 2^s$ to about 40–50: a product of two full-range int8 has $\sigma \approx 5461$, a sum of K of them $5461 \sqrt{K}$, and the bias from $\pm 2^{15}$ adds $\sigma \approx 18\,900$. On the draws about half the outputs are 0 after the relu and 0.1 % clamp at 127.
+- The conv and the depthwise are written as a product over the window (a `dace.map` with a tasklet) and a sum over its taps, the shape DaCe's matmul imports as, so they import as a product nest and a fold; their `ref` is the same in NumPy, one slice of x a tap. The pointwise imports as `matmul`.
 
 ## softmax
 
