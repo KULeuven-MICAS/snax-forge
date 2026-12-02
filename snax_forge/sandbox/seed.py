@@ -1,7 +1,9 @@
 """The fold's seed: the reduction x' = x (+) fold_j(a_j) done in the fold itself, in place or
 into a new container z = x (+) fold_j(a_j) (a layer's bias added into new sums).
 
-``fuse_seed(first, second)`` and ``unfuse_seed(map)``, as CONTRACTS, "Recipe" defines them;
+``fuse_seed(first, second)`` and ``unfuse_seed(map)``, as CONTRACTS, "Recipe" defines them; x
+may be read under fewer loops than the fold's output, into a new container (a broadcast seed: a bias
+per channel over every pixel);
 ``carry_seed(map)`` and ``uncarry_seed(map)``, a fold carried across a strip loop.
 ``first`` is a map of a fold's nest (``fold_of``), or a map ``split_reduce`` split, standing for
 its final sum; ``second`` a map of the elementwise nest that reads the fold's result. The
@@ -239,7 +241,8 @@ def _check(g: Graph, map: str, what: str) -> dict[str, Any]:
                            f"x {red.op} {t}")  # fmt: skip
     _, _, r_outer = _locate(g, r.id)
     shape = _shape(g, t, what)
-    for c in dict.fromkeys((x, z)):
+    broadcast = _shape(g, x, what) != shape
+    for c in dict.fromkeys((z,) if broadcast else (x, z)):
         if _shape(g, c, what) != shape:
             raise SandboxError(f"{what}: {c} has shape {_shape(g, c, what)}, {t} {shape}: a "
                                "different subset")  # fmt: skip
@@ -248,7 +251,7 @@ def _check(g: Graph, map: str, what: str) -> dict[str, Any]:
     rw = _valid(_indices(g, r_outer, wm, what), shape, r_outer)
     every = {tuple(i) for i in np.ndindex(*shape)}
     once = len(rt) == len(every) and {tuple(i) for i in rt} == every
-    if not (once and np.array_equal(rt, rx) and np.array_equal(rx, rw)):
+    if not (once and np.array_equal(rt, rw) and (broadcast or np.array_equal(rt, rx))):
         raise SandboxError(f"{what}: {r.id} reads {_text(r.inputs[ct])} and {_text(r.inputs[cx])}, "
                            f"writes {_text(wm)}: a different subset; the seed needs each element "
                            f"of {t} once, {x} at its index")  # fmt: skip
@@ -265,7 +268,26 @@ def _check(g: Graph, map: str, what: str) -> dict[str, Any]:
                 raise SandboxError(f"{what}: {n.id} names {c} between the fold and its reader; "
                                    f"the fold would {'read' if c == x else 'write'} {c} before "
                                    "it")  # fmt: skip
-    return {"fold": fold, "cout": cout, "reader": r, "x": x, "t": t, "z": z}
+    seed = tuple(om.subset)
+    if broadcast:
+        seed = _broadcast_subset(r.inputs[ct], r.inputs[cx], om, what)
+    return {"fold": fold, "cout": cout, "reader": r, "x": x, "t": t, "z": z, "seed": seed}
+
+
+def _broadcast_subset(mt: Memlet, mx: Memlet, om: Memlet, what: str) -> tuple[Any, ...]:
+    """x's subset in the fold's terms: the reader's variables, each one dimension of its
+    t, become the fold's subset in that dimension; x reads under fewer of them (a bias per
+    channel over every pixel)."""
+    names = {}
+    for d, f in zip(mt.subset, om.subset, strict=True):
+        if not expr.is_name(d) or d in names:
+            raise SandboxError(f"{what}: {_text(mt)} is not one variable a dimension; a broadcast "
+                               "seed maps the reader's variables onto the fold's subset")  # fmt: skip
+        names[d] = f
+    if missing := sorted(set().union(*(expr.names(d) for d in mx.subset)) - set(names)):
+        raise SandboxError(f"{what}: {_text(mx)} uses {missing[0]!r}, which indexes no dimension "
+                           f"of {_text(mt)}")  # fmt: skip
+    return tuple(expr.canonical(expr.substitute(d, names)) for d in mx.subset)
 
 
 # NB (D163): the seed is read once per job, on its first firing; TreeAccumulate and
@@ -293,7 +315,7 @@ def fuse_seed(g: Graph, first: str, second: str) -> Graph:
         "after": None if k == 0 or _holds(body[k - 1], fold) else body[k - 1].id,
     }
     fold.outputs[cout] = Memlet(z, list(om.subset), Reduction(om.reduce.op, None,
-                                                              Seed(x, tuple(om.subset))))  # fmt: skip
+                                                              Seed(x, found["seed"])))  # fmt: skip
     del body[k]
     del g.containers[t]
     return _result(g)

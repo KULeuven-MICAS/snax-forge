@@ -684,7 +684,7 @@ def port_loops(inst: Instance, port: str, memlet: Memlet, loops: list[Loop],
                carried: bool = False) -> list[Loop]:  # fmt: skip
     """The firing loops a port's streamer runs over: all of them at rate 1 but a held input's
     bank loops; for a named rate, which moves one beat per T firings, the loops its
-    memlet uses, and a ``carried`` port's the loops that revisit it too."""
+    memlet uses, and a seed's or a ``carried`` port's the loops that revisit it too."""
     if is_held(inst, port, memlet, loops):
         rows = bank_loops(inst, loops)
         return [lp for lp in loops if lp not in rows]
@@ -695,6 +695,13 @@ def port_loops(inst: Instance, port: str, memlet: Memlet, loops: list[Loop],
         while k and loops[k - 1].var not in memlet.names:
             k -= 1
         return loops[:k]
+    if port == SEED:  # every loop but the ones its rate folds (after a bank's rows): a seed is
+        # read again under an outer loop it does not use (a bias per channel for every pixel)
+        rows = bank_loops(inst, loops)
+        k = len(loops) - len(rows)
+        while k and loops[k - 1].var not in memlet.names:
+            k -= 1
+        return [*loops[:k], *rows]
     return [lp for lp in loops if lp.var in memlet.names]
 
 

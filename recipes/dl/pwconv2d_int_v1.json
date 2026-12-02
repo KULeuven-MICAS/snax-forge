@@ -1,0 +1,183 @@
+{
+ "name": "pwconv2d_int_v1",
+ "id": "pwconv2d_int_innerseed_i8",
+ "description": "KWS's pointwise layer on GEMM1's inner array (`matmul_v4`): a `dot_v3` of K_u lanes over Cin copied over M_u pixels and N_u output channels, the pixels' last tile partly pad copies (125 on 8), the sum seeded from the bias per channel, read again for every pixel tile (D221). The requant is a `simd` unit of W_rq lanes of its own, the int32 sums through L1. M_u \u00b7 N_u \u00b7 K_u multiply-adds a cycle.",
+ "kernel": "pwconv2d_int",
+ "symbols": {
+  "P": "P",
+  "CI": "CI",
+  "CO": "CO"
+ },
+ "params": {
+  "P": 125,
+  "CI": 64,
+  "CO": 64,
+  "M_u": 8,
+  "N_u": 8,
+  "K_u": 8,
+  "W_rq": 8
+ },
+ "steps": [
+  {
+   "transform": "fuse_seed",
+   "params": {
+    "first": "sum_map",
+    "second": "add_map"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "tmp1_mult_map",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "tmp1_mult_map_1",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "tmp1_mult_map_2",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "tmp1_mult_map_s",
+    "with": "tmp1_mult_map_1"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "tmp1_mult_map_1_s",
+    "with": "tmp1_mult_map_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "tmp1_mult_map_s",
+    "with": "tmp1_mult_map_2"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "tmp1_mult",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "mul"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_1",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_2",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_s",
+    "with": "sum_map_1"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_1_s",
+    "with": "sum_map_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_s",
+    "with": "sum_map_2"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "sum"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "tmp1_prod",
+    "depth": 0,
+    "group": "pw"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map",
+    "second": "numpy_maximum_map"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map",
+    "second": "numpy_minimum_map"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map",
+    "second": "convert_to_int8_map"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "floordiv_map_1",
+    "factor": "W_rq"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "floordiv_map_1_s",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "requant"
+   }
+  }
+ ]
+}

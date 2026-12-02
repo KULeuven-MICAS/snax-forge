@@ -18,8 +18,8 @@ H, W, CI, CO = (dace.symbol(s) for s in ("H", "W", "CI", "CO"))
 KH, KW, S = 10, 4, 2
 I8 = (-128, 127)
 BIAS = (-(2**15), 2**15 - 1)
-KWS = {"h_in": 49, "w_in": 10, "ci": 1, "co": 64}
-SMALL = {"h_in": 5, "w_in": 4, "ci": 1, "co": 16}
+KWS = {"h": 25, "w": 5, "ci": 1, "co": 64}
+SMALL = {"h": 3, "w": 2, "ci": 1, "co": 16}
 
 
 def conv2d_int(x, wt, b, out):
@@ -50,16 +50,13 @@ def conv2d_int_ref(x, wt, b, out):
     out[:] = np.minimum(np.maximum(z // 1024, 0), 127).astype(np.int8)
 
 
-def out_size(n_in: int) -> int:
-    """TF's "same" output size at stride S: ceil(n_in / S)."""
-    return -(-n_in // S)
-
-
-def make_inputs(rng, h_in=49, w_in=10, ci=1, co=64):
+def make_inputs(rng, h=25, w=5, ci=1, co=64, h_in=None, w_in=None):
     """x over int8's range (stored as int32) inside TF's "same" padding, which puts half the
     padding, rounded down, on top and at the left; the weights over int8, the bias over
-    ``BIAS``."""
-    h, w = out_size(h_in), out_size(w_in)
+    ``BIAS``. The real input is ``h_in`` × ``w_in`` (ceil(h_in / S) = h): by default keyword
+    spotting's, 2h − 1 rows and 2w columns (49 × 10)."""
+    h_in = 2 * h - 1 if h_in is None else h_in
+    w_in = 2 * w if w_in is None else w_in
     rows, cols = S * (h - 1) + KH, S * (w - 1) + KW
     top, left = (rows - h_in) // 2, (cols - w_in) // 2
     x = np.zeros((rows, cols, ci), dtype=np.int32)
@@ -72,10 +69,6 @@ def make_inputs(rng, h_in=49, w_in=10, ci=1, co=64):
         "b": rng.integers(*BIAS, size=co, dtype=np.int32, endpoint=True),
         "out": np.zeros((h, w, co), dtype=np.int8),
     }
-
-
-def macs(h_in=49, w_in=10, ci=1, co=64):
-    return KH * KW * ci * co * out_size(h_in) * out_size(w_in)
 
 
 SPEC = KernelSpec(
@@ -91,12 +84,9 @@ SPEC = KernelSpec(
     make_inputs=make_inputs,
     inout=("out",),
     ref=conv2d_int_ref,
-    flops=lambda **s: 2 * macs(**s),
-    bytes_moved=lambda h_in=49, w_in=10, ci=1, co=64: (
-        4 * (S * (out_size(h_in) - 1) + KH) * (S * (out_size(w_in) - 1) + KW) * ci
-        + KH * KW * ci * co
-        + 4 * co
-        + out_size(h_in) * out_size(w_in) * co
+    flops=lambda h=25, w=5, ci=1, co=64: 2 * KH * KW * ci * co * h * w,
+    bytes_moved=lambda h=25, w=5, ci=1, co=64: (
+        4 * (S * (h - 1) + KH) * (S * (w - 1) + KW) * ci + KH * KW * ci * co + 4 * co + h * w * co
     ),
     tags=("conv", "reduction"),
     sweep_sizes=(KWS, SMALL),

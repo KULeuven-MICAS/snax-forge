@@ -7,7 +7,7 @@ Rules (D117):
 - An entry is a choice with a real alternative that someone may want to reverse: direction, ownership, the interfaces between components, the order of work. Implementation details live in the module's docstring and its tests.
 - An entry says what was decided, why, and where the detail lives, in a few short bullets; an edge case only when there is one. A change is written into the entry, not chained after it.
 - Entries merged into one keep all their numbers in its heading, so a cite of any of them still finds it. A number is never changed or reused; the text of a removed entry is in git history.
-- A new decision gets the next free number, under the area it belongs to. Next free number: **D220** (D212–D214 left to E2E1's image pipeline).
+- A new decision gets the next free number, under the area it belongs to. Next free number: **D222** (D212–D214 left to E2E1's image pipeline, D220 to CONV1's lane map over two loops).
 
 Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29–D45, D47–D50, D53, D54, D56, D58–D63, D65–D67, D69, D74, D76–D78, D80, D81, D83, D88–D97, D100, D101, D103, D104, D106, D107, D109, D110, D114, D115, D119, D124, D127, D128, D132, D133, D138–D141, D151, D156, D159, D160, D181.
 
@@ -143,10 +143,11 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Why:** HLS tools narrow a product themselves; at `i8` the default's 32 × 32 multipliers on sign-extended int8 would cost E7 area for a reason that is not the engine's structure. Off by default, so the char tables, the cluster synthesis and §C's runs stay as measured until E7's int8 probe says whether it should become the default (open item 134). SNAX-GVSoC and the estimate need no change: the product is the same.
 - **Where:** `hw/chisel/` (`Mac`, `SimdLanes`, param `narrowMul`); set per design with `--set design.narrow_mul=true` (TOOL.md); CONTRACTS, "Accelerator RTL spec". No BRM carries it: the BRMs, the estimate and SNAX-GVSoC see the same product.
 
-### D163 · D187 — A fold's seed is a port
+### D163 · D187 · D221 — A fold's seed is a port
 
 - **Decided:** a fold's result read only by an elementwise nest of the same op (mvt's x₁ + A y₁, in place, or a layer's z = W a + b into a new container) is folded in as the fold's seed, a per-job port read on a job's first firing, by `fuse_seed` (inverse `unfuse_seed`). A seed has its output's lanes: one for a lane fold (`TreeAccumulate`, `SerialAccumulate`), W for a `Mac` (BRM `mac`'s `seed` port at design param `seed` 1, first firing `seed + a·b`). Only these three take one; their unseeded RTL and the group's rule are unchanged.
-- **Why:** no vecadd after the fold and no "init" port on every block; the column form (mvt's x₂ + Aᵀ y₂) needs no link and no second unit.
+- **A broadcast seed (D221):** the seed may be read under fewer of the output's loops (a conv's bias b[c] for z[p, c]) into a new container: `fuse_seed` maps the reader's variables onto the fold's subset, the port may skip a firing loop outside one it uses (`named_rates`), and its streamer runs over those loops at stride 0, so each job reads its seed again; across copies it is shared or distributed as any read (D217).
+- **Why:** no vecadd after the fold and no "init" port on every block; the column form (mvt's x₂ + Aᵀ y₂) needs no link and no second unit. A conv's bias is one per channel for every pixel; through L1 it would cost each layer's int32 sums a pass.
 - **Where:** CONTRACTS, "Block runtime model" and "Recipe".
 
 ### D186 — A broadcast input: one lane given to all

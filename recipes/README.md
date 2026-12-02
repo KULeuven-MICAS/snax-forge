@@ -32,7 +32,7 @@ An id is the kernel, then words in this order, each from the lists below; a word
 | How x is added (q += A p), the sum carried or the halves combined, after the form | (none) | q = A p |
 | | `add` | a separate `vadd` reading q through L1 |
 | | `chain` | the `vadd` linked into the same group |
-| | `seed` | the fold starts from x (D163, D187) |
+| | `seed` | the fold starts from x (D163, D187), a bias per channel read again for every pixel (D221) |
 | | `strip` | the columns in strips outermost, each row's sum carried to the next strip through L1 as its own seed, the first strip's 0 (D192) |
 | | `scale` | each matrix first scaled by its kernel scalar in a `simd` unit, the scaled matrix through L1 (gesummv as written) |
 | | `axpby` | the two halves' sums scaled and added in one `simd` axpby, the scalars moved past the sums (`factor_out`, D198) |
@@ -47,7 +47,7 @@ An id is the kernel, then words in this order, each from the lists below; a word
 | | `fork` | both halves read A (gesummv's x) through one reader, in one group of two chains (`fork_read`, D189), or a buffered branch down one chain (D196) |
 | | `join` | both halves read x through one reader (`fork_read`, D189) and their sums are linked into one unit, a join of links (D215): one group, one chain into it |
 | Requant (the MLP) | (none) | each requant a unit of its own, a and z through L1 |
-| | `rqlink` | each requant linked behind its layer's fold in the layer's group, one lane |
+| | `rqlink` | each requant linked behind its layer's fold in the layer's group: one lane in the MLP, the fold's lanes in the conv, a lane a copy behind an array |
 | Type | (none) | int64 |
 | | `i<b>` | inputs of b bits |
 | | `o<b>` | the output of b bits, when it differs from the inputs |
@@ -84,6 +84,9 @@ The one-unit kernels take a word for their fold or scalar instead of a form: `tr
 | `mlp_int_v1` | dl | `mlp_int_dot2seed_shared_i8_o32` | One seeded `dot_v2` group (the fold starts from the bias, D163) and one requant `simd` unit of W lanes, each bound at every layer it serves (`share`, D165): the layers run in turn, so one engine does all three matvecs and one unit both requants. Every z and a goes through L1. |
 | `mlp_int_v2` | dl | `mlp_int_dot2seed_rqlink_i8_o32` | A seeded `dot_v2` group per layer, the requant of layers 1 and 2 linked behind its fold in the same group at one lane (the fold gives a sum a row): only a1 and a2 go through L1. |
 | `mlp_int_col3_v1` | dl | `mlp_int_col3_dot2seed_colbank_rqlink_link_i8_o32` | `mlp_int_v2`'s layers 1 and 2, then layer 3 in the column form's bank: one `Mac` of W3 lanes and R3 rows (R3 · W3 = D3, D191) seeded with b3, w3 read along its rows, a2 linked from requant 2 into the `Mac`'s held input, read once a row (D190, D197). Only a1 goes through L1. |
+| `conv2d_int_v1` | dl | `conv2d_int_colseed_rqlink_i32_o8` | KWS's first conv in the column form: one `Mac` of W_l lanes over the output channels, the 40 taps of a window folded in time, each tap's input broadcast to the lanes (D186), read as int32 two pixels a word at stride 2; the sum seeded from the bias per channel, read again for every pixel (D221); the requant linked behind the `Mac` at W_l lanes. W_l multiply-adds a cycle. |
+| `pwconv2d_int_v1` | dl | `pwconv2d_int_innerseed_i8` | KWS's pointwise layer on GEMM1's inner array (`matmul_v4`): a `dot_v3` of K_u lanes over Cin copied over M_u pixels and N_u output channels, the pixels' last tile partly pad copies (125 on 8), the sum seeded from the bias per channel, read again for every pixel tile (D221). The requant is a `simd` unit of W_rq lanes of its own, the int32 sums through L1. M_u · N_u · K_u multiply-adds a cycle. |
+| `pwconv2d_int_v2` | dl | `pwconv2d_int_innerseed_rqlink_i8` | `pwconv2d_int_v1` with the requant linked behind the sum in the array's group and copied with it (D217): M_u × N_u copies of a one-lane requant, each firing once per K / K_u firings; only x, the weights, the bias and the int8 output through L1. |
 | `dot_v1` | dot | `dot1` | A `vmul` and a `vsum` as two accelerators, the products written to L1 and read back. The first of the six dot variants, the one the others are measured against. |
 | `dot_v1_1` | dot | `dot1_enc` | `dot_v1` with its two units encapsulated as one accelerator: one streamer set, two tasks. |
 | `dot_v1_2` | dot | `dot1_ports` | `dot_v1` with the products' container on shared ports (`share_ports`): `vmul`'s writer and `vsum`'s reader on one streamer set. |

@@ -865,8 +865,8 @@ def pad_content(g: Graph, c: str, seen: frozenset[str] = frozenset()) -> int | N
 
 def _connect_pad(design: Design) -> Iterable[Problem]:
     """A tail's padding is in the data, never masked by the hardware: a container an
-    accelerator writes holds its pad lanes' values too, so a fold may read it through a tail
-    only when those are the fold's identity (``pad_content``: dot 1 at W_mul = W_sum = 10, 0 ×
+    accelerator writes holds its pad lanes' values too, so a fold may read it through a tail on
+    a loop it reduces only when those are the fold's identity (``pad_content``: dot 1 at W_mul = W_sum = 10, 0 ×
     0 = 0, add's); a producer that never writes the pad words is refused until the program
     writes the identity there; and every reader of a container must need the
     same pad."""
@@ -880,7 +880,10 @@ def _connect_pad(design: Design) -> Iterable[Problem]:
             reads = [m for m in n.inputs.values() if m.data == c]
             if not (writers and tailed and fold_op(n) and reads):
                 continue
-            if not any(tailed & set(m.names) for m in reads):
+            # a tail on a loop the fold's output moves with (the pixels of a copied array) gives
+            # pad outputs, which land in the output's padding; only a reduced loop's tail sums pads
+            summed = tailed - set().union(*(m.names for m in n.outputs.values()))
+            if not any(summed & set(m.names) for m in reads):
                 continue
             held = pad_content(g, c)
             identity = int(REDUCE_OPS[fold_op(n)].identity(np.dtype(g.containers[c].dtype)))
