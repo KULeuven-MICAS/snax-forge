@@ -254,7 +254,7 @@ Dates: 20 Nov, track A's target (fine if it slips); 27 Nov, the softmax gate (mi
 
 ## Open Items
 
-Questions not decided yet. Numbers are never reused; a closed item is removed, and where it closed is in git history. Next free number: 199.
+Questions not decided yet. Numbers are never reused; a closed item is removed, and where it closed is in git history. Next free number: 202.
 
 1. BRM dataflow notation: `affine` and `stream` (D70), frozen in M6.
 2. What automated search reads and how a sweep is configured (DSE1, M8).
@@ -368,6 +368,9 @@ Questions not decided yet. Numbers are never reused; a closed item is removed, a
 197. Staggered tiles, a layout for later: keep A's and B's tiles packed (one 1-D DMA copy each, unlike D219's interleaving) but store B's tiles with k fastest (tile n_t · K_t + k_t, as A's m_t · K_t + k_t already is) and start B one tile past a multiple of a bank row from A. Both tiles of a firing then follow k_t through the bank groups with a fixed offset and never share one, when K / K_u is a multiple of the bank groups (4 at 64-byte tiles). Expected at 64³, 512: the group near 515 cycles as interleaved, the copies as tiled, the window near 1 090 against tiled's 1 251. Needs a tile order in the layout, data.h writing B in it, and placement offsetting B. Left for later in GEMM1 (13 % on the window, a case narrow to this bank geometry).
 198. Visual wake words (MLPerf Tiny's MobileNetV1 at α = 0.25, 96 × 96 × 3) after the paper: 13 depthwise-separable pairs from 48 × 48 × 8 to 3 × 3 × 256, four depthwise at stride 2, on CONV1's units with only the run-time sizes changed (one RTL for both models, checked by generating both and comparing the SV). Every pair fits L1 alone (the largest, 48 × 48 × 8 → 16 with its requant in line, about 74 KiB), the weights (about 200 KiB) do not, so a DMA a layer from L2. The depthwise's beat-delay form takes two beats a firing at stride 2. A first step is the estimate alone over the 26 layers.
 
+199. The depthwise unit's other forms beside CONV1's pick (all 9 taps in space, `dot_v3` copies over channels): F1, taps in time (a `Mac` with lanes over channels, T = 9; 9000 cycles at W = 8, 1125 at W = 64 on KWS's 25 × 5 × 64 layer), and F2, a row of taps in space (a `dot_v3` of 3 lanes over kw, kh folded in time, 8 copies over channels; 3000 cycles). Neither needs a new block; both would give forge's tree below the pick, and F1 against the pick tests whether the adder tree's energy saving (GEMM1: the tree halves the datapath's energy against a `Mac` per product) holds for a 3 × 3 window.
+200. F4, the depthwise unit with reuse: three row streams, each through a link that delays it by whole beats (D206's halo with a step of one beat), give the 9 taps from 3 reads, so each input is read 3 times instead of 9. On KWS's 7-pixel padded rows the delays refill every row, about 1400 cycles against the pick's 1000; on wide rows (visual wake words, open item 198) the fill vanishes and the reads drop to a third. A new block with a seeded spec, a SNAX-GVSoC component and a char row.
+201. A weight vector held for a job: a depthwise unit's 9 tap weights do not use the pixel loops, so they could be read once per channel tile and held, halving the unit's L1 reads (today they are read every firing, as many as x). D190 holds a scalar for a bank's row; this would hold T beats of W elements for a job, a new held form and a D-number.
 ## Sync Reminders
 
 - After every change done with Claude, update this file and log any design change in `docs/DECISIONS.md` (rules at its top).
