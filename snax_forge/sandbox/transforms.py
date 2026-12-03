@@ -1490,6 +1490,16 @@ def encapsulate(g: Graph, accelerator: str, units: list[str]) -> Graph:
     if graph_order != units:
         raise SandboxError(f"{what}: units {units} in another order than the graph runs them, "
                            f"{graph_order}; the groups keep the graph's order")  # fmt: skip
+
+    def group(n: Node) -> str:
+        return n.attrs.get("group", n.attrs["instance"])
+
+    groups = {group(n) for n in nodes if n.attrs["instance"] in units}
+    left = [u for u in order if u not in units
+            and any(group(n) in groups for n in nodes if n.attrs["instance"] == u)]  # fmt: skip
+    if left:  # a group is one streamer set's: all its units or none
+        raise SandboxError(f"{what}: {left} share a group with {units} but are not listed; "
+                           f"list every unit of the groups {sorted(groups)}")  # fmt: skip
     for n in nodes:
         if n.attrs["instance"] in units:
             n.attrs["accelerator"] = accelerator

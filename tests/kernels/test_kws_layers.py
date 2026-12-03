@@ -54,3 +54,11 @@ def test_the_window_imports_as_a_product_and_a_fold_over_its_taps(name, x):
         (tasklet,) = tasklet.body
     assert tasklet.inputs["a"].data == "x" and tasklet.inputs["a"].subset == x
     assert fold.id == "sum_map"
+
+
+def test_ds_cnns_sizes_come_back_from_its_padded_buffers():
+    """No argument of ds_cnn is H × W: its sizes are solved from the padded buffers' H + 2 and
+    W + 2 and the classifier's N."""
+    spec = load("ds_cnn")
+    args = spec.make_inputs(np.random.default_rng(0), h=3, w=2, c=16, n=12)
+    assert spec.bind_symbols(args) == {"H": 3, "W": 2, "C": 16, "N": 12}

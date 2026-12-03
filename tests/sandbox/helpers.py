@@ -49,7 +49,7 @@ RECIPES = sorted(recipe_paths())  # every recipe's name, from every folder (find
 # Whole models, whose graphs are too large for the sweeps over every step's graph (the sites'
 # refusals on one of ds_cnn's unbound graphs take more than a minute): they apply and check as
 # every recipe does, and test_models.py checks their last graph.
-MODELS = ("ds_cnn_v1",)
+MODELS = ("ds_cnn_v1", "ds_cnn_v1_1")
 STEPPED = [r for r in RECIPES if r not in MODELS]  # the per-step sweeps' recipes
 START = {"vecadd_v1_4": "vecadd_v1"}  # starts from that recipe's last graph
 

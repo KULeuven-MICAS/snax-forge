@@ -1,6 +1,6 @@
 {
  "name": "kws",
- "about": "Keyword spotting (DS-CNN, MLPerf Tiny) at its own sizes: each layer's units alone (the conv in its column and row forms, the depthwise's taps, the pointwise's inner array at 512 and 256 multiply-adds a cycle) and the whole model with one unit per layer type (the four depthwise layers on one, the four pointwise on one); every recipe is checked step by step at its defaults by the tests, so the points check only the last graph against the kernel",
+ "about": "Keyword spotting (DS-CNN, MLPerf Tiny) at its own sizes: each layer's units alone (the conv in its column and row forms, the depthwise's taps, the pointwise's inner array at 512 and 256 multiply-adds a cycle) and the whole model with one unit per layer type (the four depthwise layers on one, the four pointwise on one), as separate accelerators and as one accelerator whose movers the five share; every recipe is checked step by step at its defaults by the tests, so the points check only the last graph against the kernel",
  "platform": "platforms/snax_forge.json",
  "sets": ["design.data=full", "memory.passes.layout=padded_rows"],
  "check": "last",
@@ -10,6 +10,7 @@
   {"id": "dw_taps", "kernel": "dwconv2d_int", "branch": "depthwise", "label": "9 lanes × 8 copies", "W": 72, "recipe": "recipes/dl/dwconv2d_int_v1.json", "sets": ["H=25", "W=5", "C=64", "C_u=8"]},
   {"id": "pw_inner_512", "kernel": "pwconv2d_int", "branch": "pointwise", "label": "inner array 8 × 8 × 8", "W": 512, "recipe": "recipes/dl/pwconv2d_int_v2.json", "sets": ["P=125", "CI=64", "CO=64", "M_u=8"]},
   {"id": "pw_inner_256", "kernel": "pwconv2d_int", "branch": "pointwise", "label": "inner array 4 × 8 × 8", "W": 256, "recipe": "recipes/dl/pwconv2d_int_v2.json", "sets": ["P=125", "CI=64", "CO=64", "M_u=4"]},
-  {"id": "ds_cnn_separate", "kernel": "ds_cnn", "branch": "model", "label": "a unit per layer type, separate accelerators", "W": 472, "recipe": "recipes/dl/ds_cnn_v1.json", "sets": ["H=25", "W=5", "C=64", "N=12"]}
+  {"id": "ds_cnn_separate", "kernel": "ds_cnn", "branch": "model", "label": "a unit per layer type, separate accelerators", "W": 472, "recipe": "recipes/dl/ds_cnn_v1.json", "sets": ["H=25", "W=5", "C=64", "N=12"]},
+  {"id": "ds_cnn_shared_ports", "kernel": "ds_cnn", "branch": "model", "label": "a unit per layer type, one accelerator sharing its movers", "W": 472, "recipe": "recipes/dl/ds_cnn_v1_1.json", "sets": ["H=25", "W=5", "C=64", "N=12"]}
  ]
 }

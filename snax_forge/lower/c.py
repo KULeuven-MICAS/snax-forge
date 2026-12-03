@@ -391,6 +391,8 @@ class _Program:
         )
         bounds, strides = list(v["temporal_bounds"]), list(v["temporal_strides"])
         spatial = list(v["spatial_strides"])  # check_values checked every count against the dims
+        if shared is not None:  # the user's strides as its mover's (a run nested over it)
+            spatial = shared.strides(s.component, spatial)
         if shared is not None and shared.masked and shared.user(s.component).num_ch == 1:
             # one channel of a masked mover: its spatial stride is no lane's address, so 0; a
             # mask that failed would write the other lanes over this one's word

@@ -51,7 +51,8 @@ def _only_a_checked_design_makes_a_point():
 def _a_port_that_does_not_fit_its_mover_is_refused():
     g = steps("dot_v1_2", W=4)[-1]
     found = resolve(Platform.load(SNAX_FORGE), g, instances(g))
-    found["vsum_a"] = replace(found["vsum_a"], spatial_bounds=(2, 2))
+    found["vmul_a"] = replace(found["vmul_a"], spatial_bounds=(3, 2))  # the mover's shape
+    found["vsum_a"] = replace(found["vsum_a"], spatial_bounds=(2, 2))  # neither it nor a run
     shared_movers(g, found)
 
 
@@ -59,7 +60,7 @@ CASES = [
     pytest.param(_the_dma_refuses_a_layout_off_a_beat, LayoutError, 'not contiguous from a 64-byte beat', id='the_dma_refuses_a_layout_off_a_beat'),
     pytest.param(_saved_as_renames_and_keeps_the_record, DesignError, 'not an identifier', id='saved_as_renames_and_keeps_the_record'),
     pytest.param(_only_a_checked_design_makes_a_point, ValueError, 'checks passed', id='only_a_checked_design_makes_a_point'),
-    pytest.param(_a_port_that_does_not_fit_its_mover_is_refused, ShareError, "vsum_a's spatial bounds \\[2, 2\\] \\(in words\\) do not fit in the first channels of vmul_a's \\[4\\]", id='a_port_that_does_not_fit_its_mover_is_refused'),
+    pytest.param(_a_port_that_does_not_fit_its_mover_is_refused, ShareError, "vsum_a's spatial bounds \\[2, 2\\] \\(in words\\) do not fit on the mover's \\[3, 2\\]", id='a_port_that_does_not_fit_its_mover_is_refused'),
 ]  # fmt: skip
 
 

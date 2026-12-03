@@ -26,7 +26,7 @@ def point(name: str, pid: str):
 
 
 def test_the_sets_load_with_unique_ids_and_full_range_data():
-    for name, n in (("forms", 22), ("limits", 36), ("e2e", 30), ("gemm", 16), ("kws", 6)):
+    for name, n in (("forms", 22), ("limits", 36), ("e2e", 30), ("gemm", 16), ("kws", 7)):
         _, points = paper.load_set(name)
         assert len(points) == n
         assert all("design.data=full" in p.sets for p in points)
@@ -127,7 +127,7 @@ def test_the_inner_array_at_128_beats_the_outer_one():
 def test_keyword_spotting_takes_the_sum_of_its_layers():
     """The README's keyword-spotting line: each layer's unit alone, and the whole model, whose
     cycles are its layers' (the conv, 4 depthwise and 4 pointwise, the pool and the classifier,
-    in turn), applied without the step checks as the set says."""
+    in turn), separate and on one accelerator sharing its movers."""
     rows = {pid: paper.row_of(*point("kws", pid), run=False)
             for pid in ("conv_column", "dw_taps", "pw_inner_512", "ds_cnn_separate")}  # fmt: skip
     assert all(r["status"] == "ok" for r in rows.values())
@@ -135,3 +135,6 @@ def test_keyword_spotting_takes_the_sum_of_its_layers():
         "conv_column": 5002, "dw_taps": 1001, "pw_inner_512": 1025, "ds_cnn_separate": 16509}  # fmt: skip
     assert rows["ds_cnn_separate"]["xbar_inputs"] == 102
     assert rows["ds_cnn_separate"]["area_design_um2"] == pytest.approx(933.3e3, rel=1e-3)
+    shared = paper.row_of(*point("kws", "ds_cnn_shared_ports"), run=False)
+    assert (shared["est_cycles"], shared["xbar_inputs"]) == (16509, 56)
+    assert shared["area_design_um2"] == pytest.approx(597.2e3, rel=1e-3)

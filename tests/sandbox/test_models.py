@@ -1,40 +1,78 @@
 """Whole models (``helpers.MODELS``), on their last graph only: keyword spotting's ``ds_cnn_v1``
-at its small default (3 × 2 output pixels, 16 channels). The four depthwise layers run on one
-group and the four pointwise on another (``share``), so LOWER runs each group once per layer,
-in the model's order; the design checks pass, and every site refuses as its transform does."""
+and ``ds_cnn_v1_1`` at their small default (3 × 2 output pixels, 16 channels). The four
+depthwise layers run on one group and the four pointwise on another (``share``), so LOWER runs
+each group once per layer, in the model's order; ``ds_cnn_v1_1`` puts the five groups on one
+accelerator whose movers they share, the ports of other shapes laid on them as runs of words. The design
+checks pass, every site refuses as its transform does, and the last graph draws well formed."""
 
 from __future__ import annotations
+
+from pathlib import Path
 
 import pytest
 
 from snax_forge.design import Design, DesignPoint, Platform, run_checks
-from snax_forge.design.streamers import group_of
+from snax_forge.design.streamers import (
+    accelerator_of,
+    group_of,
+    instances,
+    resolve,
+    set_channels,
+    shared_movers,
+)
 from snax_forge.lower import task_list
 from snax_forge.lower.tasks import Configure
 from snax_forge.sandbox.transforms import _accelerated
+from snax_forge.viz.dfg.api import Entry, graph_view
 from tests.design.helpers import SNAX_FORGE
+from tests.viz.test_drawing import problems
 
-from .helpers import recipe_graphs
+from .helpers import MODELS, recipe_graphs
 from .test_sites import _refusals_match
 
-pytestmark = pytest.mark.xdist_group("recipe-ds_cnn_v1")  # recipe_graphs cached with its sweeps
+GROUPS = ("conv", "dw1", "pw1", "pool", "fc")
+# each case on its recipe's xdist group, where recipe_graphs is cached with its sweeps
+BY_MODEL = [pytest.param(m, marks=pytest.mark.xdist_group(f"recipe-{m}")) for m in MODELS]
 
 
-def last() -> object:
-    return recipe_graphs("ds_cnn_v1")[1][-1]
+def last(name: str) -> object:
+    return recipe_graphs(name)[1][-1]
 
 
-def test_one_group_per_layer_type_each_run_once_per_layer():
-    g = last()
-    assert list(dict.fromkeys(group_of(n) for n in _accelerated(g))) == [
-        "conv", "dw1", "pw1", "pool", "fc"]  # fmt: skip
+@pytest.mark.parametrize("name", BY_MODEL)
+def test_one_group_per_layer_type_each_run_once_per_layer(name):
+    g = last(name)
+    assert list(dict.fromkeys(group_of(n) for n in _accelerated(g))) == list(GROUPS)
     d = Design(Platform.load(SNAX_FORGE), g)
     assert run_checks(d) == []
-    tasks = task_list(DesignPoint.of(d, "ds_cnn_v1")).steps
-    groups = ("conv", "dw1", "pw1", "pool", "fc")
-    runs = [s.component for s in tasks if isinstance(s, Configure) and s.component in groups]
+    tasks = task_list(DesignPoint.of(d, name)).steps
+    runs = [s.component for s in tasks if isinstance(s, Configure) and s.component in GROUPS]
     assert runs == ["conv", *["dw1", "pw1"] * 4, "pool", "fc"]
 
 
-def test_every_site_refuses_as_its_transform_on_the_last_graph():
-    _refusals_match(last())
+@pytest.mark.xdist_group("recipe-ds_cnn_v1_1")
+def test_the_shared_model_takes_one_set_of_movers():
+    """ds_cnn_v1_1: one accelerator, four movers whose users are the groups' k-th widest ports;
+    reader 0 takes the depthwise's 3 × 3 window, the conv's bias (8 words) as a run on it."""
+    g = last("ds_cnn_v1_1")
+    assert {accelerator_of(n) for n in _accelerated(g)} == {"kws"}
+    d = Design(Platform.load(SNAX_FORGE), g)
+    shell = resolve(d.platform, g, instances(g))
+    (movers,) = shared_movers(g, shell).values()
+    assert [(m.name, m.spatial_bounds) for m in movers] == [
+        ("reader0", (1, 3, 3)), ("reader1", (1, 3, 3)), ("reader2", (4,)), ("writer0", (2,))]  # fmt: skip
+    seed = movers[0].user("mac_seed")
+    assert (seed.num_ch, seed.bounds) == (8, (8,))
+    assert movers[0].strides("mac_seed", [8]) == [8, 8, 24]
+    assert set_channels(g, shell) == {"kws": 24}  # the movers' 9 + 9 + 4 + 2 channels
+
+
+@pytest.mark.parametrize("name", BY_MODEL)
+def test_every_site_refuses_as_its_transform_on_the_last_graph(name):
+    _refusals_match(last(name))
+
+
+@pytest.mark.parametrize("name", BY_MODEL)
+def test_the_last_graph_draws_well_formed(name):
+    view = graph_view(Entry(name, Path(f"{name}.snaxdfg"), last(name), None))
+    assert problems(view["drawing"]) == []

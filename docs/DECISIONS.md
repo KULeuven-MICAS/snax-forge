@@ -7,7 +7,7 @@ Rules (D117):
 - An entry is a choice with a real alternative that someone may want to reverse: direction, ownership, the interfaces between components, the order of work. Implementation details live in the module's docstring and its tests.
 - An entry says what was decided, why, and where the detail lives, in a few short bullets; an edge case only when there is one. A change is written into the entry, not chained after it.
 - Entries merged into one keep all their numbers in its heading, so a cite of any of them still finds it. A number is never changed or reused; the text of a removed entry is in git history.
-- A new decision gets the next free number, under the area it belongs to. Next free number: **D222** (D212–D214 left to E2E1's image pipeline).
+- A new decision gets the next free number, under the area it belongs to. Next free number: **D223** (D212–D214 left to E2E1's image pipeline).
 
 Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29–D45, D47–D50, D53, D54, D56, D58–D63, D65–D67, D69, D74, D76–D78, D80, D81, D83, D88–D97, D100, D101, D103, D104, D106, D107, D109, D110, D114, D115, D119, D124, D127, D128, D132, D133, D138–D141, D151, D156, D159, D160, D181.
 
@@ -317,6 +317,12 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Decided:** one streamer per accelerator port; a bank word packs num_slc = 64 / b elements, little-endian. An input with W a multiple of num_slc is wire-sliced on num_ch = W / num_slc channels; with W dividing num_slc a slicer takes a word on num_ch = 1 and gives d_in = num_slc / W pops, only while its group is busy, cleared at start. An output is wired, or packed: d_out = num_slc / W results a word, sent when full or on the last push. Other W are refused with the fix; with an outer loop, d_in or d_out divides the innermost count. The flow places both. `share_ports` (off by default, sets in series, D158) puts a writer and reader on one set by `PORT_MUX_SEL`; a streamer starts after its group is idle (D179).
 - **Why:** the streamer matches snax_cluster's, the slicer is safe in any start order, and shared movers save crossbar inputs.
 - **Where:** `design/streamers.py`; `FifoSlicer`, `FifoPacker`, `SnaxSlicer`, `SnaxPacker`; CONTRACTS, "Platform" and "Accelerator RTL spec".
+
+### D222 — A shared mover takes ports of other shapes as runs of words
+
+- **Decided:** a shared mover's spatial bounds are those of its user with most dimensions past 1 (on a tie the widest), the slowest raised until the mover has as many channels as its widest user. A user of its bounds but a smaller slowest takes its first channels as before (D169); a user whose bounds have one dimension past 1, a run of words at that dimension's stride t, is laid on the mover's dimensions with nested strides (s_k = t times the bounds before k), so mover channel c is its c-th word, and `ENABLED_CHANNEL` switches its first channels on. Any other shape stays `share.shape`. Sets whose ports all share one shape come out as before.
+- **Why:** a model's units differ in shape (keyword spotting's depthwise reads 3 × 3 words, its pointwise 8, its conv's bias 32 in a row), so with D169 alone no two of them could share a mover; laid as runs, all five layer types share one set of movers (102 crossbar inputs down to 56). The streamer already takes its spatial strides and channel enables per task, so only the program's strides change.
+- **Where:** `design/streamers.py` (`mover_bounds`, `mover_strides`, `shared_movers`), `lower/c.py`; CONTRACTS, "Recipe" (`share_ports`) and "Accelerator RTL spec"; `recipes/dl/ds_cnn_v1_1`.
 
 ### D86 · D105 · D144 — Memory: planned by passes, chained through L1, padded in the data
 

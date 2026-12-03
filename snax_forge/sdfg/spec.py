@@ -8,6 +8,7 @@ from typing import Any
 
 import dace
 import numpy as np
+import sympy
 
 
 @dataclass(frozen=True)
@@ -121,8 +122,11 @@ class KernelSpec:
         return self.ref if self.ref is not None else self.func
 
     def bind_symbols(self, args: dict) -> dict[str, int]:
-        """Match symbolic dims against actual array shapes. Generic over rank."""
+        """Match symbolic dims against actual array shapes. Generic over rank: a dim that is a
+        symbol gives it, then one that is an expression of a single symbol not yet given
+        (ds_cnn's padded ``H + 2``) is solved for it."""
         out: dict[str, int] = {}
+        exprs = []
         for name, desc in self.descriptors.items():
             arr = args.get(name)
             if arr is None or not hasattr(desc, "shape"):
@@ -131,4 +135,12 @@ class KernelSpec:
             for sym, dim in zip(desc.shape, np.shape(arr), strict=False):
                 if isinstance(sym, dace.symbolic.symbol):
                     out[str(sym)] = int(dim)
+                elif getattr(sym, "free_symbols", None):
+                    exprs.append((sym, int(dim)))
+        for e, dim in exprs:
+            free = [x for x in e.free_symbols if str(x) not in out]
+            if len(free) == 1:
+                roots = [r for r in sympy.solve(e - dim, free[0]) if r.is_integer]
+                if len(roots) == 1:
+                    out[str(free[0])] = int(roots[0])
         return out
