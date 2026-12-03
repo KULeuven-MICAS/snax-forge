@@ -1,7 +1,7 @@
 {
  "name": "pwconv2d_int_v2",
  "id": "pwconv2d_int_innerseed_rqlink_i8",
- "description": "`pwconv2d_int_v1` with the requant linked behind the sum in the array's group and copied with it (D217): M_u \u00d7 N_u copies of a one-lane requant, each firing once per K / K_u firings; only x, the weights, the bias and the int8 output through L1.",
+ "description": "`pwconv2d_int_v1` with the requant linked behind the sum in the array's group and copied with it (D217): M_u × N_u copies of a one-lane requant, each firing once per K / K_u firings; only x, the weights, the bias and the int8 output through L1.",
  "kernel": "pwconv2d_int",
  "symbols": {
   "P": "P",
@@ -9,9 +9,9 @@
   "CO": "CO"
  },
  "params": {
-  "P": 125,
-  "CI": 64,
-  "CO": 64,
+  "P": 12,
+  "CI": 16,
+  "CO": 16,
   "M_u": 8,
   "N_u": 8,
   "K_u": 8

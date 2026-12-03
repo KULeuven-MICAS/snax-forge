@@ -583,21 +583,34 @@ def _beat_dims(graph: Graph, node: Node, port: str, lanes: list[int]) -> list[tu
     strides = _strides(graph, m.data)
     what = f"node {node.id}.{port}"
     dims: list[tuple[int, int, int]] = []
-    ranges = 0
+    ranged = [k for k, d in enumerate(m.subset) if len(parse_dim(d, what)) == 3]
     for k, d in enumerate(m.subset):
         parts = parse_dim(d, what)
         for level, lp in enumerate(cl):
             co = expr.linear(parts[0], [lp.var])[1][lp.var] if lp.var in m.names else 0
             if co:
                 dims.append((abs(int(co)) * lp.step * strides[k], lp.count, level))
-        if len(parts) == 3:
-            ranges += 1
-            dims.append((parts[2] * strides[k], int(prod(lanes)), -1))
+        if len(parts) == 3:  # NB (D220): lanes over several maps, a range each, outer first
+            n = int(prod(lanes)) if len(ranged) == 1 else _range_count(graph, parts, what)
+            dims.append((parts[2] * strides[k], n, _lane_source(len(ranged) - 1 - ranged.index(k))))
     used = sum(1 for d in dims if d[2] >= 0)
-    if used != sum(1 for lp in cl if lp.var in m.names) or ranges > 1:
+    if used != sum(1 for lp in cl if lp.var in m.names):
         raise ValueError(f"{what}: a copy loop indexes more than one dimension of {m.data}")
     dims = sorted((d for d in dims if d[1] > 1), key=lambda d: d[0]) or [(1, 1, -2)]
     return dims if dims[0][0] == 1 else [(1, 1, -2), *dims]
+
+
+def _lane_source(j: int) -> int:
+    """A beat dimension's source for the lanes: -1 for the innermost lane map's range (the only
+    one but where the lanes run over several maps), -10 - j for the j-th out from it; -2 is the leading pad's."""
+    return -1 if j == 0 else -10 - j
+
+
+def _range_count(graph: Graph, parts: tuple[Any, ...], what: str) -> int:
+    """The elements a lanes' range ``begin:end:step`` takes."""
+    names = sorted(expr.names(str(parts[0])) | expr.names(str(parts[1])))
+    diff = expr.linear(f"({parts[1]}) - ({parts[0]})", names)[0]
+    return len(range(0, int(expr.evaluate(diff, graph.bound_symbols)), parts[2]))
 
 
 def port_shape(graph: Graph, node: Node, port: str, lanes: list[int]) -> list[int]:
@@ -619,10 +632,17 @@ def beat_map(graph: Graph, node: Node, port: str, lanes: list[int]) -> tuple[lis
     dims = _beat_dims(graph, node, port, lanes)
     if not dims:
         return [0] * len(cl), 1
-    pos, at = 1, {}
+    pos, at, count = 1, {}, {}
     for _, b, src in dims:
-        at[src] = pos
+        at[src], count[src] = pos, b
         pos *= b
+    j = 1  # NB (D220): lanes over several maps sit in the beat as one run, the inner one first
+    while _lane_source(j) in at:
+        inner = _lane_source(j - 1)
+        if at.get(inner, 0) * count.get(inner, 1) != at[_lane_source(j)]:
+            raise ValueError(f"node {node.id}.{port}: its lanes over several maps are not one run "
+                             "of its beat, inner map first")  # fmt: skip
+        j += 1
     return [at.get(level, 0) for level in range(len(cl))], at.get(-1, 0)
 
 
@@ -681,10 +701,12 @@ def port_per_word(
 
 
 def port_loops(inst: Instance, port: str, memlet: Memlet, loops: list[Loop],
-               carried: bool = False) -> list[Loop]:  # fmt: skip
+               carried: bool = False, fold: Memlet | None = None) -> list[Loop]:  # fmt: skip
     """The firing loops a port's streamer runs over: all of them at rate 1 but a held input's
     bank loops; for a named rate, which moves one beat per T firings, the loops its
-    memlet uses, and a seed's or a ``carried`` port's the loops that revisit it too."""
+    memlet uses, and a seed's or a ``carried`` port's the loops that revisit it too. A seed
+    folds the loops its fold's output ``fold`` (``seed_fold``) folds, its own memlet's when
+    None."""
     if is_held(inst, port, memlet, loops):
         rows = bank_loops(inst, loops)
         return [lp for lp in loops if lp not in rows]
@@ -699,10 +721,18 @@ def port_loops(inst: Instance, port: str, memlet: Memlet, loops: list[Loop],
         # read again under an outer loop it does not use (a bias per channel for every pixel)
         rows = bank_loops(inst, loops)
         k = len(loops) - len(rows)
-        while k and loops[k - 1].var not in memlet.names:
+        names = (fold or memlet).names
+        while k and loops[k - 1].var not in names:
             k -= 1
         return [*loops[:k], *rows]
     return [lp for lp in loops if lp.var in memlet.names]
+
+
+def seed_fold(node: Node) -> Memlet | None:
+    """A seeded node's output, whose loops its seed folds; None without a seed."""
+    if SEED not in node.inputs or len(node.outputs) != 1:
+        return None
+    return next(iter(node.outputs.values()))
 
 
 def bank_loops(inst: Instance, loops: list[Loop]) -> list[Loop]:
@@ -797,6 +827,7 @@ def resolve(platform: Platform, graph: Graph, insts: dict[str, Instance]) -> dic
                         (n.inputs | n.outputs)[p.name],
                         loops[n.id],
                         p.name in carried_ports(n),
+                        seed_fold(n),
                     )
                 )
                 for n in mine

@@ -56,6 +56,7 @@ from .streamers import (
     per_word,
     port_loops,
     resolve,
+    seed_fold,
     set_channels,
     shared_movers,
     slices_per_word,
@@ -592,12 +593,15 @@ def _connect_pack(design: Design) -> Iterable[Problem]:
     padding, as the reference executor requires)."""
     g, pf = design.graph, design.platform
     taps = halo_taps(g)  # a halo's tap but its first: a window of the first's stream
+    linked = linked_ports(g)
     for n in accelerated(g):
         slots = slot_connectors(n)  # a CSR's value: no streamer, nothing packed
         for conn, m in (n.inputs | n.outputs).items():
             if conn in slots or f"{n.attrs['instance']}.{conn}" in taps:
                 continue
             yield from _reach(design, n, conn)
+            if f"{n.attrs['instance']}.{conn}" in linked:  # wires, lane to lane: no words
+                continue
             dtype = g.containers[m.data].dtype
             num_slc = slices_per_word(dtype, pf.l1.width_bits)
             walk = _walk(design, n, conn) if num_slc > 1 else None
@@ -611,7 +615,7 @@ def _connect_pack(design: Design) -> Iterable[Problem]:
                 continue
             if per_word(dtype, lanes, pf.l1.width_bits) > 1:
                 mine = port_loops(instance_of(n), conn, m, firing_loops(g, n),
-                                  conn in carried_ports(n))  # fmt: skip
+                                  conn in carried_ports(n), seed_fold(n))  # fmt: skip
                 yield from _packed(f"node {n.id}.{conn}", m.data, dtype, num_slc, walk,
                                    {lp.var for lp in mine}, out)  # fmt: skip
                 continue
@@ -627,7 +631,8 @@ def _copied(where: str, c: str, dtype: str, num_slc: int, out: bool, walk: _Walk
     lanes = prod(b for _, b, _ in walk.spatial)
     if per_word(dtype, lanes, width_bits) > 1 and not any(st == 1 for _, _, st in walk.copies):
         mine = port_loops(instance_of(n), conn, (n.inputs | n.outputs)[conn],
-                          firing_loops(design.graph, n), conn in carried_ports(n))  # fmt: skip
+                          firing_loops(design.graph, n), conn in carried_ports(n),
+                          seed_fold(n))  # fmt: skip
         yield from _packed(where, c, dtype, num_slc, replace(walk, copies=[]),
                            {lp.var for lp in mine}, out)  # fmt: skip
         for v, _, st in walk.copies:

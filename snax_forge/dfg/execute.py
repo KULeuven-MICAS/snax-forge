@@ -447,7 +447,7 @@ def named_rates(
     channel for every pixel. Raises ExecutionError naming the port.
     """
     out: dict[str, int] = {}
-    for port, (m, rate) in ports.items():
+    for port, (m, rate) in sorted(ports.items(), key=lambda kv: kv[0] == SEED):  # the seed last
         if not isinstance(rate, str):
             continue
         used = m.names
@@ -465,6 +465,8 @@ def named_rates(
                     f"innermost loops it uses run {inner}: split its loop by {rows} times the "
                     "lanes and move the fold's loop outside it"
                 )
+        if port == SEED and rate in out:  # once a job: its fold's output's rate
+            continue
         while k and loops[k - 1][0] not in used:
             k -= 1
         skipped = [var for var, _ in loops[:k] if var not in used]

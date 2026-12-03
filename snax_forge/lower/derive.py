@@ -43,6 +43,7 @@ from snax_forge.design.streamers import (
     instances,
     no_streamer,
     port_loops,
+    seed_fold,
     streamer_name,
 )
 from snax_forge.design.streamers import groups as unit_groups
@@ -639,7 +640,7 @@ class _Derivation:
                 lay = self.layout(m.data, "l1")
                 if lay is None:
                     raise LowerError(f"{what}.{p}: container {m.data} has no L1 layout")
-                mine = port_loops(inst, p, m, loops, p in carried_ports(un))
+                mine = port_loops(inst, p, m, loops, p in carried_ports(un), seed_fold(un))
                 cl = copy_loops(self.g, un)
                 size = np.dtype(s.dtype).itemsize
                 values, sb = memlet_values(m, mine, lay, self.symbols, f"{what}.{p}", s.num_slc,
