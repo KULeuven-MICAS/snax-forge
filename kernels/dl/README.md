@@ -58,6 +58,28 @@ summed over the taps t: (c, k_h, k_w) for the conv with $w[k_h, k_w, c, o]$; (k_
 | `dwconv2d_int` | 27 × 7 × 64 (25 × 5 padded) | 25 × 5 × 64 | 9 | 9 |
 | `pwconv2d_int` | 125 × 64 | 125 × 64 | 64 | 10 |
 
+Three small examples, without the bias and the requant, show what each layer mixes.
+
+**Conv: a window slides over the image and sums every tap of every input channel.** A 4 × 4 image with one channel, a 2 × 2 kernel at stride 2 (so the windows do not overlap) and one output channel:
+
+$$x = \begin{pmatrix} 1 & 2 & 3 & 4 \cr 5 & 6 & 7 & 8 \cr 9 & 10 & 11 & 12 \cr 13 & 14 & 15 & 16 \end{pmatrix}, \quad w = \begin{pmatrix} 1 & 0 \cr 0 & 1 \end{pmatrix} \quad \Rightarrow \quad z = \begin{pmatrix} 1 + 6 & 3 + 8 \cr 9 + 14 & 11 + 16 \end{pmatrix} = \begin{pmatrix} 7 & 11 \cr 23 & 27 \end{pmatrix}$$
+
+Output pixel (i, j) reads the window starting at row 2i, column 2j. With several input channels the sum runs over them too, and each output channel has its own kernel: keyword spotting's first layer sums 10 × 4 taps of its one channel into each of 64 output channels.
+
+**Depthwise: the same window, but each channel stays on its own.** A 3 × 3 window (already padded) with two channels and a 3 × 3 kernel per channel gives one output pixel with two channels:
+
+$$x_0 = \begin{pmatrix} 1 & 2 & 3 \cr 4 & 5 & 6 \cr 7 & 8 & 9 \end{pmatrix}, \; w_0 = \begin{pmatrix} 1 & 1 & 1 \cr 1 & 1 & 1 \cr 1 & 1 & 1 \end{pmatrix} \; \Rightarrow \; z_0 = 45, \qquad x_1 = \begin{pmatrix} 2 & 2 & 2 \cr 2 & 2 & 2 \cr 2 & 2 & 2 \end{pmatrix}, \; w_1 = \begin{pmatrix} 0 & 0 & 0 \cr 0 & 3 & 0 \cr 0 & 0 & 0 \end{pmatrix} \; \Rightarrow \; z_1 = 6$$
+
+Channel 0 never sees channel 1: a depthwise layer mixes neighbouring pixels within a channel, 9 taps a sum, and the channel count stays the same (64 in, 64 out).
+
+**Pointwise: no neighbours, each pixel mixes its channels.** Two pixels with three channels each, and a 3 × 2 weight matrix giving two output channels:
+
+$$x = \begin{pmatrix} 1 & 2 & 3 \cr 4 & 5 & 6 \end{pmatrix}, \quad w = \begin{pmatrix} 1 & 0 \cr 0 & 1 \cr 1 & 1 \end{pmatrix} \quad \Rightarrow \quad z = x w = \begin{pmatrix} 4 & 5 \cr 10 & 11 \end{pmatrix}$$
+
+Row p of z is pixel p's new channels, from pixel p alone: a 1 × 1 conv is a matmul with the pixels as rows (125 × 64 times 64 × 64 in keyword spotting). A depthwise layer followed by a pointwise one is the depthwise-separable block: the first mixes space, the second mixes channels.
+
+**The requant** then adds the bias and scales z back to int8: with s = 10, z = 47 600 gives ⌊47 600 / 1024⌋ = 46, and z = −3 000 gives −3, clamped to 0.
+
 - Each kernel takes its input padded, as TF's "same" does: half the padding, rounded down, on top and at the left (the conv's 9 rows as 4 and 5, its 2 columns as 1 and 1; the depthwise's one pixel all round). The padding is data, written by `make_inputs` and data.h.
 - The conv's input is stored as int32 with its values over int8's range (`ranges`): with Cin = 1 a window row is 4 pixels from column 2j, so as int8 it would start mid-word, as int32 it is two whole words.
 - The shift brings $\sigma(z) / 2^s$ to about 40–50: a product of two full-range int8 has $\sigma \approx 5461$, a sum of K of them $5461 \sqrt{K}$, and the bias from $\pm 2^{15}$ adds $\sigma \approx 18\,900$. On the draws about half the outputs are 0 after the relu and 0.1 % clamp at 127.
