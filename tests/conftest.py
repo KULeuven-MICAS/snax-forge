@@ -22,14 +22,14 @@ def pytest_configure(config):
 
 def _shard_key(item: pytest.Item) -> str:
     """What stays on one shard: an xdist group (a recipe's sweeps, which build its graphs once),
-    else the test's module (its module-level caches)."""
+    else the test alone (xdist spreads a module over its workers anyway)."""
     group = item.get_closest_marker("xdist_group")
-    return f"group:{group.args[0]}" if group and group.args else item.nodeid.split("::")[0]
+    return f"group:{group.args[0]}" if group and group.args else item.nodeid
 
 
 @pytest.hookimpl(trylast=True)  # after the packages' hooks have set the xdist groups
 def pytest_collection_modifyitems(config, items):
-    """With ``TEST_SHARD=i/n`` (CI's matrix) only shard i of n runs: each module or xdist group
+    """With ``TEST_SHARD=i/n`` (CI's matrix) only shard i of n runs: each test or xdist group
     goes to shard crc32(key) mod n, the same on every machine; unset, everything runs."""
     shard = os.environ.get("TEST_SHARD")
     if not shard:

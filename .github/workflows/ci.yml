@@ -35,8 +35,8 @@ jobs:
       - name: env_check
         run: pixi run check
 
-  # The tests in four shards on four runners at once (tests/conftest.py: a module or a recipe's
-  # sweeps stays on one shard); the lint runs on shard 0.
+  # The tests in four shards on four runners at once (tests/conftest.py: a recipe's sweeps stay
+  # on one shard); the lint runs on shard 0.
   python:
     name: Python tests (shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
