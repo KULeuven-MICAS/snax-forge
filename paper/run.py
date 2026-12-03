@@ -65,7 +65,7 @@ class Point:
     recipe: Path
     sets: list[str]
     labels: dict[str, Any] = field(default_factory=dict)
-    check: bool = True  # the sandbox's step checks (a set's "check": false leaves them out)
+    check: bool | str = True  # the sandbox's step checks (a set's "check": "last" or false)
 
 
 def load_set(name: str) -> tuple[Path, list[Point]]:

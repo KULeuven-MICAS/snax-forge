@@ -160,16 +160,18 @@ def checked_step(g: Graph, name: str, params: dict[str, Any], inputs: dict[str, 
     return g
 
 
-def apply_recipe(recipe: Recipe, graph: Graph, seed: int = 0, check: bool = True) -> list[Result]:
-    """Every step's graph, from the input with its symbols bound; each one checked, unless
-    ``check`` is False (a size whose reference runs take long, the recipe checked at another)."""
+def apply_recipe(recipe: Recipe, graph: Graph, seed: int = 0,
+                 check: bool | str = True) -> list[Result]:  # fmt: skip
+    """Every step's graph, from the input with its symbols bound; each one checked, or with
+    ``check="last"`` only the last against the input (one reference run, for a size whose run
+    a step takes long), or none with False."""
     g = bind_recipe_symbols(recipe, graph)
     inputs, want = reference(g, seed, recipe.name) if check else ({}, {})
     results = [Result(0, "input", g)]
     for i in range(len(recipe.steps)):
         name, params = step_params(recipe, i)
         what = f"{recipe.name} step {i + 1} ({name})"
-        if check:
+        if check is True:
             g = checked_step(g, name, params, inputs, want, what)
         else:
             try:
@@ -177,6 +179,12 @@ def apply_recipe(recipe: Recipe, graph: Graph, seed: int = 0, check: bool = True
             except (SandboxError, DfgError) as e:
                 raise StepError(f"{what}: {e}", e) from None
         results.append(Result(i + 1, name, g))
+    if check == "last":
+        got = execute(g, {k: v for k, v in inputs.items() if k in g.containers})
+        for k, c in g.containers.items():
+            if not c.transient and not np.array_equal(got[k], want[k]):
+                raise StepError(f"{recipe.name}: the last step's graph differs from the input on "
+                                f"the reference check, {k!r} (check every step to find which)")  # fmt: skip
     return results
 
 

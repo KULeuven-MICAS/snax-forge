@@ -114,3 +114,24 @@ def test_cli_fails_by_name(tmp_path, capsys):
     ]
     assert main(args) == 1
     assert "factor 0 must be a positive int" in capsys.readouterr().err
+
+
+def test_check_last_runs_the_reference_once_and_catches_a_wrong_last_graph(monkeypatch):
+    """``check="last"`` (paper/kws.json's): no step checked, the last graph against the input;
+    a step that changes what the graph computes is caught there."""
+    from dataclasses import replace
+
+    from snax_forge.sandbox.run import StepError
+
+    r, g = recipe(), graph("vecadd")
+    assert len(apply_recipe(r, g, check="last")) == len(r.steps) + 1
+    good = TRANSFORMS["split_map"]
+
+    def wrong(graph, **params):  # the right split, then a tasklet that subtracts
+        out = good.fn(graph, **params).to_dict()
+        text = json.dumps(out).replace("a + b", "a - b").replace("in1 + in2", "in1 - in2")
+        return Graph.from_dict(json.loads(text))
+
+    monkeypatch.setitem(TRANSFORMS, "split_map", replace(good, fn=wrong))
+    with pytest.raises(StepError, match="the last step's graph differs"):
+        apply_recipe(r, g, check="last")

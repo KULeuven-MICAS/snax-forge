@@ -1,9 +1,9 @@
 {
  "name": "kws",
- "about": "Keyword spotting (DS-CNN, MLPerf Tiny) at its own sizes: each layer's units alone (the conv in its column and row forms, the depthwise's taps, the pointwise's inner array at 512 and 256 multiply-adds a cycle) and the whole model with one unit per layer type (the four depthwise layers on one, the four pointwise on one); every recipe is checked at its defaults by the tests, so the points apply them without the step checks",
+ "about": "Keyword spotting (DS-CNN, MLPerf Tiny) at its own sizes: each layer's units alone (the conv in its column and row forms, the depthwise's taps, the pointwise's inner array at 512 and 256 multiply-adds a cycle) and the whole model with one unit per layer type (the four depthwise layers on one, the four pointwise on one); every recipe is checked step by step at its defaults by the tests, so the points check only the last graph against the kernel",
  "platform": "platforms/snax_forge.json",
  "sets": ["design.data=full", "memory.passes.layout=padded_rows"],
- "check": false,
+ "check": "last",
  "points": [
   {"id": "conv_column", "kernel": "conv2d_int", "branch": "conv", "label": "column, 64 lanes", "W": 64, "recipe": "recipes/dl/conv2d_int_v1.json", "sets": ["H=25", "W=5", "CI=1", "CO=64", "W_l=64"]},
   {"id": "conv_row", "kernel": "conv2d_int", "branch": "conv", "label": "row, 4 lanes × 64 copies", "W": 256, "recipe": "recipes/dl/conv2d_int_v2.json", "sets": ["H=25", "W=5", "CI=1", "CO=64"]},
