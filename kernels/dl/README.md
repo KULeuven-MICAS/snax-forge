@@ -48,7 +48,7 @@ The second output is cut to 0 by the relu, the third clamped to 127.
 
 `conv2d_int.py`, `dwconv2d_int.py`, `pwconv2d_int.py` · int8 data, int32 sums · the layers of MLPerf Tiny's keyword spotting (DS-CNN), at its sizes, with random data
 
-$$z[i, j, o] = b[o] + \sum_{t} x[S i + k_h, S j + k_w, c] \, w[\ldots], \qquad \mathit{out} = \min\Big(\max\Big(\Big\lfloor \frac{z}{2^{s}} \Big\rfloor, 0\Big), 127\Big)$$
+$$z[i, j, o] = b[o] + \sum_{t} x[S i + k_h, S j + k_w, c]   w[\ldots], \qquad \mathit{out} = \min\Big(\max\Big(\Big\lfloor \frac{z}{2^{s}} \Big\rfloor, 0\Big), 127\Big)$$
 
 summed over the taps t: (c, k_h, k_w) for the conv with $w[k_h, k_w, c, o]$; (k_h, k_w) with c = o for the depthwise, $w[k_h, k_w, c]$; c alone for the pointwise, a matmul with the P = H W pixels as rows.
 
@@ -68,7 +68,7 @@ Output pixel (i, j) reads the window starting at row 2i, column 2j. With several
 
 **Depthwise: the same window, but each channel stays on its own.** A 3 × 3 window (already padded) with two channels and a 3 × 3 kernel per channel gives one output pixel with two channels:
 
-$$x_0 = \begin{pmatrix} 1 & 2 & 3 \cr 4 & 5 & 6 \cr 7 & 8 & 9 \end{pmatrix}, \; w_0 = \begin{pmatrix} 1 & 1 & 1 \cr 1 & 1 & 1 \cr 1 & 1 & 1 \end{pmatrix} \; \Rightarrow \; z_0 = 45, \qquad x_1 = \begin{pmatrix} 2 & 2 & 2 \cr 2 & 2 & 2 \cr 2 & 2 & 2 \end{pmatrix}, \; w_1 = \begin{pmatrix} 0 & 0 & 0 \cr 0 & 3 & 0 \cr 0 & 0 & 0 \end{pmatrix} \; \Rightarrow \; z_1 = 6$$
+$$x_0 = \begin{pmatrix} 1 & 2 & 3 \cr 4 & 5 & 6 \cr 7 & 8 & 9 \end{pmatrix}, \quad w_0 = \begin{pmatrix} 1 & 1 & 1 \cr 1 & 1 & 1 \cr 1 & 1 & 1 \end{pmatrix} \quad \Rightarrow \quad z_0 = 45, \qquad x_1 = \begin{pmatrix} 2 & 2 & 2 \cr 2 & 2 & 2 \cr 2 & 2 & 2 \end{pmatrix}, \quad w_1 = \begin{pmatrix} 0 & 0 & 0 \cr 0 & 3 & 0 \cr 0 & 0 & 0 \end{pmatrix} \quad \Rightarrow \quad z_1 = 6$$
 
 Channel 0 never sees channel 1: a depthwise layer mixes neighbouring pixels within a channel, 9 taps a sum, and the channel count stays the same (64 in, 64 out).
 
@@ -82,7 +82,7 @@ Row p of z is pixel p's new channels, from pixel p alone: a 1 × 1 conv is a mat
 
 - Each kernel takes its input padded, as TF's "same" does: half the padding, rounded down, on top and at the left (the conv's 9 rows as 4 and 5, its 2 columns as 1 and 1; the depthwise's one pixel all round). The padding is data, written by `make_inputs` and data.h.
 - The conv's input is stored as int32 with its values over int8's range (`ranges`): with Cin = 1 a window row is 4 pixels from column 2j, so as int8 it would start mid-word, as int32 it is two whole words.
-- The shift brings $\sigma(z) / 2^s$ to about 40–50: a product of two full-range int8 has $\sigma \approx 5461$, a sum of K of them $5461 \sqrt{K}$, and the bias from $\pm 2^{15}$ adds $\sigma \approx 18\,900$. On the draws about half the outputs are 0 after the relu and 0.1 % clamp at 127.
+- The shift brings $\sigma(z) / 2^s$ to about 40–50: a product of two full-range int8 has $\sigma \approx 5461$, a sum of K of them $5461 \sqrt{K}$, and the bias from $\pm 2^{15}$ adds $\sigma \approx 18900$. On the draws about half the outputs are 0 after the relu and 0.1 % clamp at 127.
 - The conv and the depthwise are written as a product over the window (a `dace.map` with a tasklet) and a sum over its taps, the shape DaCe's matmul imports as, so they import as a product nest and a fold; their `ref` is the same in NumPy, one slice of x a tap. The pointwise imports as `matmul`.
 
 ## softmax
