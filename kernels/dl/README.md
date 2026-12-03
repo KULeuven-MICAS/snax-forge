@@ -9,6 +9,7 @@ Neural-network layers and small models. NPBench's sources keep their `float32` (
 | `conv2d_int` | a 10 × 4 conv at stride 2 with a bias and a requant, keyword spotting's first layer | int8 values (x stored int32), int32 sums, int8 out | yes |
 | `dwconv2d_int` | a depthwise 3 × 3 conv with a bias and a requant | int8 in and out, int32 sums | yes |
 | `pwconv2d_int` | a pointwise (1 × 1) conv as a matmul over the pixels, with a bias and a requant | int8 in and out, int32 sums | yes |
+| `ds_cnn` | keyword spotting's DS-CNN whole: the conv, four depthwise-separable pairs, an average pool and a classifier | int8 activations and weights (x stored int32), int32 sums, int32 logits | yes |
 | `mlp` | NPBench's MLP, with softmax | float32 | no (staged) |
 | `softmax` | row-wise softmax | float32 | no (staged) |
 | `conv2d_bias` | 2-D convolution plus a bias | int64 | no (staged) |
@@ -84,6 +85,23 @@ Row p of z is pixel p's new channels, from pixel p alone: a 1 × 1 conv is a mat
 - The conv's input is stored as int32 with its values over int8's range (`ranges`): with Cin = 1 a window row is 4 pixels from column 2j, so as int8 it would start mid-word, as int32 it is two whole words.
 - The shift brings $\sigma(z) / 2^s$ to about 40–50: a product of two full-range int8 has $\sigma \approx 5461$, a sum of K of them $5461 \sqrt{K}$, and the bias from $\pm 2^{15}$ adds $\sigma \approx 18900$. On the draws about half the outputs are 0 after the relu and 0.1 % clamp at 127.
 - The conv and the depthwise are written as a product over the window (a `dace.map` with a tasklet) and a sum over its taps, the shape DaCe's matmul imports as, so they import as a product nest and a fold; their `ref` is the same in NumPy, one slice of x a tap. The pointwise imports as `matmul`.
+
+## ds_cnn
+
+MLPerf Tiny's keyword-spotting model, the three layer kernels above written into one program, then a pool and a classifier. The activations go through L1 in buffers the layers share:
+
+| Layer | Reads | Writes | Shift |
+|---|---|---|---|
+| conv | x (58 × 12 × 1, int32) | the interior of `pa` (27 × 7 × 64) | 10 |
+| depthwise k (k = 1 … 4) | `pa` for k = 1, 3, `pb` for k = 2, 4 | `d` (25 × 5 × 64) | 9 |
+| pointwise k | `d` | the interior of the other padded buffer, `act` for k = 4 | 10 |
+| pool | `act`: s[c] = the sum of its 125 pixels | a9 (64) | 7 |
+| classifier | a9, wf (12 × 64), bf | out (12 logits), no requant | |
+
+- `pa` and `pb` come in at zero and only their interiors are ever written, so their border is the depthwise's padding, as data. `d` and `act` are scratch.
+- The pointwise keeps the pixels as (i, j) rather than 125 in a row: every address stays affine in the loops, so its output lands in the next padded buffer's interior (pixel (i, j) at row i + 1, column j + 1) with no copy between layers.
+- The four pairs' weights are stacked on a first dimension of 4 (`wd` 4 × 3 × 3 × 64, `wp` 4 × 64 × 64, `bd` and `bp` 4 × 64).
+- `ds_cnn_ref` runs the same layer by layer in NumPy with int64 sums.
 
 ## softmax
 

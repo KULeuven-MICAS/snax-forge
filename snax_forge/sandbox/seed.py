@@ -247,7 +247,7 @@ def _check(g: Graph, map: str, what: str) -> dict[str, Any]:
             raise SandboxError(f"{what}: {c} has shape {_shape(g, c, what)}, {t} {shape}: a "
                                "different subset")  # fmt: skip
     rt = _valid(_indices(g, r_outer, r.inputs[ct], what), shape, r_outer)
-    rx = _valid(_indices(g, r_outer, r.inputs[cx], what), shape, r_outer)
+    rx = _valid(_indices(g, r_outer, r.inputs[cx], what), _shape(g, x, what), r_outer)
     rw = _valid(_indices(g, r_outer, wm, what), shape, r_outer)
     every = {tuple(i) for i in np.ndindex(*shape)}
     once = len(rt) == len(every) and {tuple(i) for i in rt} == every

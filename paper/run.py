@@ -65,6 +65,7 @@ class Point:
     recipe: Path
     sets: list[str]
     labels: dict[str, Any] = field(default_factory=dict)
+    check: bool = True  # the sandbox's step checks (a set's "check": false leaves them out)
 
 
 def load_set(name: str) -> tuple[Path, list[Point]]:
@@ -75,7 +76,7 @@ def load_set(name: str) -> tuple[Path, list[Point]]:
     for p in d["points"]:
         labels = {k: v for k, v in p.items() if k not in ("id", "recipe", "sets")}
         points.append(Point(d["name"], p["id"], ROOT / p["recipe"], common + list(p["sets"]),
-                            labels))  # fmt: skip
+                            labels, d.get("check", True)))  # fmt: skip
     ids = [p.id for p in points]
     if len(set(ids)) != len(ids):
         raise SystemExit(f"paper/{name}.json: an id is used twice")
@@ -87,7 +88,7 @@ def static_row(point: Point, platform: Path) -> dict[str, Any]:
     by = split_sets([setting(s) for s in point.sets])
     recipe = Recipe.load(point.recipe).with_params(dict(by["recipe"]))
     graph = import_kernel(recipe.kernel, recipe.dtypes, recipe.types)
-    last = apply_recipe(recipe, graph)[-1].graph
+    last = apply_recipe(recipe, graph, check=point.check)[-1].graph
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "bound.snaxdfg"
         last.save(path)
