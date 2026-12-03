@@ -124,6 +124,8 @@ def run_row(point: Point, platform: Path) -> dict[str, Any]:
            str(platform), "--name", point.id, "--out", str(out), "--energy"]  # fmt: skip
     for s in point.sets:
         cmd += ["--set", s]
+    if point.check is not True:  # "last" or false: the flow's goldens check the last graph
+        cmd += ["--check", "last"]
     done = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=False)
     if done.returncode:
         tail = (done.stderr or done.stdout).strip().splitlines()[-1:] or ["no output"]

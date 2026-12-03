@@ -115,8 +115,9 @@ class FlowError(ValueError):
 class FlowOptions:
     """What ``run_flow`` and ``run_bound`` share, their keyword arguments: the ``--set`` platform,
     memory and design paths, the memory working copy to start from, the flow's name and folder (by
-    default from the recipe or graph and every ``--set``), the seed of ``make_inputs``, and
-    the trace level, its sources and the VCD."""
+    default from the recipe or graph and every ``--set``), the seed of ``make_inputs``, whether
+    the sandbox checks every step (else only the last graph, by the goldens' reference check),
+    and the trace level, its sources and the VCD."""
 
     platform_sets: Sequence[tuple[str, Any]] = ()
     memory_path: str | Path | None = None
@@ -125,6 +126,7 @@ class FlowOptions:
     name: str | None = None
     out: str | Path | None = None
     seed: int = 0
+    check_steps: bool = True  # every sandbox step checked, else the last graph (the goldens')
     trace_level: str = "off"
     trace_sources: Sequence[str] | None = None
     vcd: bool = False
@@ -634,7 +636,8 @@ def run_flow(
 
                 graph = import_kernel(recipe.kernel, recipe.dtypes, recipe.types)
         with _timed(times, "sandbox"):
-            steps = write_steps(recipe, apply_recipe(recipe, graph, seed=o.seed), out / "sandbox")
+            applied = apply_recipe(recipe, graph, seed=o.seed, check=o.check_steps)
+            steps = write_steps(recipe, applied, out / "sandbox")
         f = _from_graph(steps[-1], recipe.kernel, f"recipe {recipe.name}", name, point_name, out,
                         platform_path, o, times)  # fmt: skip
         f.recipe, f.steps = recipe, steps

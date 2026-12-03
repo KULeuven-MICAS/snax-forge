@@ -54,6 +54,7 @@ flowchart LR
 | `--energy` | runs the program again into `energy/` and prices it: `energy/energy.json`, `report/energy.md` (below) |
 | `--graph G`, `--kernel K` | start from a bound `.snaxdfg` instead of the import; a recipe argument ending in `.snaxdfg` does the same and skips the sandbox |
 | `--name`, `--out`, `--seed`, `--memory` | the run's name and folder, the seed of the inputs, a memory working copy to start from |
+| `--check last` | the sandbox applies the recipe without its step checks; the goldens' reference check on the last graph still runs (for sizes where a step's check takes minutes, keyword spotting's) |
 
 Example: vecadd's add bound to `simd` at W = 4.
 
