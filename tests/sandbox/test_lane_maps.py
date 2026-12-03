@@ -8,6 +8,7 @@ its fold's output folds, read again for every pixel."""
 from __future__ import annotations
 
 from functools import cache
+from pathlib import Path
 
 import pytest
 
@@ -15,6 +16,7 @@ from snax_forge.design import Design, DesignPoint, Platform, run_checks
 from snax_forge.design.streamers import beat_map, port_shape
 from snax_forge.lower import task_list
 from snax_forge.sandbox import SandboxError, bind, unbind
+from snax_forge.viz.dfg.api import Entry, graph_view
 from tests.design.helpers import SNAX_FORGE
 from tests.helpers import steps
 
@@ -82,3 +84,13 @@ def test_a_seed_on_a_copy_variable_folds_its_outputs_loops():
     # b[co] over the copies: read again for each of the 3 × 2 pixels, the window's 10 rows folded
     assert seed.values["temporal_bounds"] == [2, 3]
     assert seed.values["temporal_strides"] == [0, 0]
+
+
+def test_a_link_between_copied_units_moves_one_beat_a_firing():
+    """The viewer's link boxes: one beat a firing carries all 8 copies, so the copy loop is
+    not among the loops the link moves a beat under."""
+    g = dw()[-1]
+    v = graph_view(Entry(g.name, Path(g.name), g, None), expanded=("dw",))
+    subs = {b["id"]: b.get("sub") for b in v["drawing"]["nodes"] if b["kind"] == "link"}
+    assert subs == {"link:mul.out>sum.a": "a beat per h_t, w_t, c_1_t",
+                    "link:sum.out>requant.a": "a beat per h_t, w_t, c_1_t"}  # fmt: skip
