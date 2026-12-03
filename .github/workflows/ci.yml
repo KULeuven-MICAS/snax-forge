@@ -35,10 +35,16 @@ jobs:
       - name: env_check
         run: pixi run check
 
+  # The tests in four shards on four runners at once (tests/conftest.py: a module or a recipe's
+  # sweeps stays on one shard); the lint runs on shard 0.
   python:
-    name: Python lint + tests
+    name: Python tests (shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       # gvsoc/snax-gvsoc at the pinned commit, shallow, for the tests that read it (its forge/
       # fixtures, snax/ sources and snax_cluster's sw/): nothing is built.
@@ -56,11 +62,14 @@ jobs:
           cache-write: ${{ github.event_name == 'push' && github.ref_name == 'main' }}
 
       - name: Lint
+        if: matrix.shard == 0
         run: pixi run -e ci lint
 
       # Every test block. `test` runs everything under tests/, so new tests
-      # are picked up without touching CI.
+      # are picked up without touching CI; TEST_SHARD keeps this runner's share.
       - name: Tests
+        env:
+          TEST_SHARD: ${{ matrix.shard }}/4
         run: pixi run -e ci test
 
   chisel:
