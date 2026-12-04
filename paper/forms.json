@@ -3,6 +3,7 @@
   "about": "Each tier A kernel's forms at int8, 64 x 64, W = 8: a tree from a shared base, branches by technique",
   "platform": "platforms/snax_forge.json",
   "sets": ["design.data=full"],
+  "check": "last",
   "points": [
     {"id": "mvt_dma_copy", "kernel": "mvt", "branch": "transposed by DMA", "label": "DMA copies A^T", "recipe": "recipes/mvt/mvt_v4_1_1.json", "sets": ["design.schedule=sequential"]},
     {"id": "mvt_column", "kernel": "mvt", "branch": "column form", "label": "column form", "recipe": "recipes/mvt/mvt_v5.json", "sets": ["design.schedule=sequential"]},
