@@ -138,6 +138,12 @@ def test_the_sets_and_the_trace_reach_the_flow_and_name_the_folders(tmp_path, fo
     assert log.splitlines()[0].endswith(" --set N=128 --trace task")
 
 
+def test_check_last_reaches_the_flow(tmp_path, forged):
+    assert forge_mod.main([str(RECIPE), "--check", "last"]) == 0
+    log = (tmp_path / "forge" / "vecadd_v1" / "forge.log").read_text()
+    assert log.splitlines()[0].endswith(" --trace off --check last")
+
+
 @pytest.mark.parametrize("failing", ["flow", "sw"])
 def test_a_failing_step_is_named_with_its_logs_tail(tmp_path, forged, capsys, failing):
     if failing == "flow":
@@ -162,6 +168,7 @@ def test_a_failing_step_is_named_with_its_logs_tail(tmp_path, forged, capsys, fa
 
 
 @pytest.mark.parametrize("argv", [[str(RECIPE), "--set", "W"], [str(RECIPE), "--trace", "loud"],
+                                  [str(RECIPE), "--check", "none"],
                                   ["out/sandbox/vecadd/2_bind.snaxdfg"]])  # fmt: skip
 def test_bad_arguments_exit_2(argv):
     with pytest.raises(SystemExit) as e:
