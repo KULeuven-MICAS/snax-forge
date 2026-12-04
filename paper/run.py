@@ -227,8 +227,9 @@ def main(argv: list[str] | None = None) -> int:
         b = r.get("_background")
         if b is not None and r.get("cycles", "") != "":
             r |= {f"{k}_nj": v for k, v in b.over(int(r["cycles"])).items()}
-            r["total_nj"] = (float(r["dynamic_nj"]) * b.k["dyn_design"]
-                             + sum(r[f"{k}_nj"] for k in BACKGROUND))  # fmt: skip
+            if r.get("dynamic_nj", "") != "":
+                r["total_nj"] = (float(r["dynamic_nj"]) * b.k["dyn_design"]
+                                 + sum(r[f"{k}_nj"] for k in BACKGROUND))  # fmt: skip
     write_csv(out, rows)
     bad = [r for r in rows if r.get("status") != "ok"]
     shown = out.relative_to(ROOT) if out.is_relative_to(ROOT) else out
