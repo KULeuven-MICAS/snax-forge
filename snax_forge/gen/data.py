@@ -148,6 +148,15 @@ def _array(
                  tuple(values.shape), tuple(rows), tuple(tile))  # fmt: skip
 
 
+def real(a: Array) -> list[bool]:
+    """Which of ``a.values`` are its container's own elements, not a tail's pads, a pitched
+    row's gap or the zeros to whole beats."""
+    ones = np.ones(a.shape, dtype=np.uint8)
+    mask = _array(a.name, a.container, a.role, a.ctype, ones, len(a.values), a.align, None, 0,
+                  a.padded, a.tile)  # fmt: skip
+    return [bool(v) for v in mask.values]
+
+
 def literal(v: int, t: str) -> str:
     """``v`` as a C literal of type ``t`` (the most negative int64 has none of its own)."""
     if t == "int64_t" and v == -(2**63):

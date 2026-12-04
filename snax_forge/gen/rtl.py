@@ -13,9 +13,11 @@ keys: ``inputs.dtype``, ``outputs.dtype``, ``inputs.lanes``, ``inputs.count``, `
 ``unit.scalars.<slot>``, ``unit.ports.seed`` and a
 link's (``LINK_RULES``): a buffer's ``link.depth``, a halo link's ``link.taps``, and their
 ends' ``link.lanes``, ``link.dtype``. ``vectors`` and ``write_fixture`` write
-the Chisel specs' ``vectors.json``: per outer port its data.h array (lane i of beat t is element
-t * lanes + i, modulo the array's size; a copied unit's port its streamer's beats in order, each its
-channels' words' elements, from the task list's addresses) and per task its CSR values and expected counter, from
+the Chisel specs' ``vectors.json``: per outer port its elements as its streamer moves them (lane
+i of beat t is element t * lanes + i, modulo their count; a port that streams its data.h array in
+order keeps the array; a copied unit's port its streamer's beats in order, each its channels'
+words' elements, from the task list's addresses), an output's ``pads`` (the places that are no
+element of it, which a spec skips), and per task its CSR values and expected counter, from
 the control unit's rule (``counter``) or, for a linked group, snax-gvsoc's group rule
 (``group_counter``; ``estimate.submodule`` without the submodule).
 """
@@ -46,7 +48,7 @@ from snax_forge.lower.derive import addresses, task_list
 
 from .accelerator import ACCELERATOR_JSON, Description, Group, Halo, Link, Unit, units
 from .blocks import GenError
-from .data import arrays
+from .data import arrays, real
 from .gvsoc import ROOT, cli, load_point, out_dir
 
 OUT = ROOT / "out" / "rtl"
@@ -425,20 +427,43 @@ def group_counter(group: Group, jobs: int | list[int], beats: Mapping[str, int],
     )
 
 
-def copied_beats(point: Any, streams: Mapping[str, Any], unit: str, port: str, container: str,
-                 values: list[int]) -> dict[str, Any]:  # fmt: skip
-    """A copied unit's port's beats as its streamer moves them: beat t its channels' words in
-    channel order, each word its elements from the low one, the elements read from ``values``,
-    the container's data.h array, at the addresses the task list's streamer visits (its L1 layout
-    is data.h's); ``lanes`` the elements a beat, ``beats`` its beats."""
+def stream_index(point: Any, streams: Mapping[str, Any], unit: str, port: str,
+                 container: str) -> np.ndarray:  # fmt: skip
+    """A port's elements as its streamer moves them, (beats, elements a beat): beat t its
+    channels' words in channel order, each word its elements from the low one, each the index
+    into the container's data.h array, at the addresses the task list's streamer visits (its L1
+    layout is data.h's)."""
     s = point.streamers[streamer_name(unit, port)]
     words = [-(-b // s.num_slc) if k == 0 else b for k, b in enumerate(s.spatial_bounds)]
     at = addresses(streams[s.name], words)
     lay = point.memory.layouts[container]["l1"]
     size = 64 // s.num_slc // 8
-    index = ((at[:, :, None] - lay.base) // size + np.arange(s.num_slc)).reshape(len(at), -1)
+    return ((at[:, :, None] - lay.base) // size + np.arange(s.num_slc)).reshape(len(at), -1)
+
+
+def copied_beats(point: Any, streams: Mapping[str, Any], unit: str, port: str, container: str,
+                 values: list[int]) -> dict[str, Any]:  # fmt: skip
+    """A copied unit's port's beats as its streamer moves them (``stream_index``), the elements
+    read from ``values``, the container's data.h array; ``lanes`` the elements a beat,
+    ``beats`` its beats."""
+    index = stream_index(point, streams, unit, port, container)
     return {"lanes": int(index.shape[1]), "beats": int(index.shape[0]),
             "values": [values[i] for i in index.flatten().tolist()]}  # fmt: skip
+
+
+def in_stream_order(values: list[int], index: np.ndarray) -> list[int]:
+    """``values`` (a data.h array) as a port streams it (``index``, ``stream_index``'s), or
+    the array as it is when that is the same, the specs taking it modulo its size."""
+    flat = index.flatten().tolist()
+    mine = [values[i] for i in flat]
+    return values if mine == [values[k % len(values)] for k in range(len(flat))] else mine
+
+
+def pad_places(real: list[bool], index: np.ndarray) -> list[int]:
+    """The places in a port's stream (``index``) that are no element of its container: a pad
+    copy's output landing in a tail's padding, which the hardware writes and data.h's golden
+    leaves 0."""
+    return [k for k, i in enumerate(index.flatten().tolist()) if not real[i]]
 
 
 def vectors(design_point: str | Path, root: str | Path | None = None) -> dict:
@@ -471,18 +496,22 @@ def vectors(design_point: str | Path, root: str | Path | None = None) -> dict:
             per_row = p.direction == "out" or p.name == SEED
             beats = beats * rows if per_row else beats // rows if held else beats
         unit = next(u for u in group.units if u.name == name)
+        index = stream_index(point, streams, name, p.name, c)
+        pads = pad_places(real(data[array]), index) if p.direction == "out" else []
         if unit.copies:  # NB (D217): the streamer's beats, by its addresses
             ports.append(
                 {
                     "port": p.name,
                     "array": array,
                     **copied_beats(point, streams, name, p.name, c, data[array].values),
+                    **({"pads": pads} if pads else {}),
                 }
             )
             continue
         ports.append({"port": p.name, "array": array,
-                      "lanes": stream_lanes(point.graph, node, inst, p.name),
-                      "beats": beats, "values": list(data[array].values)})  # fmt: skip
+                      "lanes": stream_lanes(point.graph, node, inst, p.name), "beats": beats,
+                      "values": in_stream_order(list(data[array].values), index),
+                      **({"pads": pads} if pads else {})})  # fmt: skip
     if linked:
         chains = group.chains()
         writes = job_writes(found, task.values, acc.fixed_folds, chains)
