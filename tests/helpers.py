@@ -68,6 +68,14 @@ FORGE_FIXTURES: dict[str, tuple[str, tuple[str, ...]]] = {
     ),
     # the outer array: a broadcast sliced per channel, a copied bank (R = 2: N a multiple of R · W)
     "matmul_v3": ("matmul_v3", ("M=16", "N=16", "K=16", "R=2")),
+    # the conv's column form: a Mac of 16 lanes, a sliced int32 broadcast, a seed
+    "conv2d_int_v1": ("conv2d_int_v1", ()),
+    # the conv's row form: a shared input over 16 copies, a seed on a copy variable
+    "conv2d_int_v2": ("conv2d_int_v2", ()),
+    # the depthwise: 9 lanes over two maps, 8 copies, the [8, 3, 3] beat
+    "dwconv2d_int_v1_padded": ("dwconv2d_int_v1", ("memory.passes.layout=padded_rows",)),
+    # the inner array on the pointwise: a pixel tail, pad copies
+    "pwconv2d_int_v2": ("pwconv2d_int_v2", ()),
 }
 
 
