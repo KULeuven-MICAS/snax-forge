@@ -161,10 +161,10 @@ def simd(
     ``"threshold"`` (one) ``hi * min(max(a - k + 1, 0), 1)``, hi where a >= k (no wrap at
     a's type); ``"iexp"`` (two) I-BERT's exp of a - b <= 0 (b a row's max): with t = b - a and
     z = t // k1, ``(p * p + k3) >> z`` for p = -t + k1 * z + k2, 0 where z reaches the type's
-    width; ``"recip"`` (one) ``k // a``, 0 where a is 0 (NumPy's); ``"qmul"`` (two)
-    ``min(max(a * b // d, lo), hi)``; ``"rqadd"`` (two) ``min(max(a // d + b, lo), hi)``. d
-    is a power of two: the hardware shifts. A slot read from a scalar is unset here (module
-    doc): the firing needs it."""
+    width, unshifted where z < 0 (a > b, outside its domain); ``"recip"`` (one) ``k // a``, 0
+    where a is 0 (NumPy's); ``"qmul"`` (two) ``min(max(a * b // d, lo), hi)``; ``"rqadd"``
+    (two) ``min(max(a // d + b, lo), hi)``. d is a power of two: the hardware shifts. A slot
+    read from a scalar is unset here (module doc): the firing needs it."""
 
     def at(x: Any) -> Any:
         return np.asarray(x) if op_type is None else np.asarray(x).astype(op_type)
@@ -216,7 +216,8 @@ def simd(
             p = -gap + slot("k1", k1, t) * z + slot("k2", k2, t)
             v = p * p + slot("k3", k3, t)
             width = np.dtype(t).itemsize * 8
-            return {"out": np.where(z >= width, 0, v >> np.minimum(z, width - 1)).astype(t)}
+            shift = np.clip(z, 0, width - 1)  # a > b (z < 0) is outside its domain: no shift
+            return {"out": np.where(z >= width, 0, v >> shift).astype(t)}
         if named == RECIP:
             a = at(ins["a"])
             with np.errstate(divide="ignore"):

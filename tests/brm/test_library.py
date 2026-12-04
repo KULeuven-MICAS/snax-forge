@@ -119,3 +119,6 @@ def test_iexp_past_the_type_s_width_is_zero():
     b = np.array([127, 127, 127], dtype=np.int32)
     got = _fire({"W": 3, "op": "iexp", "streams": 2, "k1": 1, "k2": 21, "k3": 245}, a=a, b=b)
     assert got.tolist() == [0, 21 * 21 + 245, (-27 + 27 + 21) ** 2 + 245 >> 27]
+    above = _fire({"W": 1, "op": "iexp", "streams": 2, "k1": 11, "k2": 21, "k3": 245},
+                  a=np.array([5], dtype=np.int32), b=np.array([0], dtype=np.int32))  # fmt: skip
+    assert above.tolist() == [(5 - 11 + 21) ** 2 + 245]  # a > b: z = -1, no shift
