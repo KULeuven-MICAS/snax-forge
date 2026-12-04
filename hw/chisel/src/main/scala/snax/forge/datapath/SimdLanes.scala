@@ -431,7 +431,9 @@ class SimdLanes(
   private def divider(kk: UInt): Unit = {
     val sgn = opT.signed
     def mag(x: UInt): UInt = if (sgn) Mux(x(w - 1), (0.U(w.W) - x)(w - 1, 0), x) else x
-    val num = mag(kk) // |k|, constant through a run
+    // NB (D221): |k| is read in every stage, not carried with each result: a slot's CSR holds still while results are
+    // in flight (the shell holds CSR writes while the group is busy), as SNAX-GVSoC's recip, k at the firing, assumes
+    val num = mag(kk)
     val per = if (stages == 0) w else w / stages
     for (l <- 0 until lanes) {
       val a0  = at(0, l)
