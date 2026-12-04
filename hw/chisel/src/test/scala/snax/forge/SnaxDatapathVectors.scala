@@ -12,9 +12,9 @@ object SnaxDatapathVectors {
 
   val Env = "SNAX_GVSOC_DATAPATH_VECTORS"
 
-  /** One step: fire, first, read, lane, en (a pipelined SimdLanes' adv too), load, wslot, rslot, and a bank's row and
-    * drain (0 without); each input's lanes; the output's lanes; the CSR slots set before it (`set SLOT V` lines:
-    * SimdLanes' `k`, `k1`, `k2`, `k3`, `d`, `lo`, `hi` from their pins).
+  /** One step: fire, first, read, lane, en, load, wslot, rslot, a bank's row and drain (0 without), and a pipelined
+    * SimdLanes' adv (a last column, or else en); each input's lanes; the output's lanes; the CSR slots set before it
+    * (`set SLOT V` lines: SimdLanes' `k`, `k1`, `k2`, `k3`, `d`, `lo`, `hi` from their pins).
     */
   case class Step(
     fire:  Boolean,
@@ -29,7 +29,8 @@ object SnaxDatapathVectors {
     out:   Seq[BigInt],
     sets:  Seq[(String, BigInt)] = Seq.empty,
     row:   Int                   = 0,
-    drain: Int                   = 0
+    drain: Int                   = 0,
+    adv:   Option[Boolean]       = None
   )
 
   case class Test(name: String, datapath: String, header: Map[String, Seq[String]], steps: Seq[Step]) {
@@ -147,8 +148,9 @@ object SnaxDatapathVectors {
             ins.split(";").toSeq.map(numbers),
             numbers(out),
             sets,
-            if (e.length == 10) e(8) else 0,
-            if (e.length == 10) e(9) else 0
+            if (e.length >= 10) e(8) else 0,
+            if (e.length >= 10) e(9) else 0,
+            Option.when(e.length % 2 == 1)(e.last == 1) // the step's adv column
           )
           sets = Vector.empty
         case k :: vs                => header += k -> vs
