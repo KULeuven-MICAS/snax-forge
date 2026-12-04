@@ -231,7 +231,7 @@ def test_compare_gives_two_columns_when_the_groups_differ():
     e, platform = _dot5_steps()
     five, six = (step_view(e[k], str(k), platform)["summary"] for k in (5, 6))
     leak = six["cost"]["leakage"]
-    assert leak["power_text"] == "5 587.4 µW" and "265 cycles at 10 ns" in leak["note"]
+    assert leak["power_text"] == "5 587.4 µW" and "265 cycles at 2.5 ns" in leak["note"]
     assert sum(p["energy_share"] for p in leak["parts"]) == pytest.approx(1.0)
     assert [p["energy_text"] for p in six["cost"]["parts"]][-2:] == ["area only", "area only"]
     assert [g["name"] for g in five["groups"]] == ["mac", "sum"]
@@ -251,7 +251,8 @@ def test_compare_gives_two_columns_when_the_groups_differ():
     assert _rows(rows, "group dot")["cycles"] == ("–", "265 = 256 + 9", True)
     # The link drops a streamer set (two streamers and 16 crossbar inputs), the banks the
     # same; its 16 fewer accesses save energy, but over a wire the final sum sees every one of
-    # the lanes' running sums, so the datapath costs more and the link is the dearer run; the
+    # the lanes' running sums, so the datapath costs more and the link is the dearer run in
+    # dynamic energy, yet the cheaper one for the whole cluster, since its parts leak less; the
     # crossbar's 24 + 9 and 16 + 1 read-only and write-only inputs priced as such
     bars = c["cost_bars"]
     assert [b["label"] for b in bars["area"]] == ["5 bind", "6 link"]
@@ -260,14 +261,14 @@ def test_compare_gives_two_columns_when_the_groups_differ():
     assert sum(x["width"] for x in bars["area"][1]["segments"]) == pytest.approx(0.8996, rel=1e-3)
     assert [x["name"] for x in bars["area"][0]["segments"]][-3:] == ["dma", "core", "rest"]
     # the checkbox's bars: the dynamic energy and the design's leakage as one segment more
-    assert [b["total_text"] for b in bars["energy_leakage"]] == ["138.894 nJ", "132.889 nJ"]
+    assert [b["total_text"] for b in bars["energy_leakage"]] == ["123.262 nJ", "122.338 nJ"]
     assert bars["energy_leakage"][1]["segments"][-1]["name"] == "leakage"
     assert "leakage" not in [x["name"] for x in bars["energy"][1]["segments"]]
     assert _rows(rows, "Cost estimate (first-order) on nangate45") == {
         "area": ("1 130 000 µm²", "1 020 000 µm²", True),
         "area of the design alone": ("307 000 µm²", "194 000 µm²", True),
-        "energy per run": ("116.956 nJ", "118.082 nJ", True),
-        "leakage over the run": ("8 247.7 µW · 21.939 nJ", "5 587.4 µW · 14.807 nJ", True),
+        "energy per run": ("132.203 nJ", "131.249 nJ", True),
+        "leakage over the run": ("8 247.7 µW · 6.307 nJ", "5 587.4 µW · 4.256 nJ", True),
         "datapath": ("61 000 µm² · 25.951 nJ", "61 000 µm² · 28.060 nJ", True),
         "control": ("1 110 µm² · 0.096 nJ", "1 090 µm² · 0.149 nJ", True),
         "streamers": ("132 000 µm² · 12.885 nJ", "68 000 µm² · 12.213 nJ", True),
