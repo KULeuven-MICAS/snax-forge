@@ -16,5 +16,6 @@
  },
  "l2": {"size_bytes": 32768, "base_addr": 0, "beat_bits": 512, "width_bits": 64},
  "wait_mode": "poll",
+ "clock_ns": 2.5,
  "streamers": {"default": {"fifo_depth": 2}}
 }

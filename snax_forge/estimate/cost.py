@@ -29,8 +29,8 @@ from snax_forge.char.tables import xbar_cost as _xbar
 CAVEAT = ("First-order: aimed at the large costs (about 30 % of synthesis there; small blocks "
           "can be much further off); the control unit's comb area (equal to its flops') is a "
           "rough estimate; the streamers are priced per beat, the crossbar per access and the DMA "
-          "per burst of a copy; the core and the rest of the cluster are priced in area only; "
-          "energy is dynamic, leakage apart.")  # fmt: skip
+          "per burst of a copy; the core and the rest of the cluster are priced by their area, "
+          "leakage and idle floor; the energy is the whole cluster's at the platform's clock.")  # fmt: skip
 
 
 def caveat() -> str:

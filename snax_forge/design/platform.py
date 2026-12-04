@@ -1,7 +1,8 @@
 """The platform: the SNAX cluster around the accelerators.
 
 A platform file describes everything of the cluster that is not the accelerator itself: the L1,
-the L2, the accelerators' CSR widths, how the program waits, and the streamer shell. It never
+the L2, the accelerators' CSR widths, how the program waits, the clock every energy is stated at
+(``clock_ns``; null the cost table's), and the streamer shell. It never
 names a recipe, and a recipe never names it; the design step pairs a bound graph with a
 platform. The file and its fields are CONTRACTS, "Platform": ``Platform`` holds it, with
 ``L1Config``, ``L2Config``, ``AccCsrConfig`` and ``StreamerOptions``, each checking its own
@@ -28,7 +29,7 @@ from snax_forge.common import Config, JsonFile, plain
 from .problems import DesignError, Problem, read_json
 
 KEYS = ("name", "base", "changes", "hjson", "accelerator_slot", "acc_csr", "l1", "l2",
-        "wait_mode", "streamers")  # fmt: skip
+        "wait_mode", "clock_ns", "streamers")  # fmt: skip
 WAIT_MODES = ("poll", "signal")
 # Streamer fields the port decides; an entry may not set them (connect.derived).
 DERIVED = ("write", "n_ports")
@@ -153,6 +154,7 @@ class Platform(JsonFile):
     hjson: str | None = None  # the source cluster file, from snax-forge's root
     accelerator_slot: str | None = None  # the generated accelerator's name
     acc_csr: AccCsrConfig = field(default_factory=AccCsrConfig)
+    clock_ns: float | None = None  # the period every energy is stated at; None: the table's
 
     # --- the streamer shell ---
 
@@ -203,6 +205,7 @@ class Platform(JsonFile):
             "l1": self.l1.to_dict(),
             "l2": None if self.l2 is None else self.l2.to_dict(),
             "wait_mode": self.wait_mode,
+            "clock_ns": self.clock_ns,
             "streamers": {"default": self.default.to_dict(), **plain(self.entries)},
         }
 
@@ -381,6 +384,13 @@ def parse(d: Any) -> tuple[Platform | None, list[Problem]]:
             )
         )
 
+    clock = d.get("clock_ns")
+    if clock is not None and (
+        isinstance(clock, bool) or not isinstance(clock, (int, float)) or clock <= 0
+    ):
+        out.append(Problem("platform.values", "clock_ns",
+                           f"must be a period in ns above 0 or null, got {clock!r}"))  # fmt: skip
+
     streamers = d.get("streamers", {})
     default, entries = None, {}
     if not isinstance(streamers, Mapping):
@@ -400,7 +410,7 @@ def parse(d: Any) -> tuple[Platform | None, list[Problem]]:
         return None, out
     return Platform(
         name=name, l1=l1, l2=l2, wait_mode=wait_mode, default=default, entries=entries, base=base, changes=dict(changes), hjson=source,
-        accelerator_slot=slot, acc_csr=acc_csr,
+        accelerator_slot=slot, acc_csr=acc_csr, clock_ns=None if clock is None else float(clock),
     ), []  # fmt: skip
 
 
@@ -425,6 +435,18 @@ def _apply(d: dict[str, Any], path: str, value: Any) -> list[Problem]:
         return [Problem("platform.keys", where, "not a path")]
     if parts[0] in PROVENANCE:
         return [Problem("platform.keys", where, "is written by the tools, not by --set")]
+    if parts[0] == "clock_ns":
+        ok = value is None or (
+            isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+        )
+        if len(parts) != 1 or not ok:
+            return [
+                Problem(
+                    "platform.keys", where, f"must be a period in ns above 0 or null, got {value!r}"
+                )
+            ]
+        d[path] = value
+        return []
     if parts[0] in NULLABLE:
         if len(parts) != 1 or not (value is None or isinstance(value, str)):
             return [Problem("platform.keys", where, f"must be a string or null, got {value!r}")]

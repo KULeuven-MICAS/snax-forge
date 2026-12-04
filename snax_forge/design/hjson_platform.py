@@ -11,7 +11,7 @@
     hjson                        the file's ``/``-separated path from ``root``
     accelerator_slot             ``ACCELERATOR_SLOT`` (``snax_forge``), never the source's name
 
-The rest (``wait_mode``) is small16's; the cores, I-cache, interconnect and CSR counts are the
+The rest (``wait_mode``, ``clock_ns``) is small16's; the cores, I-cache, interconnect and CSR counts are the
 generator's. ``core_count`` reads the core count alone, for ``memory.runtime`` (check.py).
 Problems are ``DesignError``s coded ``hjson.parse``, ``hjson.path``, ``hjson.ref``,
 ``hjson.key``, ``hjson.value``, ``hjson.accelerators`` (not one) and ``hjson.movers``.

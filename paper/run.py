@@ -6,13 +6,16 @@
 a recipe with its own ``--set``s and the labels the figures use. Every point gets the design
 step and the ideal estimate in this process (its cycles, and area and energy by part,
 CONTRACTS "Estimate" and "Cost model"). With ``--run`` each point also runs through ``pixi run
-flow --energy`` (``-j`` at once, into ``out/paper/<set>/<id>/``), adding the run's window and
-dynamic energy by part (CONTRACTS, "Profile and trace"). The rows go to ``paper/data/<set>.csv``
+flow --energy`` (``-j`` at once, into ``out/paper/<set>/<id>/``), adding the run's program window
+in the quiet build (``cycles``; the default build's ``default_cycles`` beside) and its dynamic
+energy by part (CONTRACTS, "Profile and trace"). The rows go to ``paper/data/<set>.csv``
 in the set's order (with ``--only``, those points' rows replaced in the file as it is); a point
 that fails keeps its row with the reason in ``status``, and the exit code is 1 if a point of
 this call failed. Without ``--run`` a row keeps its run columns from the file while its recipe
 and sets are unchanged. The background lines (the leakage of the design, the core and the rest,
-and the idle floor) are taken over the program window, the run's ``cycles``.
+and the idle floor) are taken over the program window, the run's ``cycles``, at the platform's
+clock with its factors (``clock_ns``); ``total_nj`` is the whole cluster's, the dynamic
+energy by ``k_dyn_design`` and the background lines, and ``static_total_nj`` the estimate's.
 """
 
 from __future__ import annotations
@@ -38,7 +41,7 @@ from snax_forge.dfg.import_sdfg import import_kernel
 from snax_forge.estimate import estimate
 from snax_forge.estimate.cost import FIXED, PARTS
 from snax_forge.flow.__main__ import setting
-from snax_forge.flow.energy import BACKGROUND, background_of
+from snax_forge.flow.energy import BACKGROUND, EnergyRun, background_of
 from snax_forge.flow.run import split_sets
 from snax_forge.sandbox import Recipe, SandboxError, apply_recipe
 
@@ -47,11 +50,12 @@ OUT = ROOT / "out" / "paper"
 LABELS = ("set", "id", "kernel", "branch", "label", "row", "layout", "W", "banks", "schedule",
           "recipe", "sets")  # fmt: skip
 STATIC = ("est_cycles", "est_accelerator_cycles", "est_copy_cycles", "est_bank_bound", "xbar_inputs",
-          *(f"static_{p}_nj" for p in PARTS), "static_nj",
+          *(f"static_{p}_nj" for p in PARTS), "static_nj", "clock_ns", "k_dyn_design",
           *(f"area_{p}_um2" for p in (*PARTS, *FIXED)), "area_um2", "area_design_um2",
-          "leak_uw", *(f"leak_{p}_uw" for p in (*PARTS, *FIXED)), "static_leak_nj")  # fmt: skip
-RUN = ("cycles", *(f"dynamic_{p}_nj" for p in PARTS), "dynamic_nj",
-       *(f"{b}_nj" for b in BACKGROUND), "passed")  # fmt: skip
+          "leak_uw", *(f"leak_{p}_uw" for p in (*PARTS, *FIXED)), "static_leak_nj",
+          "static_fixed_leak_nj", "static_idle_nj", "static_total_nj")  # fmt: skip
+RUN = ("cycles", "default_cycles", *(f"dynamic_{p}_nj" for p in PARTS), "dynamic_nj",
+       *(f"{b}_nj" for b in BACKGROUND), "total_nj", "passed")  # fmt: skip
 COLUMNS = (*LABELS, *STATIC, *RUN, "status")
 
 
@@ -100,8 +104,13 @@ def static_row(point: Point, platform: Path) -> dict[str, Any]:
         counted = xbar_inputs(design)
     found = estimate(dp.graph, dp.platform, schedule=dp.schedule)
     est, cost = found.to_dict(), found.to_dict()["cost"]
+    clock = cost["clock"]
     row = {"est_cycles": est["total_cycles"], "est_accelerator_cycles": est["accelerator_cycles"],
-           "est_copy_cycles": est["copy_cycles"], "static_nj": cost["energy"],
+           "est_copy_cycles": est["copy_cycles"], "static_nj": cost["dynamic"],
+           "clock_ns": clock["ns"], "k_dyn_design": clock["k"]["dyn_design"],
+           "static_fixed_leak_nj": cost["leakage"]["fixed_energy"],
+           "static_idle_nj": cost["idle"] * clock["k"]["dyn_fixed"],
+           "static_total_nj": cost["energy"],
            "est_bank_bound": max((g["bank_bound"] or 0 for g in est["groups"]), default=0),
            "area_um2": cost["area"], "area_design_um2": cost["area_design"],
            "leak_uw": cost["leakage"]["power"], "static_leak_nj": cost["leakage"]["energy"],
@@ -133,12 +142,13 @@ def run_row(point: Point, platform: Path) -> dict[str, Any]:
             "status": f"flow failed: {failure(done.stdout, done.stderr)[:200]}",
         }
     profile = json.loads((out / "run" / "profile.json").read_text())
-    energy = json.loads((out / "energy" / "energy.json").read_text())
-    # the program's windows, as total_cycles: not boot or the result check
-    row = {"cycles": profile["total_cycles"], "passed": True,
-           "dynamic_nj": sum(energy["program"][p] for p in PARTS)}  # fmt: skip
+    energy = EnergyRun.from_dict(json.loads((out / "energy" / "energy.json").read_text()))
+    # NB (D224): the quiet build's program windows, as the gate level counts them; the default
+    # build's cycles (DMA overlapping compute) beside
+    row = {"cycles": energy.program_cycles, "default_cycles": profile["total_cycles"],
+           "passed": True, "dynamic_nj": sum(energy.program[p] for p in PARTS)}  # fmt: skip
     for p in PARTS:
-        row[f"dynamic_{p}_nj"] = energy["program"][p]
+        row[f"dynamic_{p}_nj"] = energy.program[p]
     return row
 
 
@@ -214,8 +224,11 @@ def main(argv: list[str] | None = None) -> int:
         new = {r["id"]: r for r in rows}
         rows = [new.pop(r["id"], r) for r in old] + list(new.values())
     for r in rows:  # the background over the program window, the cycles the row counts
-        if r.get("_background") is not None and r.get("cycles", "") != "":
-            r |= {f"{b}_nj": v for b, v in r["_background"].over(int(r["cycles"])).items()}
+        b = r.get("_background")
+        if b is not None and r.get("cycles", "") != "":
+            r |= {f"{k}_nj": v for k, v in b.over(int(r["cycles"])).items()}
+            r["total_nj"] = (float(r["dynamic_nj"]) * b.k["dyn_design"]
+                             + sum(r[f"{k}_nj"] for k in BACKGROUND))  # fmt: skip
     write_csv(out, rows)
     bad = [r for r in rows if r.get("status") != "ok"]
     shown = out.relative_to(ROOT) if out.is_relative_to(ROOT) else out

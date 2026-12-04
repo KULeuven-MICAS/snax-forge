@@ -11,21 +11,22 @@ its movers' requests and grants, the crossbar's counts of the DMA's copies insid
 reads and writes (the DMA's transfers among them), its cycles. ``static`` is the estimate's own
 six parts with the counts they were priced on. Beside the dynamic energy, each window's
 ``Background``: the design's leakage, the core's and the rest's, and the core's and the rest's idle
-floor (the DMA's is in its part), each over the window's cycles. ``program`` is the six parts
-over the program's windows, those between boot and the result check (all of a default build's one
-window), the cycles a profile's ``total_cycles`` counts. ``EnergyRun`` round-trips through
+floor (the DMA's is in its part), each over the window's cycles at the estimate's clock with its
+factors. ``program`` is the six parts over the program's windows, those between boot and the
+result check (all of a default build's one window), ``program_cycles`` their cycles,
+``program_background`` the background over them and ``program_whole`` the whole cluster: the six
+parts by the design's dynamic factor and the background. ``EnergyRun`` round-trips through
 ``to_dict`` / ``from_dict``.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from snax_forge.char.tables import FIXED_PARTS
+from snax_forge.char.tables import FIXED_PARTS, NO_FACTORS
 from snax_forge.common import JsonFile
-from snax_forge.estimate.cost import leakage_nj
 from snax_forge.estimate.dynamic import (
     Counts,
     Energy,
@@ -56,28 +57,33 @@ BACKGROUND = ("leak_design", "leak_core", "leak_rest", "idle")
 class Background:
     """What a cycle costs whatever the accelerators do: the leakage (µW) of the design's own six
     parts (the ADFG's lumped segment), of the core and of the rest of the cluster, the core's and
-    the rest's idle floor (pJ a cycle; the DMA's is in its part), at the table's clock (ns)."""
+    the rest's idle floor (pJ a cycle on the table's prices; the DMA's is in its part), at the
+    clock energy is stated at (ns) with its factors ``k``."""
 
     design_uw: float
     core_uw: float
     rest_uw: float
     idle_pj_cycle: float
     clock_ns: float
+    k: dict[str, float] = field(default_factory=lambda: dict(NO_FACTORS))
 
     def over(self, cycles: int) -> dict[str, float]:
         """nJ per line (``BACKGROUND``) over ``cycles``."""
-        return {"leak_design": leakage_nj(self.design_uw, cycles, self.clock_ns),
-                "leak_core": leakage_nj(self.core_uw, cycles, self.clock_ns),
-                "leak_rest": leakage_nj(self.rest_uw, cycles, self.clock_ns),
-                "idle": self.idle_pj_cycle * cycles / 1000}  # fmt: skip
+        t = cycles * self.clock_ns * 1e-6
+        return {"leak_design": self.design_uw * t * self.k["leak_design"],
+                "leak_core": self.core_uw * t * self.k["leak_fixed"],
+                "leak_rest": self.rest_uw * t * self.k["leak_fixed"],
+                "idle": self.idle_pj_cycle * cycles / 1000 * self.k["dyn_fixed"]}  # fmt: skip
 
-    def to_dict(self) -> dict[str, float]:
+    def to_dict(self) -> dict[str, Any]:
         return {"design_uw": self.design_uw, "core_uw": self.core_uw, "rest_uw": self.rest_uw,
-                "idle_pj_cycle": self.idle_pj_cycle, "clock_ns": self.clock_ns}  # fmt: skip
+                "idle_pj_cycle": self.idle_pj_cycle, "clock_ns": self.clock_ns,
+                "k": dict(self.k)}  # fmt: skip
 
     @classmethod
-    def from_dict(cls, d: dict[str, float]) -> Background:
-        return cls(d["design_uw"], d["core_uw"], d["rest_uw"], d["idle_pj_cycle"], d["clock_ns"])
+    def from_dict(cls, d: dict[str, Any]) -> Background:
+        return cls(d["design_uw"], d["core_uw"], d["rest_uw"], d["idle_pj_cycle"], d["clock_ns"],
+                   dict(d.get("k", NO_FACTORS)))  # fmt: skip
 
 
 def background_of(est: Estimate) -> Background:
@@ -86,9 +92,11 @@ def background_of(est: Estimate) -> Background:
     if leak is None or costs is None:
         raise ValueError("the estimate is not costed on a platform: no leakage")
     f = costs.fixed
+    clock = est.clock
+    assert clock is not None
     return Background(leak["power"], f["core"].leak_uw, f["rest"].leak_uw,
                       sum(f[k].idle_pj_cycle for k in FIXED_PARTS if k != "dma"),
-                      leak["clock_ns"])  # fmt: skip
+                      clock.ns, dict(clock.k))  # fmt: skip
 
 
 @dataclass
@@ -113,6 +121,28 @@ class EnergyRun(JsonFile):
         """nJ per part over the program's windows (module doc)."""
         es = [e for w, e in zip(self.windows, self.energies, strict=True) if w.kind not in OUTSIDE]
         return {k: sum(e.parts[k] for e in es) for k in self.static.parts}
+
+    @property
+    def program_cycles(self) -> int:
+        """The program's windows' cycles (module doc)."""
+        return sum(w.cycles for w in self.windows if w.kind not in OUTSIDE)
+
+    @property
+    def program_background(self) -> dict[str, float]:
+        """nJ per background line over the program's windows; empty without a background."""
+        if self.background is None:
+            return {}
+        return self.background.over(self.program_cycles)
+
+    @property
+    def program_whole(self) -> float | None:
+        """nJ, the whole cluster over the program's windows at the background's clock: the
+        six parts by the design's dynamic factor and every background line; None without a
+        background."""
+        if self.background is None:
+            return None
+        dyn = sum(self.program.values()) * self.background.k["dyn_design"]
+        return dyn + sum(self.program_background.values())
 
     def background_of(self, w: Window) -> dict[str, float]:
         """nJ per background line over the window's cycles; empty without a background."""

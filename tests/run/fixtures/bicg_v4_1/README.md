@@ -9,7 +9,7 @@ and copied from each flow's folder: `run/events.log` as `events_beat.log`, `chec
 The generated files the run was made on are not kept: `tests/run/helpers.py`'s `recorded_files` makes them again from the recipe at these sizes (`FORGE_FIXTURES`, the forge/ folder of the same name) and checks each against its sha256 here; when one differs, record the run again by the commands above and write the new hashes here.
 
 - `accelerator.json`: sha256 `e6812b4416b40073c5ce520090bdc562c150ff362b962a0ac69bf255b75e801e`
-- `design_point.json`: sha256 `624ca88411d602054afeb1b421c0cec544653567319e871d001eb9f1e2828e3a`
+- `design_point.json`: sha256 `b2422ad53623be5296936500d83c1224a001f8ebcf3632709818ca8208f01a9e`
 - `manifest.json`: sha256 `31a951cf76c0e81f1bdb4d0cbf829ab215a54dcf79cbd05bfb2df68744d0492a`
 - `snax_forge.hjson`: sha256 `dab52f8d090f0471cc53a7236fd8850a8edb7bf4a1746bbbfc80b536ebbb0733`
 - `snax_forge_bicg_v4_1_streamer_bicg_types.hjson`: sha256 `9116b16f890666cf9757a0b8d5aa7316c74a81e5851f63139ac0d5c0f6c96b74`

@@ -34,6 +34,29 @@
   "dot4_cg",
   "matvec_acc_cg"
  ],
+ "held_out": [
+  "mlp_shared_w8_cg",
+  "mlp_shared_w32_cg",
+  "mlp_per_layer_w8_cg",
+  "mlp_per_layer_w32_cg",
+  "mlp_chain_w8_cg",
+  "mlp_chain_w32_cg",
+  "img_stage_w1_cg",
+  "img_stage_w8_cg",
+  "img_stage_w32_cg",
+  "img_chain_w8_cg",
+  "img_chain_w32_cg",
+  "matmul_inner_512_cg",
+  "matmul_inner_512_tiled_cg",
+  "matmul_inner_128_cg",
+  "matmul_inner_128_tiled_cg",
+  "matmul_outer_cg",
+  "matmul_column_cg",
+  "matmul_inner_512_c2_cg",
+  "matmul_inner_512_tiled_c2_cg",
+  "matmul_inner_512_c4_cg",
+  "matmul_inner_512_tiled_c4_cg"
+ ],
  "floor": {
   "streamers": {
    "k_pj": 0.13030622805925793
@@ -1000,6 +1023,300 @@
      "fitted": 3.358245362142856,
      "measured": 3.355122539999999
     }
+   },
+   "mlp_shared_w8_cg": {
+    "streamers": {
+     "fitted": 1.954593420888869,
+     "measured": 1.9957827899999931
+    },
+    "crossbar": {
+     "fitted": 1.9063576502458892,
+     "measured": 2.0198793000000017
+    },
+    "dma": {
+     "fitted": 3.358245362142856,
+     "measured": 3.343270539999999
+    }
+   },
+   "mlp_shared_w32_cg": {
+    "streamers": {
+     "fitted": 4.6910242101332855,
+     "measured": 4.621411310000053
+    },
+    "crossbar": {
+     "fitted": 3.1581516314360405,
+     "measured": 3.0255167999999997
+    },
+    "dma": {
+     "fitted": 3.358245362142856,
+     "measured": 3.3207380399999993
+    }
+   },
+   "mlp_per_layer_w8_cg": {
+    "streamers": {
+     "fitted": 3.12734947342219,
+     "measured": 3.142718389999995
+    },
+    "crossbar": {
+     "fitted": 2.0851853618444824,
+     "measured": 2.101814300000001
+    },
+    "dma": {
+     "fitted": 3.358245362142856,
+     "measured": 3.3649769399999987
+    }
+   },
+   "mlp_per_layer_w32_cg": {
+    "streamers": {
+     "fitted": 5.472861578488833,
+     "measured": 5.381643390000067
+    },
+    "crossbar": {
+     "fitted": 3.1581516314360405,
+     "measured": 3.1089857999999992
+    },
+    "dma": {
+     "fitted": 3.358245362142856,
+     "measured": 3.366073639999999
+    }
+   },
+   "mlp_chain_w8_cg": {
+    "streamers": {
+     "fitted": 3.387961929540706,
+     "measured": 3.1258894299999973
+    },
+    "crossbar": {
+     "fitted": 2.323622310642606,
+     "measured": 2.445840800000003
+    },
+    "dma": {
+     "fitted": 3.358245362142856,
+     "measured": 3.3272883399999995
+    }
+   },
+   "mlp_chain_w32_cg": {
+    "streamers": {
+     "fitted": 4.951636666251801,
+     "measured": 4.7735242600000465
+    },
+    "crossbar": {
+     "fitted": 3.0389331570369786,
+     "measured": 2.9435828000000033
+    },
+    "dma": {
+     "fitted": 3.358245362142856,
+     "measured": 3.366073639999999
+    }
+   },
+   "img_stage_w1_cg": {
+    "streamers": {
+     "fitted": 3.12734947342219,
+     "measured": 3.9997803900000304
+    },
+    "crossbar": {
+     "fitted": 2.0851853618444824,
+     "measured": 2.060080300000001
+    },
+    "dma": {
+     "fitted": 3.358245362142856,
+     "measured": 3.3772941399999987
+    }
+   },
+   "img_stage_w8_cg": {
+    "streamers": {
+     "fitted": 3.12734947342219,
+     "measured": 3.9997803900000304
+    },
+    "crossbar": {
+     "fitted": 2.0851853618444824,
+     "measured": 2.060080300000001
+    },
+    "dma": {
+     "fitted": 3.358245362142856,
+     "measured": 3.377195139999999
+    }
+   },
+   "img_stage_w32_cg": {
+    "streamers": {
+     "fitted": 7.818373683555476,
+     "measured": 8.054889790000152
+    },
+    "crossbar": {
+     "fitted": 4.231117901027599,
+     "measured": 3.5797473999999965
+    },
+    "dma": {
+     "fitted": 3.358245362142856,
+     "measured": 3.3412026399999997
+    }
+   },
+   "img_chain_w8_cg": {
+    "streamers": {
+     "fitted": 2.084899648948127,
+     "measured": 2.6391180299999992
+    },
+    "crossbar": {
+     "fitted": 1.8467484130463583,
+     "measured": 1.978145300000002
+    },
+    "dma": {
+     "fitted": 3.358245362142856,
+     "measured": 3.377195139999999
+    }
+   },
+   "img_chain_w32_cg": {
+    "streamers": {
+     "fitted": 5.212249122370317,
+     "measured": 5.595718030000072
+    },
+    "crossbar": {
+     "fitted": 3.277370105835103,
+     "measured": 3.2474084000000003
+    },
+    "dma": {
+     "fitted": 3.358245362142856,
+     "measured": 3.374313939999999
+    }
+   },
+   "matmul_inner_512_cg": {
+    "streamers": {
+     "fitted": 6.645617631022154,
+     "measured": 6.547519600000125
+    },
+    "crossbar": {
+     "fitted": 4.231117901027599,
+     "measured": 2.912002399999996
+    },
+    "dma": {
+     "fitted": 3.358245362142856,
+     "measured": 3.380762039999999
+    }
+   },
+   "matmul_inner_512_tiled_cg": {
+    "streamers": {
+     "fitted": 6.645617631022154,
+     "measured": 6.547519600000125
+    },
+    "crossbar": {
+     "fitted": 4.231117901027599,
+     "measured": 2.912002399999996
+    },
+    "dma": {
+     "fitted": 3.358245362142856,
+     "measured": 3.3809070399999994
+    }
+   },
+   "matmul_inner_128_cg": {
+    "streamers": {
+     "fitted": 2.7364307892444164,
+     "measured": 2.933098289999991
+    },
+    "crossbar": {
+     "fitted": 2.4428407850416685,
+     "measured": 2.4025728
+    },
+    "dma": {
+     "fitted": 3.358245362142856,
+     "measured": 3.3806570399999996
+    }
+   },
+   "matmul_inner_128_tiled_cg": {
+    "streamers": {
+     "fitted": 2.7364307892444164,
+     "measured": 2.9331672899999908
+    },
+    "crossbar": {
+     "fitted": 2.4428407850416685,
+     "measured": 2.4025728
+    },
+    "dma": {
+     "fitted": 3.358245362142856,
+     "measured": 3.380361039999999
+    }
+   },
+   "matmul_outer_cg": {
+    "streamers": {
+     "fitted": 5.733474034607349,
+     "measured": 5.718867600000081
+    },
+    "crossbar": {
+     "fitted": 3.8138532406308823,
+     "measured": 2.619864399999996
+    },
+    "dma": {
+     "fitted": 3.358245362142856,
+     "measured": 3.3882735399999993
+    }
+   },
+   "matmul_column_cg": {
+    "streamers": {
+     "fitted": 1.1727560525333214,
+     "measured": 1.3173127599999972
+    },
+    "crossbar": {
+     "fitted": 1.727529938647296,
+     "measured": 1.5468716999999998
+    },
+    "dma": {
+     "fitted": 3.358245362142856,
+     "measured": 3.3366389399999994
+    }
+   },
+   "matmul_inner_512_c2_cg": {
+    "streamers": {
+     "fitted": 6.645617631022154,
+     "measured": 6.558125400000123
+    },
+    "crossbar": {
+     "fitted": 4.231117901027599,
+     "measured": 2.912237099999997
+    },
+    "dma": {
+     "fitted": 3.358245362142856,
+     "measured": 3.380671039999999
+    }
+   },
+   "matmul_inner_512_tiled_c2_cg": {
+    "streamers": {
+     "fitted": 6.645617631022154,
+     "measured": 6.558125400000123
+    },
+    "crossbar": {
+     "fitted": 4.231117901027599,
+     "measured": 2.912237099999997
+    },
+    "dma": {
+     "fitted": 3.358245362142856,
+     "measured": 3.380749039999999
+    }
+   },
+   "matmul_inner_512_c4_cg": {
+    "streamers": {
+     "fitted": 6.645617631022154,
+     "measured": 6.559787830000124
+    },
+    "crossbar": {
+     "fitted": 4.231117901027599,
+     "measured": 2.912002399999996
+    },
+    "dma": {
+     "fitted": 3.358245362142856,
+     "measured": 3.3801570399999994
+    }
+   },
+   "matmul_inner_512_tiled_c4_cg": {
+    "streamers": {
+     "fitted": 6.645617631022154,
+     "measured": 6.559787830000124
+    },
+    "crossbar": {
+     "fitted": 4.231117901027599,
+     "measured": 2.912002399999996
+    },
+    "dma": {
+     "fitted": 3.358245362142856,
+     "measured": 3.3801880399999993
+    }
    }
   },
   "l2": {
@@ -1142,6 +1459,111 @@
     "beats": 578.0,
     "dma_above_floor_nj": 31.428581158446686,
     "pj": 54.37470788658596
+   },
+   "mlp_shared_w8_cg": {
+    "beats": 1598.0,
+    "dma_above_floor_nj": 77.51697678097928,
+    "pj": 48.508746421138476
+   },
+   "mlp_shared_w32_cg": {
+    "beats": 1598.0,
+    "dma_above_floor_nj": 77.50886442563989,
+    "pj": 48.503669853341606
+   },
+   "mlp_per_layer_w8_cg": {
+    "beats": 1598.0,
+    "dma_above_floor_nj": 77.33052892562165,
+    "pj": 48.39207066684709
+   },
+   "mlp_per_layer_w32_cg": {
+    "beats": 1598.0,
+    "dma_above_floor_nj": 77.29836815906751,
+    "pj": 48.371945030705575
+   },
+   "mlp_chain_w8_cg": {
+    "beats": 1598.0,
+    "dma_above_floor_nj": 77.31995738460337,
+    "pj": 48.38545518435755
+   },
+   "mlp_chain_w32_cg": {
+    "beats": 1598.0,
+    "dma_above_floor_nj": 77.29896433462798,
+    "pj": 48.37231810677596
+   },
+   "img_stage_w1_cg": {
+    "beats": 1020.0,
+    "dma_above_floor_nj": 54.22250006572072,
+    "pj": 53.15931378992227
+   },
+   "img_stage_w8_cg": {
+    "beats": 1020.0,
+    "dma_above_floor_nj": 54.21660090570431,
+    "pj": 53.15353029971011
+   },
+   "img_stage_w32_cg": {
+    "beats": 1020.0,
+    "dma_above_floor_nj": 54.28699385320223,
+    "pj": 53.22254299333552
+   },
+   "img_chain_w8_cg": {
+    "beats": 1020.0,
+    "dma_above_floor_nj": 54.24097805363434,
+    "pj": 53.1774294643474
+   },
+   "img_chain_w32_cg": {
+    "beats": 1020.0,
+    "dma_above_floor_nj": 54.2219186975479,
+    "pj": 53.15874382112539
+   },
+   "matmul_inner_512_cg": {
+    "beats": 384.0,
+    "dma_above_floor_nj": 19.947052828599276,
+    "pj": 51.945450074477286
+   },
+   "matmul_inner_512_tiled_cg": {
+    "beats": 384.0,
+    "dma_above_floor_nj": 19.89723330159928,
+    "pj": 51.815711722914784
+   },
+   "matmul_inner_128_cg": {
+    "beats": 384.0,
+    "dma_above_floor_nj": 20.00000836844286,
+    "pj": 52.083355126153286
+   },
+   "matmul_inner_128_tiled_cg": {
+    "beats": 384.0,
+    "dma_above_floor_nj": 19.908343208442858,
+    "pj": 51.844643771986604
+   },
+   "matmul_outer_cg": {
+    "beats": 384.0,
+    "dma_above_floor_nj": 19.99329452971854,
+    "pj": 52.06587117114203
+   },
+   "matmul_column_cg": {
+    "beats": 384.0,
+    "dma_above_floor_nj": 20.00159464644286,
+    "pj": 52.087486058444945
+   },
+   "matmul_inner_512_c2_cg": {
+    "beats": 384.0,
+    "dma_above_floor_nj": 20.536256528599274,
+    "pj": 53.47983470989394
+   },
+   "matmul_inner_512_tiled_c2_cg": {
+    "beats": 384.0,
+    "dma_above_floor_nj": 20.48085160159927,
+    "pj": 53.33555104583143
+   },
+   "matmul_inner_512_c4_cg": {
+    "beats": 384.0,
+    "dma_above_floor_nj": 19.95122923459928,
+    "pj": 51.956326131768954
+   },
+   "matmul_inner_512_tiled_c4_cg": {
+    "beats": 384.0,
+    "dma_above_floor_nj": 19.901830272599277,
+    "pj": 51.827683001560615
    }
   },
   "copy_crossbar": {

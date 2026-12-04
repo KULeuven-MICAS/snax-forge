@@ -6,13 +6,15 @@ DMA engine and the terms fitted at gate level.
     streamer_refusal(costs, depth, loops, channels) -> float   a refused request-cycle's share of a lane's grant
     xbar_cost(costs, inputs, banks, read_only, write_only, form) -> Cost    the crossbar
     bank(costs, depth, width) -> Bank | None               one SRAM bank, a lookup
+    clock_at(costs, ns, base_ns) -> Clock                  the period energy is stated at, its factors
     Grid.at(field, **q) -> (value, extrapolated axes)      the rule both interpolated tables use
 
-The seven files of ``<tech>/`` are copied from snax-forge-experiments by ``pixi run
+The eight files of ``<tech>/`` are copied from snax-forge-experiments by ``pixi run
 import-costs``, their commit and sha256 in ``<tech>/SOURCE``. Every table carries leakage
 beside area (``leak_uw``); ``cluster_fixed.json`` gives the core, the DMA and the rest of the
 cluster (``Fixed``), ``dma_copy.json`` the DMA engine's energy per burst, ``model_fit.json`` the
-refusal fractions, the idle floor and the transfer beat (``Terms``). The tables, the interpolation and
+refusal fractions, the idle floor and the transfer beat (``Terms``), ``clock_scale.json`` the factors
+that state a 10 ns energy at a faster clock (``Clock``). The tables, the interpolation and
 extrapolation rule, the crossbar's two forms (``XBAR_FORMS``, factor the default) and the banks'
 lookup are in CONTRACTS, "Cost model"; char/README.md walks through them.
 """
@@ -28,11 +30,15 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).parent
 LOG = logging.getLogger(__name__)
 FILES = ("ram_table.csv", "streamer.csv", "xbar.csv", "xbar_kinds.json", "cluster_fixed.json",
-         "dma_copy.json", "model_fit.json")  # fmt: skip
+         "dma_copy.json", "model_fit.json", "clock_scale.json")  # fmt: skip
+# A clock's factors in clock_scale.json: per side (the design's six parts; the core and the rest)
+FACTORS = ("leak_design", "leak_fixed", "dyn_design", "dyn_fixed")
+NO_FACTORS = dict.fromkeys(FACTORS, 1.0)
 # The cluster's fixed parts in cluster_fixed.json, in the order shown
 FIXED_PARTS = ("core", "dma", "rest")
 # The crossbar's input-kind forms (CONTRACTS, "Cost model"), the default first
@@ -187,6 +193,54 @@ class Costs:
     fixed: dict[str, FixedPart] = field(default_factory=dict)
     dma_burst_pj: float = 0.0
     terms: Terms = field(default_factory=Terms)
+    clock_k: dict[str, dict[str, float]] = field(default_factory=dict)  # per clock (ns, "2.5")
+
+
+@dataclass(frozen=True)
+class Clock:
+    """The period ``ns`` energy is stated at, the table's ``base_ns``, and the factors ``k``
+    (``FACTORS``) that correct a 10 ns netlist's energy to it: ``corrected`` False when
+    the clock is not the table's and ``clock_scale.json`` has no factors for it (``k`` then 1)."""
+
+    ns: float
+    base_ns: float
+    k: dict[str, float] = field(default_factory=lambda: dict(NO_FACTORS))
+    corrected: bool = True
+
+    def leak_nj(self, power_uw: float, cycles: int, side: str) -> float:
+        """nJ leaked by ``power_uw`` over ``cycles`` at ``ns``, ``side`` "design" or "fixed"."""
+        return power_uw * cycles * self.ns * 1e-6 * self.k[f"leak_{side}"]
+
+    def dyn_nj(self, energy_nj: float, side: str) -> float:
+        """A dynamic energy priced on the table, stated at ``ns``."""
+        return energy_nj * self.k[f"dyn_{side}"]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "ns": self.ns,
+            "base_ns": self.base_ns,
+            "k": dict(self.k),
+            "corrected": self.corrected,
+        }
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> Clock:
+        return cls(d["ns"], d["base_ns"], dict(d["k"]), d["corrected"])
+
+
+def clock_key(ns: float) -> str:
+    """A clock as clock_scale.json keys it: 10, 4, 2.5."""
+    return f"{ns:g}"
+
+
+def clock_at(costs: Costs | None, ns: float | None, base_ns: float) -> Clock:
+    """The clock energy is stated at: ``ns`` (the platform's; None the table's ``base_ns``),
+    with its factors from ``costs`` (1 at ``base_ns``, or where the tables have none)."""
+    t = base_ns if ns is None else float(ns)
+    if t == base_ns:
+        return Clock(t, base_ns)
+    k = (costs.clock_k if costs is not None else {}).get(clock_key(t))
+    return Clock(t, base_ns, dict(k), True) if k else Clock(t, base_ns, dict(NO_FACTORS), False)
 
 
 def _rows(path: Path) -> list[dict[str, str]]:
@@ -250,6 +304,13 @@ def read_kinds(path: Path) -> XbarKinds:
                      tuple(c["grid"]["inputs"]), tuple(c["grid"]["banks"]), energy)  # fmt: skip
 
 
+def read_clock(path: Path) -> dict[str, dict[str, float]]:
+    """``clock_scale.json``'s ``correction.k``: per clock the four ``FACTORS``, which
+    snax-forge-experiments' report/clock_scale.py writes."""
+    k = json.loads(path.read_text())["correction"]["k"]
+    return {t: {f: float(v[f]) for f in FACTORS} for t, v in k.items()}
+
+
 def read_source(path: Path) -> dict[str, str]:
     """``SOURCE``'s ``key: value`` lines (``#`` lines are comments)."""
     out: dict[str, str] = {}
@@ -277,7 +338,8 @@ def load_costs(tech: str) -> Costs | None:
                                 ("area_um2", "e_access_pj", "leak_uw"), XBAR_SCALES))  # fmt: skip
     return Costs(tech, read_source(d / "SOURCE"), streamer, xbar, banks,
                  read_kinds(d / "xbar_kinds.json"), read_fixed(d / "cluster_fixed.json"),
-                 read_dma_burst(d / "dma_copy.json"), read_terms(d / "model_fit.json"))  # fmt: skip
+                 read_dma_burst(d / "dma_copy.json"), read_terms(d / "model_fit.json"),
+                 read_clock(d / "clock_scale.json"))  # fmt: skip
 
 
 def _warn(what: str, q: Mapping[str, float], axes: tuple[str, ...]) -> None:
