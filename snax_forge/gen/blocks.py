@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -35,7 +36,7 @@ from snax_forge import expr
 from snax_forge.brm import SEED, Instance
 from snax_forge.brm.dtypes import fits, result_type
 from snax_forge.common import CodedError
-from snax_forge.design.streamers import per_word
+from snax_forge.design.streamers import linked_ports, per_word, port_copies
 
 
 class GenError(CodedError):
@@ -109,6 +110,10 @@ class Fill:
 
 Adapter = Callable[..., Fill]  # (inst, dtypes=None, op_type=None) -> Fill
 
+# The ports ``fill_node`` frees from whole channels: a link's (wires, lane to lane) and a
+# distributed port's (its beat spans the copies, design's connect.pack checks it whole)
+_BEAT_PORTS: ContextVar[frozenset[str]] = ContextVar("beat_ports", default=frozenset())
+
 
 @dataclass(frozen=True)
 class Datapath:
@@ -147,7 +152,15 @@ def fill_node(datapath: str, inst: Instance, graph: Any, node: Any,
 
     dp = DATAPATHS[datapath]
     op_type = node.attrs.get("opType")
-    f = dp.fill(inst, port_dtypes(graph, node), op_type=op_type)
+    unit = node.attrs["instance"]
+    linked = linked_ports(graph)
+    free = frozenset(p for p in node.inputs | node.outputs
+                     if f"{unit}.{p}" in linked or port_copies(graph, node, p) > 1)  # fmt: skip
+    token = _BEAT_PORTS.set(free)
+    try:
+        f = dp.fill(inst, port_dtypes(graph, node), op_type=op_type)
+    finally:
+        _BEAT_PORTS.reset(token)
     if narrow_mul and dp.product is not None and dp.product(f):
         f = replace(f, params=f.params | {NARROW_MUL: True})
     if op_type is None or f.op_type is None:
@@ -216,7 +229,7 @@ def _fill_ports(inst: Instance, dtypes: Mapping[str, str] | None, words: set[str
             dtype = dtypes[p.name]
             bits, _ = port_dtype(dtype, f"{what} port {p.name}")
             packs = per_word(dtype, n, 64) > 1  # packed or sliced: one word on one channel
-            if p.name in words and n * bits % 64 and not packs:
+            if p.name in words and n * bits % 64 and not packs and p.name not in _BEAT_PORTS.get():
                 raise GenError(
                     "gen.lanes",
                     f"{what}: port {p.name}'s {n} lanes of {bits} bits are not whole 64-bit "

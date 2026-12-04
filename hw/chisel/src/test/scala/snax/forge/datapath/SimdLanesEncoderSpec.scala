@@ -151,7 +151,7 @@ class SimdLanesEncoderSpec extends AnyFlatSpec with ForgeTester {
             csr += s -> v
             LaneBits.poke(x, v & LaneBits.mask(c.opT.width))
           }
-          // NB (D221): recip reads its pin in every stage; a busy group never writes it
+          // NB (D227): recip reads its pin in every stage; a busy group never writes it
           if (c.op == SimdLanes.Recip && beat > 0 && c.stages > 0) q = q.init.map(_ => None) :+ q.last
         }
         val xs = Seq.fill(c.lanes)(gen().zip(c.ins).map { case (v, t) => v & LaneBits.mask(t.width) })

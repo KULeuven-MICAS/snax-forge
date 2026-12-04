@@ -34,7 +34,7 @@ _BINOPS = {
     ast.Sub: lambda a, b: a - b,
     ast.Mult: lambda a, b: a * b,
     ast.FloorDiv: lambda a, b: a // b,
-    ast.RShift: lambda a, b: a >> b,  # NB (D220): by a value; a floor, as // by its power of two
+    ast.RShift: lambda a, b: a >> b,  # NB (D226): by a value; a floor, as // by its power of two
 }
 # the grammar's calls, two arguments each, elementwise on index arrays
 CALLS = {"max": np.maximum, "min": np.minimum}

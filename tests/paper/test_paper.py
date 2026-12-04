@@ -26,7 +26,7 @@ def point(name: str, pid: str):
 
 
 def test_the_sets_load_with_unique_ids_and_full_range_data():
-    for name, n in (("forms", 22), ("limits", 36), ("e2e", 30), ("gemm", 16)):
+    for name, n in (("forms", 22), ("limits", 36), ("e2e", 30), ("gemm", 16), ("kws", 7)):
         _, points = paper.load_set(name)
         assert len(points) == n
         assert all("design.data=full" in p.sets for p in points)
@@ -122,3 +122,37 @@ def test_the_inner_array_at_128_beats_the_outer_one():
     assert design["matmul_inner_128"] == pytest.approx(198.8e3, rel=1e-3)
     assert rows["matmul_inner_128"]["static_nj"] == pytest.approx(475.6, abs=0.1)
     assert rows["matmul_outer"]["static_nj"] == pytest.approx(715.5, abs=0.1)
+
+
+def test_keyword_spotting_takes_the_sum_of_its_layers():
+    """The README's keyword-spotting line: each layer's unit alone, and the whole model, whose
+    cycles are its layers' (the conv, 4 depthwise and 4 pointwise, the pool and the classifier,
+    in turn), separate and on one accelerator sharing its movers."""
+    rows = {pid: paper.row_of(*point("kws", pid), run=False)
+            for pid in ("conv_column", "dw_taps", "pw_inner_512", "ds_cnn_separate")}  # fmt: skip
+    assert all(r["status"] == "ok" for r in rows.values())
+    assert {pid: r["est_cycles"] for pid, r in rows.items()} == {
+        "conv_column": 5002, "dw_taps": 1001, "pw_inner_512": 1025, "ds_cnn_separate": 16509}  # fmt: skip
+    assert rows["ds_cnn_separate"]["xbar_inputs"] == 102
+    assert rows["ds_cnn_separate"]["area_design_um2"] == pytest.approx(997.1e3, rel=1e-3)
+    shared = paper.row_of(*point("kws", "ds_cnn_shared_ports"), run=False)
+    assert (shared["est_cycles"], shared["xbar_inputs"]) == (16509, 56)
+    assert shared["area_design_um2"] == pytest.approx(661.0e3, rel=1e-3)
+
+
+@pytest.mark.parametrize(
+    "stdout, stderr, want",
+    [
+        ("  check     FAILED: 1800 cycles (main to forge_check); data 4715 errors (8000 words)\n",
+         "note: cost.extrapolated ...\n",
+         "check     FAILED: 1800 cycles (main to forge_check); data 4715 errors (8000 words)"),
+        ("", "FAILED recipes/dl/ds_cnn_v1.json: gen: the graph's ...\nnote: cost.extrapolated\n",
+         "FAILED recipes/dl/ds_cnn_v1.json: gen: the graph's ..."),
+        ("", "design check of x: 1 problem\n[memory.pack] node n.a: ...\n    fix: ...\n",
+         "[memory.pack] node n.a: ..."),
+        ("", "", "no output"),
+    ],
+    ids=["check", "stage", "design", "none"],
+)  # fmt: skip
+def test_a_failed_runs_status_is_why_not_the_last_line(stdout, stderr, want):
+    assert paper.failure(stdout, stderr) == want

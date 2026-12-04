@@ -357,22 +357,25 @@ def contiguous_placement(
 def padded_rows_layout(
     ctx: MemoryContext, residency: dict[str, list[str]]
 ) -> dict[str, dict[str, Layout]]:
-    """``contiguous``, but every container of two or more dimensions has its rows (its last
-    dimension, over the padded shape) a whole odd number of words apart, the smallest at
-    least the row's: a column read by W lanes then falls in W distinct banks (bank count a
-    power of two). The dimensions before keep row-major over the pitched rows; the pad
-    elements are zero (gen/data.py), never read. In every memory the container lives in, L2
-    included, so the DMA copies one contiguous block (``lower.layout.over``)."""
+    """``contiguous``, but every container of two or more dimensions has its rows a whole odd
+    number of words apart, the smallest at least the row's: a column read by W lanes then
+    falls in W distinct banks (bank count a power of two). A row is the last dimension
+    longer than one, with the ones after it (an ``[H, W, 1]`` input's row is its W
+    pixels): the gap then never falls inside a word a port reads whole or slices. The
+    dimensions before keep row-major over the pitched rows; the pad elements are zero
+    (gen/data.py), never read. In every memory the container lives in, L2 included, so the
+    DMA copies one contiguous block (``lower.layout.over``)."""
     out = contiguous_layout(ctx, residency)
     for c, mems in out.items():
         padded, elem = ctx.padded(c), ctx.elem_bytes(c)
-        if len(padded) < 2:
+        row = max((d for d, n in enumerate(padded) if n > 1), default=0)
+        if row < 1:
             continue
         for m, lay in mems.items():
             word = ctx.word_bytes(m)
-            words = -(-padded[-1] * elem // word)  # the row in whole words
+            words = -(-padded[row] * elem // word)  # the row in whole words
             words += 1 - words % 2  # the smallest odd at least it
-            pitched = (*padded[:-1], words * word // elem)
+            pitched = (*padded[:row], words * word // elem, *padded[row + 1 :])
             mems[m] = Layout(0, lay.shape, Layout.contiguous(0, pitched, elem).strides)
     return out
 

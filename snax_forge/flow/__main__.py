@@ -63,6 +63,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--name", help="flow name (default: recipe name and every --set)")
     ap.add_argument("--out", type=Path, help="output directory (default out/flow/<name>)")
     ap.add_argument("--seed", type=int, default=0, help="seed of make_inputs and the checks")
+    ap.add_argument("--check", choices=("step", "last"), default="step",
+                    help="the sandbox checks every step (step), or only the last graph, which "
+                    "the goldens' reference check runs anyway (last: for sizes where a step's "
+                    "check takes minutes)")  # fmt: skip
     ap.add_argument("--trace", default="off", metavar="LEVEL[:SOURCES]",
                     help="off, task, beat, stall or finegrained, and from beat on the sources "
                     "of the beat lines (acc,acc_a,dma,core0,...)")  # fmt: skip
@@ -98,6 +102,7 @@ def main(argv: list[str] | None = None) -> int:
         "name": args.name,
         "out": args.out,
         "seed": args.seed,
+        "check_steps": args.check == "step",
         "trace_level": level,
         "trace_sources": sources,
         "vcd": args.vcd,

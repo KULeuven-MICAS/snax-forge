@@ -1,0 +1,229 @@
+{
+ "name": "conv2d_int_v1",
+ "id": "conv2d_int_colseed_rqlink_i32_o8",
+ "description": "KWS's first conv in the column form: one `Mac` of W_l lanes over the output channels, the 40 taps of a window folded in time, each tap's input broadcast to the lanes (D186), read as int32 two pixels a word at stride 2; the sum seeded from the bias per channel, read again for every pixel (D221); the requant linked behind the `Mac` at W_l lanes. W_l multiply-adds a cycle.",
+ "kernel": "conv2d_int",
+ "symbols": {
+  "H": "H",
+  "W": "W",
+  "CI": "CI",
+  "CO": "CO"
+ },
+ "params": {
+  "H": 3,
+  "W": 2,
+  "CI": 1,
+  "CO": 16,
+  "W_l": 16
+ },
+ "steps": [
+  {
+   "transform": "fuse_seed",
+   "params": {
+    "first": "sum_map",
+    "second": "add_map"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_conv2d_int_conv2d_int_30",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_conv2d_int_conv2d_int_30_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_conv2d_int_conv2d_int_30_3",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_conv2d_int_conv2d_int_30_4",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_conv2d_int_conv2d_int_30_5",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_conv2d_int_conv2d_int_30_2",
+    "factor": "W_l"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_conv2d_int_conv2d_int_30_2_s",
+    "with": "kernel_conv2d_int_conv2d_int_30_3"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_conv2d_int_conv2d_int_30_2_s",
+    "with": "kernel_conv2d_int_conv2d_int_30_4"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_conv2d_int_conv2d_int_30_2_s",
+    "with": "kernel_conv2d_int_conv2d_int_30_5"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_3",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_4",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_5",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_2",
+    "factor": "W_l"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_2_s",
+    "with": "sum_map_3"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_2_s",
+    "with": "sum_map_4"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_2_s",
+    "with": "sum_map_5"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "kernel_conv2d_int_conv2d_int_30",
+    "second": "sum_map"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "kernel_conv2d_int_conv2d_int_30_2_s",
+    "brm": "mac",
+    "implementation": "chisel_mac",
+    "instance": "mac"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map",
+    "second": "numpy_maximum_map"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map",
+    "second": "numpy_minimum_map"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map",
+    "second": "convert_to_int8_map"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "floordiv_map_2",
+    "factor": "W_l"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "floordiv_map_2_s",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "requant"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "z",
+    "depth": 0,
+    "group": "conv"
+   }
+  }
+ ]
+}

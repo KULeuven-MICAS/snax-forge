@@ -109,6 +109,11 @@ SETS["join1"] = [*QUICK, Design("gesummv_v4")]
 # tiled, and gemm with its product on the inner array
 SETS["gemm1"] = [*QUICK, *designs("matmul_v4", Design("matmul_v4", (TILED,)), "matmul_v3",
                                   "gemm_v3", Design("matmul_v4", (INTERLEAVED,)))]  # fmt: skip
+# CONV1's own while it is open: the quick set and keyword spotting's six forge/ folders, the
+# depthwise under padded rows
+SETS["conv1"] = [*QUICK, *designs("conv2d_int_v1", "conv2d_int_v2",
+                                  Design("dwconv2d_int_v1", (PADDED,)), "pwconv2d_int_v2",
+                                  "ds_cnn_v1", "ds_cnn_v1_1")]  # fmt: skip
 SETS["e2e1"] = [
     Design("mlp_int_col3_v1"),
     *(Design(r, (*MLP_LARGE, f"W={w}")) for r in ("mlp_int_v1", "mlp_int_v2") for w in (8, 32)),

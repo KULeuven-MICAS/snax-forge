@@ -434,8 +434,10 @@ def drawing(g: Graph, tops: Sequence[Node], placed: dict[str, Any] | None = None
             box = d.box(bid, kind="link", text=api.compact_text(g, ln), sel=ln.id, ins=["in"],
                         outs=["out"], links=[])  # fmt: skip
             box["depth"] = ln.attrs["depth"]
-            if per(w):  # a beat each result its writer gives
-                box["sub"] = f"a beat per {', '.join(per(w))}"
+            copied = {shown(m) for m in _copy_maps(w, maps_of[w.id])}
+            firing = [v for v in per(w) if v not in copied]  # one beat carries all the copies
+            if firing:  # a beat each result its writer gives
+                box["sub"] = f"a beat per {', '.join(firing)}"
         box = d.nodes[bid]
         if ln.id not in box["links"]:
             box["links"].append(ln.id)

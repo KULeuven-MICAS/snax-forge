@@ -370,11 +370,12 @@ def bind(
     implementation: str,
     instance: str,
     params: Mapping[str, Any] | None = None,
+    lane_maps: int = 1,
     csr: Sequence[str] | None = None,
 ) -> Graph:
     g = _copy(g)
     what = f"bind {node!r}"
-    site = _bind_site(g, node, what)
+    site = _bind_site(g, node, what, lane_maps)
     bound = _bind_check(g, site, brm, implementation, params, what, csr or ())
     return _bind_rewrite(g, site, bound, brm, implementation, instance, what)
 
@@ -389,6 +390,18 @@ class _Site:
     smap: Node
     temporal: list[Node]
     copies: tuple[Node, ...] = ()  # spatial maps between the firing loops and the lanes
+    lanes_out: tuple[Node, ...] = ()  # spatial maps around ``smap`` that are lanes with it
+
+    @property
+    def lane_maps(self) -> list[Node]:
+        """The maps the lanes run over, outermost first: lane k of a unit over loops of n_1, ...,
+        n_d is the index (k_1, ..., k_d) in row-major order."""
+        return [*self.lanes_out, self.smap]
+
+    @property
+    def top(self) -> Node:
+        """The outermost lane map, which the accelerated node replaces."""
+        return self.lane_maps[0]
 
 
 def _bind_params(g: Graph, node: str) -> dict[str, Any]:
@@ -406,19 +419,22 @@ class _Bound:
     ports: dict[str, str]
     inst: Any
     var_s: str
-    end: int
+    end: int  # the lanes, the product of the lane maps' bounds
     memlets: dict[str, Memlet]
     folds: set[str]
     code: str  # the matched code entry's
     scalars: dict[str, Memlet]  # slot -> the scalar operand it is read from (a CSR)
     op_type: str | None = None  # the op's type set by the kernel's casts, when not its inputs'
     broadcasts: frozenset[str] = frozenset()  # inputs read as one lane for all
+    lane_ends: tuple[tuple[str, int], ...] = ()  # (variable, bound) of each lane map, outer first
     csrs: dict[str, int] | None = None  # slot -> a literal written into its CSR per task
 
 
-def _bind_site(g: Graph, node: str, what: str) -> _Site:
+def _bind_site(g: Graph, node: str, what: str, lane_maps: int = 1) -> _Site:
     """The match: the node is the only node of a spatial map, or a fused nest's spatial map;
-    the spatial maps just around that are its copies, every map further out temporal."""
+    with ``lane_maps`` above 1 the spatial maps just around that, each of one node, are lanes
+    with it; the spatial maps just around the lanes are its copies, every map further out
+    temporal."""
     body, i, outer = _locate(g, node)
     if body[i].kind == "map":  # a fused nest's spatial map (fuse_map): its tasklets as one
         smap, found = body[i], fused_tree(body[i])
@@ -437,8 +453,18 @@ def _bind_site(g: Graph, node: str, what: str) -> _Site:
             raise SandboxError(f"{what}: must be the only node of a spatial map (split the map "
                                "first)")  # fmt: skip
         outer = outer[:-1]
-    copies: list[Node] = []  # NB (D217): spatial maps just outside the lanes are its copies
     outer = list(outer)
+    if lane_maps < 1:
+        raise SandboxError(f"{what}: lane_maps is {lane_maps}; the lanes run over one map or more")
+    lanes_out: list[Node] = []  # NB (D220): a unit's lanes may run over several maps
+    for _ in range(lane_maps - 1):
+        m = outer.pop() if outer else None
+        if m is None or m.attrs.get("loop.kind") != "spatial" or len(m.body or []) != 1:
+            raise SandboxError(f"{what}: lane_maps = {lane_maps} takes the {lane_maps} spatial "
+                               "maps around it, each the only node of the one outside it; tag "
+                               "them spatial or bind with fewer")  # fmt: skip
+        lanes_out.insert(0, m)
+    copies: list[Node] = []  # NB (D217): spatial maps just outside the lanes are its copies
     while outer and outer[-1].attrs.get("loop.kind") == "spatial":
         copies.insert(0, outer.pop())
     temporal = list(outer)
@@ -468,7 +494,7 @@ def _bind_site(g: Graph, node: str, what: str) -> _Site:
                 "nest (split the map first)"
             )
         _length(m)  # a copy map runs from 0 by step 1
-    return _Site(tasklet, pattern_node, smap, temporal, tuple(copies))
+    return _Site(tasklet, pattern_node, smap, temporal, tuple(copies), tuple(lanes_out))
 
 
 def bank_hint(g: Graph, site: _Site) -> int | None:
@@ -533,7 +559,7 @@ def _bind_check(g: Graph, site: _Site, brm: str, implementation: str,
     op_type, cast_op_type = _op_types(tasklet, ports, conn_dtypes, casts)
     from_scalar = _bind_slots(b, brm, entry, tasklet, ports, slots, names, conn_dtypes, given,
                               computes, cast_op_type or op_type, what)  # fmt: skip
-    var_s, end, memlets, folds, broadcasts = _bind_lanes(
+    lane_ends, end, memlets, folds, broadcasts = _bind_lanes(
         g, site, b, ports, given, _lanewise(b, implementation), what
     )
     csrs = _bind_csrs(csr, entry.code, slots, given, from_scalar, what)
@@ -559,8 +585,8 @@ def _bind_check(g: Graph, site: _Site, brm: str, implementation: str,
                 f"{inst.lanes(ports[c])} lanes"
             )
     kept = cast_op_type if cast_op_type != op_type else None
-    return _Bound(b, ports, inst, var_s, end, memlets, folds, entry.code, from_scalar, kept,
-                  frozenset(broadcasts), csrs or None)  # fmt: skip
+    return _Bound(b, ports, inst, lane_ends[-1][0], end, memlets, folds, entry.code, from_scalar,
+                  kept, frozenset(broadcasts), lane_ends, csrs or None)  # fmt: skip
 
 
 def _bind_csrs(
@@ -654,7 +680,7 @@ def _without_casts(site: _Site, conn_dtypes: Mapping[str, str],
         tasklet = found[1]
     else:  # a lane fold: the spatial map of one tasklet
         tasklet = pattern.body[0]
-    return _Site(tasklet, pattern, site.smap, site.temporal, site.copies), casts
+    return _Site(tasklet, pattern, site.smap, site.temporal, site.copies, site.lanes_out), casts
 
 
 def _tasklets(n: Node) -> list[Node]:
@@ -772,31 +798,44 @@ def _bind_slots(b: Any, brm: str, entry: Any, tasklet: Node, ports: dict[str, st
 
 def _bind_lanes(g: Graph, site: _Site, b: Any, ports: dict[str, str], given: dict[str, Any],
                 lanewise: bool, what: str,
-                ) -> tuple[str, int, dict[str, Memlet], set[str], set[str]]:  # fmt: skip
-    """The spatial map's variable and bound, the bound memlets, the folding outputs and the
-    broadcast inputs; the lanes param set to the bound in ``given``. An input that does not
-    use the spatial variable is a broadcast on a ``lanewise`` datapath, one lane given
-    to all, and refused on any other."""
-    tasklet, smap = site.tasklet, site.smap
-    begin, end, step = parse_dim(smap.attrs["range"], what)
-    if begin != 0 or step != 1:
-        raise SandboxError(
-            f"{what}: the spatial map must run over 0:<end>, not {smap.attrs['range']}"
-        )
-    end = _bound(g, end, what)  # a symbol (tag_map spatial on an unsplit map) at its value
-    var_s = smap.attrs["var"]
+                ) -> tuple[tuple[tuple[str, int], ...], int, dict[str, Memlet], set[str],
+                           set[str]]:  # fmt: skip
+    """Each lane map's variable and bound, the lanes (their product), the bound memlets, the
+    folding outputs and the broadcast inputs; the lanes param set to the lanes in ``given``.
+    An input that does not use the spatial variables is a broadcast on a ``lanewise`` datapath,
+    one lane given to all, and refused on any other; a memlet uses all of them or none."""
+    tasklet = site.tasklet
+    lane_ends = []
+    for smap in site.lane_maps:
+        begin, e, step = parse_dim(smap.attrs["range"], what)
+        if begin != 0 or step != 1:
+            raise SandboxError(
+                f"{what}: the spatial map must run over 0:<end>, not {smap.attrs['range']}"
+            )
+        # a symbol (tag_map spatial on an unsplit map) at its value
+        lane_ends.append((smap.attrs["var"], _bound(g, e, what)))
+    end = int(np.prod([e for _, e in lane_ends]))
+    lane_vars = {v for v, _ in lane_ends}
+    var_s = " and ".join(repr(v) for v, _ in lane_ends)
     memlets = {c: m for c, m in (tasklet.inputs | tasklet.outputs).items() if c in ports}
+    for c, m in memlets.items():
+        if m.names & lane_vars and not lane_vars <= m.names:
+            raise SandboxError(f"{what}: {c} {m.data}{m.subset} uses "
+                               f"{sorted(m.names & lane_vars)} of the lane variables "
+                               f"{sorted(lane_vars)}; a port's lanes run over all of them or none "
+                               "(bind with fewer lane_maps)")  # fmt: skip
     # a folding output that does not use the spatial variable takes one lane
-    folds = {c for c, m in tasklet.outputs.items() if m.reduce is not None and var_s not in m.names}
+    folds = {c for c, m in tasklet.outputs.items()
+             if m.reduce is not None and not m.names & lane_vars}  # fmt: skip
     broadcasts = set()
     for c, m in memlets.items():
-        if c in folds or var_s in m.names:
+        if c in folds or m.names & lane_vars:
             continue
         if c in tasklet.inputs and lanewise:
             broadcasts.add(c)
             continue
         raise SandboxError(
-            f"{what}: {c} {m.data}{m.subset} does not use the spatial variable {var_s!r}"
+            f"{what}: {c} {m.data}{m.subset} does not use the spatial variable {var_s}"
             + (
                 "; only an input of a datapath whose lanes compute on their own (SimdLanes, "
                 "Mac) is read as a broadcast, one lane for all of them: bind it as mac or simd"
@@ -816,7 +855,7 @@ def _bind_lanes(g: Graph, site: _Site, b: Any, ports: dict[str, str], given: dic
                 f"{what}: {lanes_v} = {given[lanes_v]} given, the spatial bound is {end}"
             )
         given[lanes_v] = end
-    return var_s, end, memlets, folds, broadcasts
+    return tuple(lane_ends), end, memlets, folds, broadcasts
 
 
 def _seeds(site: _Site) -> dict[str, Any]:
@@ -844,7 +883,7 @@ def _scalar_inputs(g: Graph, site: _Site, what: str) -> dict[str, Memlet]:
     around it (the same element every firing), on a kernel's scalar argument (``sdfg.scalar``),
     which goes to a slot, not a port; such an input on any other container is refused,
     naming it. An input on a scalar whose subset uses a map variable stays an array input."""
-    variables = {m.attrs["var"] for m in [*site.temporal, *site.copies, site.smap]}
+    variables = {m.attrs["var"] for m in [*site.temporal, *site.copies, *site.lane_maps]}
     out: dict[str, Memlet] = {}
     for c, m in site.tasklet.inputs.items():
         if m.names & variables:
@@ -982,15 +1021,14 @@ def _bind_rewrite(g: Graph, site: _Site, bound: _Bound, brm: str, implementation
                     _check_order(g, m, beats, None, nest.indices(), f"{what} port {port!r}",
                                  site.copies)  # fmt: skip
                 continue
-            out[port] = Memlet(m.data, _lanes_dims(m, bound.var_s, bound.end, f"{what}.{side}.{c}"))
+            out[port] = Memlet(m.data, _lanes_dims(m, bound.lane_ends, f"{what}.{side}.{c}"))
             if nest is not None:
-                _check_order(g, m, temporal, smap, nest.indices(), f"{what} port {port!r}",
-                             site.copies)  # fmt: skip
+                _check_order(g, m, temporal, site.lane_maps, nest.indices(),
+                             f"{what} port {port!r}", site.copies)  # fmt: skip
     for seed in _seeds(site).values():  # the seed's elements, its fold's output's lanes
         sm = Memlet(seed.data, list(seed.subset))
         if bound.var_s in sm.names:  # a lane fold's (Mac): the lanes' range
-            new_in[SEED] = Memlet(seed.data, _lanes_dims(sm, bound.var_s, bound.end,
-                                                         f"{what}.seed"))  # fmt: skip
+            new_in[SEED] = Memlet(seed.data, _lanes_dims(sm, bound.lane_ends, f"{what}.seed"))
         else:  # a fold that sums its lanes: one lane
             new_in[SEED] = Memlet(seed.data, [*sm.subset[:-1], _one_lane(sm.subset[-1],
                                                                           f"{what}.seed")])  # fmt: skip
@@ -1007,7 +1045,7 @@ def _bind_rewrite(g: Graph, site: _Site, bound: _Bound, brm: str, implementation
             "implementation": implementation,
             "code": bound.code,
             "params": dict(inst.params),
-            "replaced": smap.to_dict(),  # for unbind
+            "replaced": site.top.to_dict(),  # for unbind
         },
         body=[],
     )
@@ -1023,7 +1061,7 @@ def _bind_rewrite(g: Graph, site: _Site, bound: _Bound, brm: str, implementation
     fused = site.pattern is smap and fused_tree(smap) is not None
     if fused and (taken := _take_locals(g, smap)):  # a fused nest's local value
         acc.attrs["locals"] = taken  # goes with its two tasklets
-    parent_body, j, _ = _locate(g, smap.id)
+    parent_body, j, _ = _locate(g, site.top.id)
     parent_body[j] = acc
     return _result(g)
 
@@ -1061,16 +1099,24 @@ def _one_lane(d: Any, what: str) -> Any:
     return format_dim((parts[0], expr.canonical(f"({parts[0]}) + 1"), 1))
 
 
-def _lanes_dims(m: Memlet, var: str, lanes: int, what: str) -> list[Any]:
-    """The memlet with the one dimension over the spatial variable as the lanes' range; the
-    other dimensions (a row index in 2-D) stay as they are."""
-    over = [k for k, d in enumerate(m.subset) if var in dim_names(d)]
-    if len(over) != 1:
-        raise SandboxError(
-            f"{what}: {m.data}{m.subset} uses the spatial variable {var!r} in {len(over)} "
-            "dimensions; the lanes run along one"
-        )
-    return [_lanes_dim(d, var, lanes, what) if k in over else d for k, d in enumerate(m.subset)]
+def _lanes_dims(m: Memlet, lane_ends: Sequence[tuple[str, int]], what: str) -> list[Any]:
+    """The memlet with the one dimension over each lane map's variable as its range; the
+    other dimensions (a row index in 2-D) stay as they are. Lane maps index dimensions of their
+    own, so each range is one lane map's."""
+    dims = list(m.subset)
+    taken: set[int] = set()
+    for var, lanes in lane_ends:
+        over = [k for k, d in enumerate(m.subset) if var in dim_names(d)]
+        if len(over) != 1 or over[0] in taken:
+            raise SandboxError(
+                f"{what}: {m.data}{m.subset} uses the spatial variable {var!r} in {len(over)} "
+                "dimensions"
+                + (" or one another lane variable uses" if over else "")
+                + "; each lane variable runs along a dimension of its own"
+            )
+        taken.add(over[0])
+        dims[over[0]] = _lanes_dim(dims[over[0]], var, lanes, what)
+    return dims
 
 
 def _lanes_dim(d: Any, var: str, lanes: int, what: str) -> Any:
@@ -1094,7 +1140,7 @@ def _check_order(
     g: Graph,
     m: Memlet,
     temporal: list[Node],
-    smap: Node | None,
+    smap: Node | Sequence[Node] | None,
     want: np.ndarray,
     what: str,
     copies: tuple[Node, ...] = (),
@@ -1107,7 +1153,8 @@ def _check_order(
     """
     env: dict[str, Any] = dict(g.bound_symbols)
     env |= {c.attrs["var"]: 0 for c in copies}
-    loops = [*temporal, *([smap] if smap is not None else [])]
+    lane_maps = [] if smap is None else [smap] if isinstance(smap, Node) else list(smap)
+    loops = [*temporal, *lane_maps]
     for d, lp in enumerate(loops):
         try:
             values = np.array(map_range(lp.attrs["range"], g.bound_symbols, lp.id))
@@ -1117,7 +1164,7 @@ def _check_order(
         shape[d] = len(values)
         env[lp.attrs["var"]] = values.reshape(shape)
     full = tuple(len(np.asarray(env[lp.attrs["var"]]).reshape(-1)) for lp in loops)
-    lanes = full[-1] if smap is not None else 1
+    lanes = int(np.prod(full[len(temporal) :]))
     got = np.stack(
         [np.broadcast_to(np.asarray(expr.evaluate(dim, env)), full) for dim in m.subset], axis=-1
     ).reshape(-1, lanes, len(m.subset))
@@ -1490,6 +1537,16 @@ def encapsulate(g: Graph, accelerator: str, units: list[str]) -> Graph:
     if graph_order != units:
         raise SandboxError(f"{what}: units {units} in another order than the graph runs them, "
                            f"{graph_order}; the groups keep the graph's order")  # fmt: skip
+
+    def group(n: Node) -> str:
+        return n.attrs.get("group", n.attrs["instance"])
+
+    groups = {group(n) for n in nodes if n.attrs["instance"] in units}
+    left = [u for u in order if u not in units
+            and any(group(n) in groups for n in nodes if n.attrs["instance"] == u)]  # fmt: skip
+    if left:  # a group is one streamer set's: all its units or none
+        raise SandboxError(f"{what}: {left} share a group with {units} but are not listed; "
+                           f"list every unit of the groups {sorted(groups)}")  # fmt: skip
     for n in nodes:
         if n.attrs["instance"] in units:
             n.attrs["accelerator"] = accelerator

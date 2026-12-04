@@ -1,0 +1,211 @@
+{
+ "name": "dwconv2d_int_v1",
+ "id": "dwconv2d_int_tapseed_rqlink_i8",
+ "description": "KWS's depthwise 3 × 3 in the tap form: a `dot3` of 9 lanes over the window's taps (kh, kw), its two maps one set of lanes (D220), copied over C_u channels (D217), so each firing takes one pixel's window for C_u channels, a word a tap; the sum seeded from the bias per channel, read again for every pixel (D221); the requant linked behind the tree, copied alike at one lane. 9 · C_u multiply-adds a cycle.",
+ "kernel": "dwconv2d_int",
+ "symbols": {
+  "H": "H",
+  "W": "W",
+  "C": "C"
+ },
+ "params": {
+  "H": 4,
+  "W": 5,
+  "C": 16,
+  "C_u": 8
+ },
+ "steps": [
+  {
+   "transform": "fuse_seed",
+   "params": {
+    "first": "sum_map",
+    "second": "add_map"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_dwconv2d_int_dwconv2d_int_26",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_dwconv2d_int_dwconv2d_int_26_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_dwconv2d_int_dwconv2d_int_26_2",
+    "factor": "C_u"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_dwconv2d_int_dwconv2d_int_26_3",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_dwconv2d_int_dwconv2d_int_26_4",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "kernel_dwconv2d_int_dwconv2d_int_27",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "mul",
+    "lane_maps": 2
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_2",
+    "factor": "C_u"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_3",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_4",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "sum",
+    "lane_maps": 2
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "prod",
+    "depth": 0,
+    "group": "dw"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map",
+    "second": "numpy_maximum_map"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map",
+    "second": "numpy_minimum_map"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map",
+    "second": "convert_to_int8_map"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_2",
+    "factor": "C_u"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_2_inner",
+    "factor": 1
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_2",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_2_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_2_inner_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "floordiv_map_2_inner_inner",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "requant"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "z",
+    "depth": 0,
+    "group": "dw"
+   }
+  }
+ ]
+}

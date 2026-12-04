@@ -42,7 +42,8 @@ import snax.forge.elementwise.{ElementwiseModel, ElementwiseOp}
   * rows in order. With q carried (bicg_v4_1) the sum is seeded once a job from its seed's reader, the seed 0 in the sum
   * on its first CARRY jobs (CARRY in 0..its JOBS). mvt's one pass (mvt_v6): the sum seeded every job (x1), and the bank
   * seeded a beat a row (x2), each job's row ρ starting from its ρ-th seed beat. atax's one group (atax_v4): t over a
-  * held link into the bank and A forked to it through a fork link (`ataxRun`). A fixture of copied units is
+  * held link into the bank and A forked to it through a fork link (`ataxRun`). The conv's column form (conv2d_int_v1):
+  * a seeded Mac with a broadcast, sliced input, linked into a requant (`convRun`). A fixture of copied units is
   * `ctrl.CopiesRandomSpec`'s.
   */
 class ShellRandomSpec extends AnyFlatSpec with ForgeTester {
@@ -179,6 +180,46 @@ class ShellRandomSpec extends AnyFlatSpec with ForgeTester {
     Run(csrs, empty, spec.inputs.map(beats), Seq(y))
   }
 
+  /** The conv's column form (conv2d_int_v1): its run, or the empty run. JOBS 1..8 pixels, each a job of T taps in 1..8
+    * (JOB_BEATS); the Mac's `a` one lane a beat given to every lane (its reader sliced, d_in a word), `b` a beat of its
+    * lanes a tap, `seed` a beat a job (the bias, read again each pixel). The model: each job's lane l is seed(l) + Σ
+    * over its taps of a · b(l) at the Mac's int32, wrapping, then the linked requant's `min(max(z // d, lo), hi)` at
+    * its out type, its d, lo and hi from accelerator.json.
+    */
+  private def convRun(spec: AcceleratorSpec, r: snax.forge.Rand, empty: Boolean): Run = {
+    val mac            = spec.units.find(_.datapath == "Mac").get
+    val rq             = spec.units.find(u => u.params.get("op").exists(_.str == "requant")).get
+    val w              = mac.port("b").lanes
+    val (ta, tb, ts)   = (IntType(mac.port("a").dtype), IntType(mac.port("b").dtype), IntType(mac.port("seed").dtype))
+    val acc            = IntType(mac.port("out").dtype)
+    val out            = IntType(rq.port("out").dtype)
+    val Seq(d, lo, hi) = Seq("d", "lo", "hi").map(k => BigInt(rq.params(k).num.toLong))
+    val js             = if (empty) 0 else r.between(1, 8)
+    val t              = r.between(1, 8)
+    def draw(k: Int, lanes: Int, ty: IntType) = Seq.fill(k)(Seq.fill(lanes)(r.word(ty.width)))
+    val (a, b, seeds) = (draw(js * t, 1, ta), draw(js * t, w, tb), draw(js, w, ts))
+    def floorDiv(x: BigInt, y: BigInt): BigInt = {
+      val q = x / y; if ((x % y != 0) && ((x < 0) != (y < 0))) q - 1 else q
+    }
+    val y = (0 until js).map { j =>
+      val taps = j * t until (j + 1) * t
+      LaneBits.pack(
+        (0 until w).map { l =>
+          val dot = LaneBits.dot(
+            taps.map(k => LaneBits.signed(a(k).head, ta.width)),
+            taps.map(k => LaneBits.signed(b(k)(l), tb.width)),
+            acc.width
+          )
+          val z = LaneBits.signed((dot + LaneBits.signed(seeds(j)(l), ts.width)) & LaneBits.mask(acc.width), acc.width)
+          floorDiv(z, d).max(lo).min(hi) & LaneBits.mask(out.width)
+        },
+        out.width
+      )
+    }
+    val beats = Map((mac.name, "a") -> a, (mac.name, "b") -> b, (mac.name, "seed") -> seeds)
+    Run(Seq("JOBS" -> js.toLong, "JOB_BEATS" -> t.toLong), empty, spec.inputs.map(beats), Seq(y))
+  }
+
   behavior of "the shell wrapper under random data and stalls"
 
   for {
@@ -204,9 +245,11 @@ class ShellRandomSpec extends AnyFlatSpec with ForgeTester {
 
         val banked = spec.units.exists(_.rows > 1)
         val held   = spec.groups.exists(g => g.links.exists(l => spec.unit(l.to._1).port(l.to._2).hold))
+        val conv   = linked && spec.units.exists(u => u.datapath == "Mac" && u.rows <= 1 && u.inPorts.contains("seed"))
 
         val runs =
           if (held) Seq.tabulate(Runs)(i => ataxRun(spec, r, i > 0 && r.chance(0.125)))
+          else if (conv && !banked) Seq.tabulate(Runs)(i => convRun(spec, r, i > 0 && r.chance(0.125)))
           else if (banked) Seq.tabulate(Runs)(i => bankRun(spec, r, i > 0 && r.chance(0.125)))
           else if (forked) Seq.tabulate(Runs) { i =>
             val rows      = if (i > 0 && r.chance(0.125)) 0 else r.between(1, 16)

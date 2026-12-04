@@ -313,7 +313,7 @@ class SimdLanes(
 
   private def out(l: Int, v: UInt): Unit = y(l) := IntType.cast(v(w - 1, 0), opT, res)
 
-  // NB (D222): d from its pin, a power of two: NumPy's floor `x // d` is a shift by its trailing zeros
+  // NB (D228): d from its pin, a power of two: NumPy's floor `x // d` is a shift by its trailing zeros
   private def floorDivBy(x: UInt, dv: Option[UInt]): UInt =
     dv match {
       case None      => floorDiv(x)
@@ -431,7 +431,7 @@ class SimdLanes(
   private def divider(kk: UInt): Unit = {
     val sgn = opT.signed
     def mag(x: UInt): UInt = if (sgn) Mux(x(w - 1), (0.U(w.W) - x)(w - 1, 0), x) else x
-    // NB (D221): |k| is read in every stage, not carried with each result: a slot's CSR holds still while results are
+    // NB (D227): |k| is read in every stage, not carried with each result: a slot's CSR holds still while results are
     // in flight (the shell holds CSR writes while the group is busy), as SNAX-GVSoC's recip, k at the firing, assumes
     val num = mag(kk)
     val per = if (stages == 0) w else w / stages

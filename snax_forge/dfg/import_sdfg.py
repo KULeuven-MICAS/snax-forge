@@ -118,7 +118,9 @@ def _from_sympy(text: str) -> str:
 
 
 def _value(v: Any, rename: dict[str, str], what: str) -> Value:
-    """A sympy value or string as a canonical value, DaCe names replaced by ours."""
+    """A sympy value or string as a canonical value, DaCe names replaced by ours; sympy's
+    powers and floors (a stacked array's stride ``C**2``, a shape ``int_floor(D, 4)``) in the
+    grammar's terms (``_from_sympy``)."""
     text = _from_sympy(str(v))
     try:
         expr.check(text, what)

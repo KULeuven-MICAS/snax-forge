@@ -65,6 +65,7 @@ class Point:
     recipe: Path
     sets: list[str]
     labels: dict[str, Any] = field(default_factory=dict)
+    check: bool | str = True  # the sandbox's step checks (a set's "check": "last" or false)
 
 
 def load_set(name: str) -> tuple[Path, list[Point]]:
@@ -75,7 +76,7 @@ def load_set(name: str) -> tuple[Path, list[Point]]:
     for p in d["points"]:
         labels = {k: v for k, v in p.items() if k not in ("id", "recipe", "sets")}
         points.append(Point(d["name"], p["id"], ROOT / p["recipe"], common + list(p["sets"]),
-                            labels))  # fmt: skip
+                            labels, d.get("check", True)))  # fmt: skip
     ids = [p.id for p in points]
     if len(set(ids)) != len(ids):
         raise SystemExit(f"paper/{name}.json: an id is used twice")
@@ -87,7 +88,7 @@ def static_row(point: Point, platform: Path) -> dict[str, Any]:
     by = split_sets([setting(s) for s in point.sets])
     recipe = Recipe.load(point.recipe).with_params(dict(by["recipe"]))
     graph = import_kernel(recipe.kernel, recipe.dtypes, recipe.types)
-    last = apply_recipe(recipe, graph)[-1].graph
+    last = apply_recipe(recipe, graph, check=point.check)[-1].graph
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "bound.snaxdfg"
         last.save(path)
@@ -123,10 +124,14 @@ def run_row(point: Point, platform: Path) -> dict[str, Any]:
            str(platform), "--name", point.id, "--out", str(out), "--energy"]  # fmt: skip
     for s in point.sets:
         cmd += ["--set", s]
+    if point.check is not True:  # "last" or false: the flow's goldens check the last graph
+        cmd += ["--check", "last"]
     done = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=False)
     if done.returncode:
-        tail = (done.stderr or done.stdout).strip().splitlines()[-1:] or ["no output"]
-        return {"passed": False, "status": f"flow failed: {tail[0][:200]}"}
+        return {
+            "passed": False,
+            "status": f"flow failed: {failure(done.stdout, done.stderr)[:200]}",
+        }
     profile = json.loads((out / "run" / "profile.json").read_text())
     energy = json.loads((out / "energy" / "energy.json").read_text())
     # the program's windows, as total_cycles: not boot or the result check
@@ -135,6 +140,20 @@ def run_row(point: Point, platform: Path) -> dict[str, Any]:
     for p in PARTS:
         row[f"dynamic_{p}_nj"] = energy["program"][p]
     return row
+
+
+def failure(stdout: str, stderr: str) -> str:
+    """The line that says why the flow failed, not its last (a note can come after): the
+    check's line of a run that failed it, else the ``FAILED`` or first design problem on stderr,
+    else stderr's last line."""
+    for line in stdout.splitlines():
+        if line.strip().startswith("check") and "FAILED" in line:
+            return line.strip()
+    for line in stderr.splitlines():
+        if line.startswith(("FAILED ", "[")):
+            return line.strip()
+    lines = (stderr or stdout).strip().splitlines()
+    return lines[-1] if lines else "no output"
 
 
 def row_of(point: Point, platform: Path, run: bool) -> dict[str, Any]:

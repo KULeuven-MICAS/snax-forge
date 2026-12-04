@@ -1,0 +1,225 @@
+{
+ "name": "pwconv2d_int_v2",
+ "id": "pwconv2d_int_innerseed_rqlink_i8",
+ "description": "`pwconv2d_int_v1` with the requant linked behind the sum in the array's group and copied with it (D217): M_u × N_u copies of a one-lane requant, each firing once per K / K_u firings; only x, the weights, the bias and the int8 output through L1.",
+ "kernel": "pwconv2d_int",
+ "symbols": {
+  "P": "P",
+  "CI": "CI",
+  "CO": "CO"
+ },
+ "params": {
+  "P": 12,
+  "CI": 16,
+  "CO": 16,
+  "M_u": 8,
+  "N_u": 8,
+  "K_u": 8
+ },
+ "steps": [
+  {
+   "transform": "fuse_seed",
+   "params": {
+    "first": "sum_map",
+    "second": "add_map"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "tmp1_mult_map",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "tmp1_mult_map_1",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "tmp1_mult_map_2",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "tmp1_mult_map_s",
+    "with": "tmp1_mult_map_1"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "tmp1_mult_map_1_s",
+    "with": "tmp1_mult_map_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "tmp1_mult_map_s",
+    "with": "tmp1_mult_map_2"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "tmp1_mult",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "mul"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_1",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_2",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_s",
+    "with": "sum_map_1"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_1_s",
+    "with": "sum_map_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_s",
+    "with": "sum_map_2"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "sum"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "tmp1_prod",
+    "depth": 0,
+    "group": "pw"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map",
+    "second": "numpy_maximum_map"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map",
+    "second": "numpy_minimum_map"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map",
+    "second": "convert_to_int8_map"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_1",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_1_inner",
+    "factor": 1
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_1_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_1_inner_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "floordiv_map",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "floordiv_map_s",
+    "with": "floordiv_map_1"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "floordiv_map_1_inner_inner",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "requant"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "z",
+    "depth": 0,
+    "group": "pw"
+   }
+  }
+ ]
+}
