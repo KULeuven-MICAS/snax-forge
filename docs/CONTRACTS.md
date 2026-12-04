@@ -105,7 +105,7 @@ A bound graph nests accelerator ⊃ groups ⊃ units and links (D146, D148):
 ### Names and expressions
 
 - Every name in an expression is a symbol or an enclosing map's `var`; shapes use symbols only; symbols, containers and variables never share a name.
-- An expression is ints, names, `+ - * //`, `max(a, b)` and `min(a, b)` (`snax_forge/expr.py`), stored as `ast.unparse` writes it. A tasklet's code also takes value casts `int8(x)` … `uint64(x)`.
+- An expression is ints, names, `+ - * //`, `>>` (a right shift by a value, D220), `max(a, b)` and `min(a, b)` (`snax_forge/expr.py`), stored as `ast.unparse` writes it. A tasklet's code also takes value casts `int8(x)` … `uint64(x)`.
 
 vecadd after `split_map` (W = 4) and `bind`:
 

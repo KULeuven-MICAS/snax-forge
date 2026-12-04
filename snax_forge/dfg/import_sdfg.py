@@ -77,9 +77,49 @@ def _variable(depth: int, taken: set[str]) -> str:
 # =============================================================================
 
 
+class _Sympy(ast.NodeTransformer):
+    """DaCe's sympy text in the grammar's terms: ``x**n`` with a literal n >= 1 as n factors of
+    x, ``int_floor(a, b)`` and ``floor(a / b)`` as ``a // b``."""
+
+    def visit_BinOp(self, node: ast.BinOp) -> ast.AST:
+        self.generic_visit(node)
+        n = node.right
+        if (
+            isinstance(node.op, ast.Pow)
+            and isinstance(n, ast.Constant)
+            and type(n.value) is int
+            and n.value >= 1
+        ):
+            out: ast.expr = node.left
+            for _ in range(n.value - 1):
+                out = ast.BinOp(out, ast.Mult(), node.left)
+            return out
+        return node
+
+    def visit_Call(self, node: ast.Call) -> ast.AST:
+        self.generic_visit(node)
+        name, args = getattr(node.func, "id", None), node.args
+        if name == "int_floor" and len(args) == 2:
+            return ast.BinOp(args[0], ast.FloorDiv(), args[1])
+        if name == "floor" and len(args) == 1 and isinstance(getattr(args[0], "op", None), ast.Div):
+            return ast.BinOp(args[0].left, ast.FloorDiv(), args[0].right)
+        return node
+
+
+def _from_sympy(text: str) -> str:
+    """``text`` with sympy's powers and floors in the grammar (a 3-D array's stride ``L**2``,
+    a shape ``int_floor(D, 4)``)."""
+    if "**" not in text and "floor" not in text:
+        return text
+    try:
+        return ast.unparse(_Sympy().visit(ast.parse(text, mode="eval")))
+    except SyntaxError:
+        return text
+
+
 def _value(v: Any, rename: dict[str, str], what: str) -> Value:
     """A sympy value or string as a canonical value, DaCe names replaced by ours."""
-    text = str(v)
+    text = _from_sympy(str(v))
     try:
         expr.check(text, what)
     except ExprError as e:

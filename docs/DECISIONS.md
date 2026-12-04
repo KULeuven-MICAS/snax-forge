@@ -7,7 +7,7 @@ Rules (D117):
 - An entry is a choice with a real alternative that someone may want to reverse: direction, ownership, the interfaces between components, the order of work. Implementation details live in the module's docstring and its tests.
 - An entry says what was decided, why, and where the detail lives, in a few short bullets; an edge case only when there is one. A change is written into the entry, not chained after it.
 - Entries merged into one keep all their numbers in its heading, so a cite of any of them still finds it. A number is never changed or reused; the text of a removed entry is in git history.
-- A new decision gets the next free number, under the area it belongs to. Next free number: **D220** (D212–D214 left to E2E1's image pipeline).
+- A new decision gets the next free number, under the area it belongs to. Next free number: **D221** (D212–D214 left to E2E1's image pipeline).
 
 Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29–D45, D47–D50, D53, D54, D56, D58–D63, D65–D67, D69, D74, D76–D78, D80, D81, D83, D88–D97, D100, D101, D103, D104, D106, D107, D109, D110, D114, D115, D119, D124, D127, D128, D132, D133, D138–D141, D151, D156, D159, D160, D181.
 
@@ -104,6 +104,12 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Decided:** `KernelSpec.ranges` maps a container to its range, both ends included and inside its dtype; full-range data (D199) draws it uniform over that range, every other input over its whole dtype. `mlp_int`'s biases are drawn from $\pm 2^{15}$, and its `make_inputs` draws the same distributions in the same order, so `kernel` and `full` give the same inputs.
 - **Why:** a bias over the whole int32 range would swamp the sums (σ of 24k–85k), so every requantized activation would sit at 0 or 127.
 - **Where:** `sdfg/spec.py`, `dfg/reference.py` (`full_range`); CONTRACTS, "Memory plan and design point".
+
+### D220 — A right shift by a value
+
+- **Decided:** the expression grammar takes `a >> b`, a right shift by a value, beside `+ - * //`: a floor, as `//` by a power of two, so every constant shift stays written as `// 2**s`. It is not affine (`linear` refuses a variable under it); `bounds` gives its range, monotone in each operand, unbounded for a shift that may be negative. The importer reads DaCe's sympy text in the grammar's terms: `L**2` as `L * L`, `int_floor(D, 4)` and `floor(D/4)` as `D // 4` (a 3-D array's strides, a head's width).
+- **Why:** I-BERT's exp, `((p + 21)^2 + 245) >> z`, shifts by a value the data gives; `**` and a power table would be a wider grammar for one use (Ryan, 4 Dec).
+- **Where:** `expr.py` (`_BINOPS`, `bounds`), `dfg/import_sdfg.py` (`_from_sympy`); CONTRACTS, "SNAX-DFG"; `kernels/dl/encoder_int.py`.
 
 ## BRMs and blocks
 
