@@ -50,7 +50,7 @@ def ds_cnn(x, w0, b0, wd, bd, wp, bp, wf, bf, pa, pb, out):
             a << pa[i + kh, j + kw, ch]  # noqa: F821 (DaCe's tasklet connectors)
             k << wd[0, kh, kw, ch]  # noqa: F821 (DaCe's tasklet connectors)
             p >> prod1[i, j, ch, kh, kw]
-            p = a * k  # noqa: F821
+            p = dace.int32(a) * dace.int32(k)  # noqa: F821
     z1 = np.sum(prod1, axis=(3, 4)) + bd[0]
     d[:] = np.minimum(np.maximum(z1 // np.int32(512), 0), 127).astype(np.int8)
     prod2 = np.ndarray((H, W, C, C), dtype=np.int32)
@@ -59,7 +59,7 @@ def ds_cnn(x, w0, b0, wd, bd, wp, bp, wf, bf, pa, pb, out):
             a << d[i, j, ci]  # noqa: F821 (DaCe's tasklet connectors)
             k << wp[0, ci, co]  # noqa: F821 (DaCe's tasklet connectors)
             p >> prod2[i, j, co, ci]
-            p = a * k  # noqa: F821
+            p = dace.int32(a) * dace.int32(k)  # noqa: F821
     z2 = np.sum(prod2, axis=3) + bp[0]
     pb[1 : H + 1, 1 : W + 1, :] = np.minimum(np.maximum(z2 // np.int32(1024), 0), 127).astype(
         np.int8
@@ -71,7 +71,7 @@ def ds_cnn(x, w0, b0, wd, bd, wp, bp, wf, bf, pa, pb, out):
             a << pb[i + kh, j + kw, ch]  # noqa: F821 (DaCe's tasklet connectors)
             k << wd[1, kh, kw, ch]  # noqa: F821 (DaCe's tasklet connectors)
             p >> prod3[i, j, ch, kh, kw]
-            p = a * k  # noqa: F821
+            p = dace.int32(a) * dace.int32(k)  # noqa: F821
     z3 = np.sum(prod3, axis=(3, 4)) + bd[1]
     d[:] = np.minimum(np.maximum(z3 // np.int32(512), 0), 127).astype(np.int8)
     prod4 = np.ndarray((H, W, C, C), dtype=np.int32)
@@ -80,7 +80,7 @@ def ds_cnn(x, w0, b0, wd, bd, wp, bp, wf, bf, pa, pb, out):
             a << d[i, j, ci]  # noqa: F821 (DaCe's tasklet connectors)
             k << wp[1, ci, co]  # noqa: F821 (DaCe's tasklet connectors)
             p >> prod4[i, j, co, ci]
-            p = a * k  # noqa: F821
+            p = dace.int32(a) * dace.int32(k)  # noqa: F821
     z4 = np.sum(prod4, axis=3) + bp[1]
     pa[1 : H + 1, 1 : W + 1, :] = np.minimum(np.maximum(z4 // np.int32(1024), 0), 127).astype(
         np.int8
@@ -92,7 +92,7 @@ def ds_cnn(x, w0, b0, wd, bd, wp, bp, wf, bf, pa, pb, out):
             a << pa[i + kh, j + kw, ch]  # noqa: F821 (DaCe's tasklet connectors)
             k << wd[2, kh, kw, ch]  # noqa: F821 (DaCe's tasklet connectors)
             p >> prod5[i, j, ch, kh, kw]
-            p = a * k  # noqa: F821
+            p = dace.int32(a) * dace.int32(k)  # noqa: F821
     z5 = np.sum(prod5, axis=(3, 4)) + bd[2]
     d[:] = np.minimum(np.maximum(z5 // np.int32(512), 0), 127).astype(np.int8)
     prod6 = np.ndarray((H, W, C, C), dtype=np.int32)
@@ -101,7 +101,7 @@ def ds_cnn(x, w0, b0, wd, bd, wp, bp, wf, bf, pa, pb, out):
             a << d[i, j, ci]  # noqa: F821 (DaCe's tasklet connectors)
             k << wp[2, ci, co]  # noqa: F821 (DaCe's tasklet connectors)
             p >> prod6[i, j, co, ci]
-            p = a * k  # noqa: F821
+            p = dace.int32(a) * dace.int32(k)  # noqa: F821
     z6 = np.sum(prod6, axis=3) + bp[2]
     pb[1 : H + 1, 1 : W + 1, :] = np.minimum(np.maximum(z6 // np.int32(1024), 0), 127).astype(
         np.int8
@@ -113,7 +113,7 @@ def ds_cnn(x, w0, b0, wd, bd, wp, bp, wf, bf, pa, pb, out):
             a << pb[i + kh, j + kw, ch]  # noqa: F821 (DaCe's tasklet connectors)
             k << wd[3, kh, kw, ch]  # noqa: F821 (DaCe's tasklet connectors)
             p >> prod7[i, j, ch, kh, kw]
-            p = a * k  # noqa: F821
+            p = dace.int32(a) * dace.int32(k)  # noqa: F821
     z7 = np.sum(prod7, axis=(3, 4)) + bd[3]
     d[:] = np.minimum(np.maximum(z7 // np.int32(512), 0), 127).astype(np.int8)
     prod8 = np.ndarray((H, W, C, C), dtype=np.int32)
@@ -122,7 +122,7 @@ def ds_cnn(x, w0, b0, wd, bd, wp, bp, wf, bf, pa, pb, out):
             a << d[i, j, ci]  # noqa: F821 (DaCe's tasklet connectors)
             k << wp[3, ci, co]  # noqa: F821 (DaCe's tasklet connectors)
             p >> prod8[i, j, co, ci]
-            p = a * k  # noqa: F821
+            p = dace.int32(a) * dace.int32(k)  # noqa: F821
     z8 = np.sum(prod8, axis=3) + bp[3]
     act = np.minimum(np.maximum(z8 // np.int32(1024), 0), 127).astype(np.int8)
     # the pool, then the classifier

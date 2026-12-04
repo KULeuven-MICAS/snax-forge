@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from snax_forge.design import DesignPoint
-from snax_forge.dfg.reference import kernel_inputs, kernel_spec
+from snax_forge.dfg.reference import Goldens, kernel_inputs, kernel_spec
 from snax_forge.gen import GenError
 from snax_forge.gen import data as data_mod
 from snax_forge.gen.data import arrays, literal
@@ -89,7 +89,11 @@ def test_refused_a_missing_input(tmp_path, monkeypatch):
         return {k: v for k, v in spec.make_inputs(rng, n).items() if k != "B"}
 
     monkeypatch.setattr(data_mod, "kernel_spec", lambda *_: replace(spec, make_inputs=no_b))
-    monkeypatch.setattr(data_mod, "execute", lambda g, i: {"C": np.zeros(64, np.int64)})
+
+    def goldens(s, g, seed, data):  # the reference would want B: the executor's C stands in
+        return Goldens(kernel_inputs(s, g, seed, data), {"C": np.zeros(64, np.int64)})
+
+    monkeypatch.setattr(data_mod, "reference_check", goldens)
     with pytest.raises(GenError, match=r"\[gen.inputs\] B"):
         arrays(p)
 

@@ -545,8 +545,21 @@ class _Walk:
     copies: list[tuple[str, int, int]] = field(default_factory=list)  # (var, count, stride)
 
 
-def _walk(design: Design, node: Node, conn: str) -> _Walk | None:
-    """The port's walk; None when its loops or subset are not affine (connect.temporal's)."""
+def _element_rows(design: Design, c: str, shape: tuple[int, ...]) -> list[int] | None:
+    """Each dimension's stride in elements in the L1 layout when it differs from row-major over
+    ``shape`` (``padded_rows``' pitch), else None: there a word the port reads is a word of
+    memory, and a gap inside one shows."""
+    lay = design.memory.layouts.get(c, {}).get("l1") if design.memory is not None else None
+    if lay is None or lay.tile or len(lay.strides) != len(shape):
+        return None
+    elem = design.context().elem_bytes(c)
+    rows = [s // elem for s in lay.strides]
+    return None if rows == [prod(shape[d + 1 :]) for d in range(len(shape))] else rows
+
+
+def _walk(design: Design, node: Node, conn: str, rows: list[int] | None = None) -> _Walk | None:
+    """The port's walk, row-major or over ``rows`` (each dimension's stride in elements); None
+    when its loops or subset are not affine (connect.temporal's)."""
     g = design.graph
     m = (node.inputs | node.outputs)[conn]
     try:
@@ -557,7 +570,7 @@ def _walk(design: Design, node: Node, conn: str) -> _Walk | None:
     names = [lp.var for lp in loops] + [lp.var for lp in cl]
     symbols = g.bound_symbols
     shape = padded_shape(g, m.data)  # a tailed split's padding is in the rows
-    rows = [prod(shape[d + 1 :]) for d in range(len(shape))]
+    rows = rows or [prod(shape[d + 1 :]) for d in range(len(shape))]
     stride = dict.fromkeys(names, 0)
     offset = 0
     spatial = []
@@ -584,6 +597,20 @@ def _walk(design: Design, node: Node, conn: str) -> _Walk | None:
 
 
 def _connect_pack(design: Design) -> Iterable[Problem]:
+    yield from _ports_pack(design, False)
+
+
+def _memory_pack(design: Design) -> Iterable[Problem]:
+    """connect.pack again where a container's L1 layout is not row-major over its padded shape
+    (``padded_rows``' pitch), on the layout's strides: a gap inside a word a port reads whole or
+    slices would hand it a pad as data."""
+    for p in _ports_pack(design, True):
+        fix = "lay the container out without the gap (memory.passes.layout)"
+        fix += f", or {p.fix}" if p.fix else ""
+        yield Problem("memory.pack", p.where, f"in the L1 layout, {p.message}", fix)
+
+
+def _ports_pack(design: Design, layout: bool) -> Iterable[Problem]:
     """Each port's elements fill whole words: with num_slc slices (elements) of its
     container's dtype per word, the fastest spatial bound S_0 is a multiple of num_slc, the
     fastest spatial loop steps 1 element, every other loop a multiple of num_slc, and the start
@@ -599,12 +626,16 @@ def _connect_pack(design: Design) -> Iterable[Problem]:
         for conn, m in (n.inputs | n.outputs).items():
             if conn in slots or f"{n.attrs['instance']}.{conn}" in taps:
                 continue
-            yield from _reach(design, n, conn)
+            if not layout:
+                yield from _reach(design, n, conn)
             if f"{n.attrs['instance']}.{conn}" in linked:  # wires, lane to lane: no words
                 continue
             dtype = g.containers[m.data].dtype
             num_slc = slices_per_word(dtype, pf.l1.width_bits)
-            walk = _walk(design, n, conn) if num_slc > 1 else None
+            rows = _element_rows(design, m.data, padded_shape(g, m.data)) if layout else None
+            if layout and rows is None:
+                continue  # row-major: connect.pack's
+            walk = _walk(design, n, conn, rows) if num_slc > 1 else None
             if walk is None:
                 continue
             out = conn in n.outputs
@@ -1410,6 +1441,7 @@ for _code, _stage, _fn in (
     ("memory.residency", "memory", _memory_residency),
     ("memory.layout", "memory", _memory_layout),
     ("memory.align", "memory", _memory_align),
+    ("memory.pack", "memory", _memory_pack),
     ("memory.halo", "memory", _memory_halo),
     ("memory.fit", "memory", _memory_fit),
     ("memory.runtime", "memory", _memory_runtime),

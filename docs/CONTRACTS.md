@@ -423,6 +423,7 @@ The `platform` and `graph` stages run independently, `connect` when both passed,
 | `memory.residency` | a layout in a memory the platform lacks; a non-transient container that lives nowhere; an accelerator operand without an L1 layout |
 | `memory.layout` | a layout whose shape is not its container's |
 | `memory.align` | an L1 base not on a word, a stride not a multiple of the itemsize; a container the DMA moves whose L1 layout is not contiguous whole wide beats on a beat (open item 38) |
+| `memory.pack` | `connect.pack` again on the L1 layout's strides where they are not row-major (`padded_rows`' pitch): a gap inside a word a port reads whole or slices |
 | `memory.halo` | a halo's container whose L1 layout is not contiguous rows: its stream runs on across them (D211) |
 | `memory.fit` | an L1 layout past L1's end (the message names its bytes), or an L2 layout larger than L2 |
 | `memory.runtime` | an L1 layout reaching into the top of L1 that snRuntime keeps: a 1 KiB stack per core plus `RUNTIME_MARGIN` (256 B) |
@@ -456,7 +457,7 @@ A note is registered (`register_note(code, fn)`) and runs once the checks passed
 | `layout` | shape and strides, base 0 | `contiguous`: row-major over the padded shape (a tail pads to a multiple of W, D144; whole rows after the end where a pad lane's read at an offset runs past it, D211), each element its itemsize |
 | `placement` | each L1 base (an L2 layout stays at 0: the program's link places its array) | `contiguous`: in graph order from L1's first byte, around the pins; a container in both memories on a wide beat, padded to whole beats (D105), the others on a word |
 
-- `padded_rows` (`--set memory.passes.layout=padded_rows`): as `contiguous`, but the last dimension's pitch of a container of two or more dimensions is rounded up to an odd number of words.
+- `padded_rows` (`--set memory.passes.layout=padded_rows`): as `contiguous`, but the pitch of a container's row, its last dimension longer than one (the dimensions after it are ones), is rounded up to an odd number of words, when a dimension comes before it.
 - `tiled` (`--set memory.passes.layout=tiled`, D218): as `contiguous`, but a container that every node touching it takes as the same block of two or more dimensions a beat (an array's lanes and copies, D217) is stored in tiles of that block, row-major inside, the tiles row-major (GeMMX's layout), in L2 and L1 alike; a tile row of whole L1 words and a padded shape of whole tiles, else contiguous. data.h writes it tile by tile; the reference stays on the logical arrays.
 - `interleaved` (`--set memory.passes.layout=interleaved`, D219): as `tiled`, but the p tiled inputs a node reads together, their tiles whole DMA beats, get in L1 a slot of p times the largest tile (`strides` then step whole slots), when p slots fit a whole number of times in a row of banks, and placement puts input j's tiles in the gaps j tiles after the first's; L2 keeps them packed, and the DMA moves them as a 2-D copy, a tile a row.
 - `--set memory.<container>.l1.base=N` pins an L1 base; `--set memory.passes.<pass>=NAME` picks a pass. Passes read a `MemoryContext` (graph, platform, shapes, memory ranges, `accesses`).

@@ -128,8 +128,10 @@ def run_row(point: Point, platform: Path) -> dict[str, Any]:
         cmd += ["--check", "last"]
     done = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=False)
     if done.returncode:
-        tail = (done.stderr or done.stdout).strip().splitlines()[-1:] or ["no output"]
-        return {"passed": False, "status": f"flow failed: {tail[0][:200]}"}
+        return {
+            "passed": False,
+            "status": f"flow failed: {failure(done.stdout, done.stderr)[:200]}",
+        }
     profile = json.loads((out / "run" / "profile.json").read_text())
     energy = json.loads((out / "energy" / "energy.json").read_text())
     # the program's windows, as total_cycles: not boot or the result check
@@ -138,6 +140,20 @@ def run_row(point: Point, platform: Path) -> dict[str, Any]:
     for p in PARTS:
         row[f"dynamic_{p}_nj"] = energy["program"][p]
     return row
+
+
+def failure(stdout: str, stderr: str) -> str:
+    """The line that says why the flow failed, not its last (a note can come after): the
+    check's line of a run that failed it, else the ``FAILED`` or first design problem on stderr,
+    else stderr's last line."""
+    for line in stdout.splitlines():
+        if line.strip().startswith("check") and "FAILED" in line:
+            return line.strip()
+    for line in stderr.splitlines():
+        if line.startswith(("FAILED ", "[")):
+            return line.strip()
+    lines = (stderr or stdout).strip().splitlines()
+    return lines[-1] if lines else "no output"
 
 
 def row_of(point: Point, platform: Path, run: bool) -> dict[str, Any]:

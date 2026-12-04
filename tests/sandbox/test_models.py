@@ -3,7 +3,8 @@ and ``ds_cnn_v1_1`` at their small default (3 × 2 output pixels, 16 channels). 
 depthwise layers run on one group and the four pointwise on another (``share``), so LOWER runs
 each group once per layer, in the model's order; ``ds_cnn_v1_1`` puts the five groups on one
 accelerator whose movers they share, the ports of other shapes laid on them as runs of words. The design
-checks pass, every site refuses as its transform does, and the last graph draws well formed."""
+checks pass, the last graph computes the kernel's own reference (not only the import's), every
+site refuses as its transform does, and the last graph draws well formed."""
 
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from snax_forge.design.streamers import (
     set_channels,
     shared_movers,
 )
+from snax_forge.dfg.reference import kernel_spec, reference_check
 from snax_forge.lower import task_list
 from snax_forge.lower.tasks import Configure
 from snax_forge.sandbox.transforms import _accelerated
@@ -48,6 +50,15 @@ def test_one_group_per_layer_type_each_run_once_per_layer(name):
     tasks = task_list(DesignPoint.of(d, name)).steps
     runs = [s.component for s in tasks if isinstance(s, Configure) and s.component in GROUPS]
     assert runs == ["conv", *["dw1", "pw1"] * 4, "pool", "fc"]
+
+
+@pytest.mark.parametrize("name", BY_MODEL)
+@pytest.mark.parametrize("data", ["kernel", "full"])
+def test_the_last_graph_computes_the_kernel_reference(name, data):
+    """The sandbox checks each step against the import; this checks the import against
+    ``ds_cnn_ref`` too (the goldens' check), so a tasklet that wraps where the reference widens
+    fails here, not first in the flow."""
+    reference_check(kernel_spec("ds_cnn", ""), last(name), 0, data)
 
 
 @pytest.mark.xdist_group("recipe-ds_cnn_v1_1")

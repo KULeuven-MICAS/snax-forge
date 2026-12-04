@@ -134,7 +134,25 @@ def test_keyword_spotting_takes_the_sum_of_its_layers():
     assert {pid: r["est_cycles"] for pid, r in rows.items()} == {
         "conv_column": 5002, "dw_taps": 1001, "pw_inner_512": 1025, "ds_cnn_separate": 16509}  # fmt: skip
     assert rows["ds_cnn_separate"]["xbar_inputs"] == 102
-    assert rows["ds_cnn_separate"]["area_design_um2"] == pytest.approx(933.3e3, rel=1e-3)
+    assert rows["ds_cnn_separate"]["area_design_um2"] == pytest.approx(997.1e3, rel=1e-3)
     shared = paper.row_of(*point("kws", "ds_cnn_shared_ports"), run=False)
     assert (shared["est_cycles"], shared["xbar_inputs"]) == (16509, 56)
-    assert shared["area_design_um2"] == pytest.approx(597.2e3, rel=1e-3)
+    assert shared["area_design_um2"] == pytest.approx(661.0e3, rel=1e-3)
+
+
+@pytest.mark.parametrize(
+    "stdout, stderr, want",
+    [
+        ("  check     FAILED: 1800 cycles (main to forge_check); data 4715 errors (8000 words)\n",
+         "note: cost.extrapolated ...\n",
+         "check     FAILED: 1800 cycles (main to forge_check); data 4715 errors (8000 words)"),
+        ("", "FAILED recipes/dl/ds_cnn_v1.json: gen: the graph's ...\nnote: cost.extrapolated\n",
+         "FAILED recipes/dl/ds_cnn_v1.json: gen: the graph's ..."),
+        ("", "design check of x: 1 problem\n[memory.pack] node n.a: ...\n    fix: ...\n",
+         "[memory.pack] node n.a: ..."),
+        ("", "", "no output"),
+    ],
+    ids=["check", "stage", "design", "none"],
+)  # fmt: skip
+def test_a_failed_runs_status_is_why_not_the_last_line(stdout, stderr, want):
+    assert paper.failure(stdout, stderr) == want
