@@ -7,7 +7,7 @@ Rules (D117):
 - An entry is a choice with a real alternative that someone may want to reverse: direction, ownership, the interfaces between components, the order of work. Implementation details live in the module's docstring and its tests.
 - An entry says what was decided, why, and where the detail lives, in a few short bullets; an edge case only when there is one. A change is written into the entry, not chained after it.
 - Entries merged into one keep all their numbers in its heading, so a cite of any of them still finds it. A number is never changed or reused; the text of a removed entry is in git history.
-- A new decision gets the next free number, under the area it belongs to. Next free number: **D221** (D212–D214 left to E2E1's image pipeline).
+- A new decision gets the next free number, under the area it belongs to. Next free number: **D222** (D212–D214 left to E2E1's image pipeline).
 
 Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29–D45, D47–D50, D53, D54, D56, D58–D63, D65–D67, D69, D74, D76–D78, D80, D81, D83, D88–D97, D100, D101, D103, D104, D106, D107, D109, D110, D114, D115, D119, D124, D127, D128, D132, D133, D138–D141, D151, D156, D159, D160, D181.
 
@@ -160,6 +160,12 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Decided:** an input of a lane-wise datapath (`SimdLanes`, `Mac`) whose memlet lacks the spatial variable is read as one lane a beat and wired to all W lanes (`ShellWrapper`'s `<unit>_<port>_bcast`, `SnaxGroup` beside `SnaxSlicer`). `bind` derives it from the memlet and refuses it where lanes do not compute alone, or on a linked port (but a held one, D197), seed or output. `accelerator.json` marks `"broadcast": true`; channels and d_in follow from one lane (D180); kept for a row it is also a hold (D190). Priced as wires.
 - **Why:** the column form reads y₂[i] once a beat for all lanes; a W-lane stream would cost W times the reads and a copy.
 - **Where:** `sandbox/transforms.py`, `design/streamers.py` (`is_broadcast`); CONTRACTS, "Accelerator RTL spec".
+
+### D221 — A pipelined SIMD option is its own implementation
+
+- **Decided:** a `simd` op whose datapath needs pipeline stages (`recip`, a divider) is bound through its own implementation, `chisel_pipelined`, whose `supports` lists those ops and whose timing gives their latency; it passes `SimdLanes` the arg `stages`, its pipeline depth, which `gen` puts in the unit's params when it is not 0 and reads as the unit's latency. `chisel_tiled_spatial` supports every other op, at latency 0. `recip`'s 4 stages hold until its synthesis at the paper's clock gives its slack. A divide has II 1: one result a cycle, as every other lane op.
+- **Why:** a design param `stages` would put `stages: 0` into every bound `simd`'s params and so into every recipe's output; a second implementation keeps the existing ones as they were, and a later pipelined op joins its `supports`. A latency per option was agreed with Ryan on 4 Dec; the encoder's softmax needs it.
+- **Where:** `brm/library/simd.json`, `gen/blocks.py` (`STAGES`, `Datapath.timing`); CONTRACTS, "Block runtime model".
 
 ## Sandbox and recipes
 

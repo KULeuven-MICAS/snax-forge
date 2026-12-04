@@ -145,15 +145,6 @@ def ordered_names(v: Value) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-def occurrences(v: Value, name: str) -> int:
-    """How many times ``v`` reads ``name``."""
-    if type(v) is int:
-        return 0
-    funcs = {id(n.func) for n in ast.walk(_parsed(v)) if isinstance(n, ast.Call)}
-    return sum(1 for n in ast.walk(_parsed(v))
-               if isinstance(n, ast.Name) and n.id == name and id(n) not in funcs)  # fmt: skip
-
-
 def outside(v: Any, allowed: Iterable[str], what: str) -> list[str]:
     """``check`` of ``v``, then the names it uses that are not ``allowed``, sorted."""
     check(v, what)

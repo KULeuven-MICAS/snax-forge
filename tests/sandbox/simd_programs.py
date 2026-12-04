@@ -1,10 +1,13 @@
+# ruff: noqa: F821, F841 (a DaCe tasklet's connectors, a, b and out, are names only DaCe binds)
 """Small programs for the simd options the workloads need, written as their kernels write them.
 
 DaCe reads a program's source, so they live in this file: ``requant`` (an MLP layer's int32
 sums shifted and clamped into int8), ``requant_by_1000`` (a divisor that is no power of two),
 ``gray`` (planar RGB to luma, a tree of three products), ``blur_rows`` and ``blur_cols`` (the
-1-2-1 blur along a row and down a column, three reads of one container) and ``threshold`` (255
-where V >= t, t a scalar).
+1-2-1 blur along a row and down a column, three reads of one container), ``threshold`` (255
+where V >= t, t a scalar), and the encoder's softmax pieces: ``rowmax`` (a row's max, a fold),
+``iexp`` (I-BERT's exp against the row's max), ``recip`` (2^23 // c), ``qmul`` (U f shifted
+by 23 and clamped, f one a row) and ``rqadd`` (a requant plus the residual).
 
 No ``from __future__ import annotations`` here: DaCe reads a program's type hints as objects.
 """
@@ -49,3 +52,46 @@ def blur_cols(X: dace.uint8[H, W], V: dace.uint8[H - 2, W]):
 @dace.program
 def threshold(V: dace.uint8[N], t: dace.int16, T: dace.uint8[N]):
     T[:] = np.int16(255) * np.minimum(np.maximum(V.astype(np.int16) - t + np.int16(1), 0), 1)
+
+
+M = dace.symbol("M")
+
+
+@dace.program
+def rowmax(s: dace.int8[N, M], m: dace.int8[N]):
+    m[:] = np.maximum.reduce(s, axis=1, initial=-128)
+
+
+@dace.program
+def iexp(s: dace.int8[N, M], m: dace.int8[N], e: dace.int16[N, M]):
+    for i, j in dace.map[0:N, 0:M]:
+        with dace.tasklet:
+            a << s[i, j]
+            b << m[i]
+            out >> e[i, j]
+            out = (
+                (dace.int32(a) - dace.int32(b) + 11 * ((dace.int32(b) - dace.int32(a)) // 11) + 21)
+                * (dace.int32(a) - dace.int32(b) + 11 * ((dace.int32(b) - dace.int32(a)) // 11)
+                   + 21)
+                + 245
+            ) >> ((dace.int32(b) - dace.int32(a)) // 11)  # fmt: skip
+
+
+@dace.program
+def recip(c: dace.int32[N], f: dace.int32[N]):
+    f[:] = np.int32(2**23) // c
+
+
+@dace.program
+def qmul(u: dace.int32[N, M], f: dace.int32[N], o: dace.int8[N, M]):
+    for i, j in dace.map[0:N, 0:M]:
+        with dace.tasklet:
+            a << u[i, j]
+            b << f[i]
+            out >> o[i, j]
+            out = min(max((a * b) // 8388608, -128), 127)
+
+
+@dace.program
+def rqadd(z: dace.int32[N], x: dace.int8[N], y: dace.int8[N]):
+    y[:] = np.minimum(np.maximum(z // np.int32(256) + x, -128), 127).astype(np.int8)

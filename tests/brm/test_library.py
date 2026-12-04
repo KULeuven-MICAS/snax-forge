@@ -3,18 +3,21 @@
 Each BRM resolves to the function the reference executor runs (its kind in
 brm/function.py, its params resolved), and its ``code`` computes what that
 kind computes, lane by lane; accumulate's Chisel implementation declares the
-Accumulator's drain, 0.
+Accumulator's drain, 0; the encoder's options at the edges of their domains (recip of 0,
+iexp's shift past its type's width).
 """
 
 from __future__ import annotations
 
 import json
 
+import numpy as np
 import pytest
 
 from snax_forge.brm import (
     Brm,
     BrmError,
+    function_of,
     load_brm,
 )
 
@@ -49,7 +52,7 @@ def test_one_stream_without_k_or_two_with_one_is_refused():
         ({"op": "max", "streams": 1}, (), "one stream takes the constant k, got None"),
         ({"op": "axpby", "k1": 3}, ("k1",), "k1 = 3 is set, and read from a container too"),
         ({"op": "add"}, ("alpha",), "'alpha' is read from a container, but it is no slot"),
-        ({"op": "add"}, ("k1",), "k1 is axpby and axpbypcz's, not add's"),
+        ({"op": "add"}, ("k1",), "k1 is axpby and axpbypcz and iexp's, not add's"),
         ({"op": "axpby", "streams": 1, "k": 2}, (), "axpby at 1 stream\\(s\\); it takes 2"),
         (
             {"op": "requant", "streams": 1, "d": 1000, "lo": 0, "hi": 127},
@@ -90,3 +93,29 @@ def test_the_code_check_refuses_what_no_entry_fits():
 # =============================================================================
 # accumulate against the reduce kind
 # =============================================================================
+
+
+# =============================================================================
+# The encoder's options at the edges of their domains
+# =============================================================================
+
+
+def _fire(params: dict, **ins: np.ndarray) -> np.ndarray:
+    """One firing of a resolved simd instance on ``ins``."""
+    impl = "chisel_pipelined" if params.get("op") == "recip" else IMPL
+    inst = load_brm("simd").resolve(impl, params)
+    return function_of(inst).fn(0, ins, {}, {})["out"]
+
+
+def test_recip_of_zero_is_zero_as_numpy_gives():
+    got = _fire({"W": 3, "op": "recip", "streams": 1, "k": 2**23},
+                a=np.array([0, 686, -3], dtype=np.int32))  # fmt: skip
+    assert got.tolist() == [0, 2**23 // 686, 2**23 // -3]
+
+
+def test_iexp_past_the_type_s_width_is_zero():
+    """z = t // k1 reaches the op type's width far below the row's max: no shift wraps."""
+    a = np.array([-128, 127, 100], dtype=np.int32)
+    b = np.array([127, 127, 127], dtype=np.int32)
+    got = _fire({"W": 3, "op": "iexp", "streams": 2, "k1": 1, "k2": 21, "k3": 245}, a=a, b=b)
+    assert got.tolist() == [0, 21 * 21 + 245, (-27 + 27 + 21) ** 2 + 245 >> 27]

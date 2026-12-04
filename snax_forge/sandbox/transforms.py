@@ -46,7 +46,7 @@ from snax_forge.dfg.graph import SCALAR, TRANSPOSE
 from snax_forge.dfg.subset import dim_names, format_dim, map_range
 from snax_forge.expr import ExprError
 
-from .patterns import fused_tree, match
+from .patterns import fused_tree, match, reduce_ops
 from .recipe import SandboxError
 
 Transform = Callable[..., Graph]
@@ -519,6 +519,7 @@ def _bind_check(g: Graph, site: _Site, brm: str, implementation: str,
     scalars = _scalar_inputs(g, site, what)
     ports = match(site.pattern, b, conn_dtypes, frozenset(scalars))
     _check_port_dtypes(b, ports, conn_dtypes, what, tasklet)
+    _bind_fold_op(b, site, given, what)
     if seeds:
         given[SEED] = 1  # the seed's port, on the seed's element (_bind_rewrite)
     names = _scalar_names(b, scalars)
@@ -555,6 +556,19 @@ def _bind_check(g: Graph, site: _Site, brm: str, implementation: str,
     kept = cast_op_type if cast_op_type != op_type else None
     return _Bound(b, ports, inst, var_s, end, memlets, folds, entry.code, from_scalar, kept,
                   frozenset(broadcasts))  # fmt: skip
+
+
+def _bind_fold_op(b: Any, site: _Site, given: dict[str, Any], what: str) -> None:
+    """A reduce BRM whose pattern takes several ops (accumulate's add or max) gets its ``op``
+    param from the fold the tasklet does; one given that differs is refused."""
+    if b.pattern.family != "reduce" or len(reduce_ops(b.pattern.attrs)) < 2:
+        return
+    (m,) = site.tasklet.outputs.values()
+    op = m.reduce.op
+    if given.get("op", op) != op:
+        raise SandboxError(f"{what}: op = {given['op']!r} given, but the tasklet folds with "
+                           f"{op!r}")  # fmt: skip
+    given["op"] = op
 
 
 def _lanewise(b: Any, implementation: str) -> bool:

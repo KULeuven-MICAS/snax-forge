@@ -51,7 +51,7 @@ def encoder_int(x, wq, wk, wv, wo, w1, w2, y):
             out >> v[hv, iv, jv]
             out = min(max(a // 1024, -128), 127)
     s = q @ kt.astype(np.int32)
-    sq = np.minimum(np.maximum(s // np.int32(256), -128), 127)
+    sq = np.minimum(np.maximum(s // np.int32(256), -128), 127).astype(np.int8)
     m = np.maximum.reduce(sq, axis=2, initial=-128)
     e = np.ndarray((H, L, L), dtype=np.int16)
     for he, ie, je in dace.map[0:H, 0:L, 0:L]:
@@ -59,9 +59,17 @@ def encoder_int(x, wq, wk, wv, wo, w1, w2, y):
             a << sq[he, ie, je]
             b << m[he, ie]
             out >> e[he, ie, je]
+            # p = (a - b) + 11 z + 21, z = (b - a) // 11: the score first, simd's iexp
             out = (
-                (a - b + 11 * ((b - a) // 11) + 21) * (a - b + 11 * ((b - a) // 11) + 21) + 245
-            ) >> ((b - a) // 11)
+                (dace.int32(a) - dace.int32(b) + 11 * ((dace.int32(b) - dace.int32(a)) // 11) + 21)
+                * (
+                    dace.int32(a)
+                    - dace.int32(b)
+                    + 11 * ((dace.int32(b) - dace.int32(a)) // 11)
+                    + 21
+                )
+                + 245
+            ) >> ((dace.int32(b) - dace.int32(a)) // 11)
     c = np.add.reduce(e.astype(np.int32), axis=2)
     f = np.int32(2**23) // c
     u = e @ v.astype(np.int32)

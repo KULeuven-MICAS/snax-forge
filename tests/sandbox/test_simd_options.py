@@ -217,3 +217,85 @@ def test_gen_fills_each_option_at_the_op_type_the_casts_set(prog, symbols, op_ty
     n = accelerated(g)
     f = fill_node("SimdLanes", instances(g)[n.attrs["instance"]], g, n)
     assert (f.op_type, f.params, f.scalars) == (op_type, params, scalars)
+
+
+# =============================================================================
+# The encoder's softmax pieces
+# =============================================================================
+
+ACC = {"brm": "accumulate", "implementation": "chisel_adder_tree", "instance": "acc"}
+
+
+def test_a_row_max_binds_the_fold_at_op_max():
+    """accumulate's pattern takes add or max; bind sets its op from the tasklet's fold."""
+    g, _ = split(fused(imported(progs.rowmax, N=6, M=8))[0])
+    b = bind(g, **(ACC | {"node": "max"}))
+    assert accelerated(b).attrs["params"] == {"W": 4, "op": "max"}
+    s = full("int8", 6, 8)
+    assert np.array_equal(ran(b, {"s": s}, "m", (6,), "int8"), s.max(axis=1))
+    with pytest.raises(SandboxError, match="op = 'add' given, but the tasklet folds with 'max'"):
+        bind(g, **(ACC | {"node": "max", "params": {"op": "add"}}))
+
+
+def tasklet_in(g: Graph, node: str) -> str:
+    """The one tasklet in the split map ``node``: what binds where nothing was fused."""
+    (t,) = g.node(node).body
+    return t.id
+
+
+def _row_max_below(rows: int, cols: int) -> tuple[np.ndarray, np.ndarray]:
+    """Scores over all of int8 and each row's max: iexp's domain, a - b <= 0."""
+    s = full("int8", rows, cols)
+    return s, s.max(axis=1)
+
+
+def test_iexp_binds_with_its_three_constants_and_the_max_broadcast():
+    g, node = split(fused(imported(progs.iexp, N=6, M=8))[0])
+    b = bind(g, **(BIND | {"node": tasklet_in(g, node)}))
+    n = accelerated(b)
+    assert n.attrs["params"] == {"W": 4, "op": "iexp", "streams": 2, "k1": 11, "k2": 21,
+                                 "k3": 245}  # fmt: skip
+    s, m = _row_max_below(6, 8)
+    t = m.astype(int)[:, None] - s.astype(int)
+    z = t // 11
+    want = ((-t + 11 * z + 21) ** 2 + 245) >> z
+    assert want.max() == 686  # (0 + 21)^2 + 245 at the row's max
+    assert np.array_equal(ran(b, {"s": s, "m": m}, "e", (6, 8), "int16"), want)
+
+
+def test_recip_binds_on_the_pipelined_implementation_only():
+    """``recip`` is a divider pipelined over ``stages``, its implementation's latency."""
+    g, node = split(fused(imported(progs.recip, N=8))[0])
+    node = tasklet_in(g, node)
+    with pytest.raises(SandboxError, match=r"op = 'recip' not supported"):
+        bind(g, **(BIND | {"node": node}))
+    b = bind(g, **(BIND | {"node": node, "implementation": "chisel_pipelined"}))
+    n = accelerated(b)
+    inst = instances(b)[n.attrs["instance"]]
+    assert (n.attrs["params"], inst.latency) == ({"W": 4, "op": "recip", "streams": 1,
+                                                  "k": 2**23}, 4)  # fmt: skip
+    f = fill_node("SimdLanes", inst, b, n)
+    assert f.params == {"op": "recip", "k": 2**23, "stages": 4}
+    c = RNG.integers(1, 2**31 - 1, size=8, dtype=np.int32)
+    c[:3] = (1, 686, 21952)
+    assert np.array_equal(ran(b, {"c": c}, "f", (8,), "int32"), np.int32(2**23) // c)
+
+
+def test_qmul_binds_with_f_broadcast_per_row():
+    g, node = split(fused(imported(progs.qmul, N=6, M=8))[0])
+    b = bind(g, **(BIND | {"node": tasklet_in(g, node)}))
+    assert accelerated(b).attrs["params"] == {"W": 4, "op": "qmul", "streams": 2, "d": 2**23,
+                                              "lo": -128, "hi": 127}  # fmt: skip
+    u = RNG.integers(-(2**16), 2**16, size=(6, 8), dtype=np.int32)  # |U f| <= 2^30
+    f = RNG.integers(0, 2**14, size=6, dtype=np.int32)
+    want = np.clip(u.astype(np.int64) * f[:, None] // 2**23, -128, 127)
+    assert np.array_equal(ran(b, {"u": u, "f": f}, "o", (6, 8), "int8"), want)
+
+
+def test_rqadd_binds_a_requant_and_the_residual():
+    b = bound(progs.rqadd, {}, N=64)
+    assert accelerated(b).attrs["params"] == {"W": 4, "op": "rqadd", "streams": 2, "d": 256,
+                                              "lo": -128, "hi": 127}  # fmt: skip
+    z, x = full("int32", 64), full("int8", 64)
+    want = np.clip(z // 256 + x.astype(np.int32), -128, 127)
+    assert np.array_equal(ran(b, {"z": z, "x": x}, "y", (64,), "int8"), want)
