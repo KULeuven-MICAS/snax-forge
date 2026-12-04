@@ -239,13 +239,13 @@ Run that line from snax_cluster's `target/snitch_cluster`, outside the image:
 - `<image>` is snax_cluster's development image for podman; on the MICAS servers, `d3d8f5572ff4`. That image has no sbt, Coursier or firtool cache: a `podman` wrapper first on `PATH` that adds `-v` mounts of persistent folders at `/root/.sbt`, `/root/.cache/sbt`, `/root/.cache/coursier` and `/root/.cache/llvm-firtool` to every `run` keeps them.
 - With `SIM=vsim`, `rtl-gen` and `vsim_preparation` run in the image and the build and the run outside it, with Questa and bender on `PATH`; with `SIM=vlt` every step runs in the image. Each vsim design takes about 2 minutes; its run 6–13 s against SNAX-GVSoC's 1.5–2.2 s.
 
-It fails only if a bundle FAILed. A counter that differs prints a line under its verdict, as `mult_vmul: counter 128 against 131, within its fill 3`.
+It fails only if a bundle FAILed. A counter's gap counts only past its group's streamer fill or 20 cycles, the larger (D223: an instruction fetch between a task's two start writes gives its streamer a head start wherever the compiler lays the code). A counter that differs prints a line under its verdict, as `mult_vmul: counter 128 against 131, within the floor 20`.
 
 | Verdict | When |
 |---|---|
 | `PERFECT` | every counter equals SNAX-GVSoC's |
-| `NEAR` | every counter within its fill, or the worst gap beyond its fill at most 10 % of its count |
-| `WARNING` | the worst gap beyond the fill up to 15 % |
+| `NEAR` | every counter within its fill or the floor, or the worst gap beyond them at most 10 % of its count |
+| `WARNING` | the worst gap beyond them up to 15 % |
 | `FAIL` | a larger gap, or any data error |
 
 One design by hand on Questa, `B` and `E` as forge printed them: in the image, from the folder that holds both checkouts, then the build and the run outside it.

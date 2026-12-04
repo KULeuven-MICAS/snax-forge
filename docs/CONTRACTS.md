@@ -723,7 +723,7 @@ All are in `<tag>_csr`, BUSY_COUNTER in `<tag>_peripherals` (D152, D168). Per gr
 - **A busy group holds its writes**: a write to any of its R/W CSRs waits (`csr_req_ready_o` low) until E + 1, E the cycle its run ends (D168).
 - **An empty run**, any JOBS 0 or any JOB_BEATS 0, ends in the cycle it starts, BUSY_COUNTER 0, in a done.
 - **STATUS**: bit 0 busy, bit 1 done (sticky: set by the done pulse in E, cleared by an accepted start).
-- **BUSY_COUNTER**: the busy cycles after the accepted start, saturating at 2^busy_counter_width − 1; on the RTL it may differ from SNAX-GVSoC's by up to the group's streamer fill (3, or 2 with one outer input, D123).
+- **BUSY_COUNTER**: the busy cycles after the accepted start, saturating at 2^busy_counter_width − 1; on the RTL it may differ from SNAX-GVSoC's by up to the group's streamer fill (3, or 2 with one outer input) or 20 cycles, the larger (D123 · D223).
 - **Pins**: `<group>_busy_o` (STATUS bit 0) and `<group>_done_o` (high in E + 1).
 
 The header names a CSR `<ACC>_<RW|RO>_[<GROUP>_][<UNIT>_]<NAME>` (`Accelerator.define`), without the group when the accelerator has one, without the unit when the group has one.
@@ -825,7 +825,7 @@ Through the cluster file alone (`CFG_OVERRIDE`, D130): snaxgen resolves the `$re
 
 ### The local check
 
-D123: `pixi run forge-set quick|full` makes a set's bundles and prints one `make snax-forge-check ...` line, which runs each bundle's ELF on its RTL and compares the `forge data` line exactly and each `forge counter` beyond its `forge fill`, into `logs/snax-forge-check.txt`.
+D123: `pixi run forge-set quick|full` makes a set's bundles and prints one `make snax-forge-check ...` line, which runs each bundle's ELF on its RTL and compares the `forge data` line exactly and each `forge counter` beyond its `forge fill` or 20 cycles, the larger (D223), into `logs/snax-forge-check.txt`.
 
 | Verdict | When |
 |---|---|

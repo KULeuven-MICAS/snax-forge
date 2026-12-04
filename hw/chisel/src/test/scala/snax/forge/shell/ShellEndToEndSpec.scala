@@ -7,17 +7,18 @@ import snax.forge.{ForgeTester, IntType, LaneBits, Seeds, Sink, SnaxGroupCases, 
 
 /** Each fixture end to end through its `<tag>_shell_wrapper`: per task its CSR values written by name (JOBS, and
   * JOB_BEATS for a fold) and START written 1, as `main.c` does; the inputs fed by an always-ready streamer (each port's
-  * data.h array, lane i of beat t element `t * lanes + i` modulo the array's size, in two's complement at the port's
-  * dtype width; a sliced input's word d_in beats of them, a packed output's d_out results, the last word short, zero
-  * above its slices); STATUS polled until bit 0 reads 0; then BUSY_COUNTER read, and STATUS again: done (2). The
-  * outputs must equal the goldens (NumPy's, `vectors.json`) and the counter the fixture's value, worked from the nest
-  * controller's rule or, for a linked group, the Cycles of CONTRACTS, "Accelerator RTL spec" (`vectors.json`'s
+  * values in its streamer's order, `vectors.json`'s, lane i of beat t element `t * lanes + i` modulo their number, in
+  * two's complement at the port's dtype width; a sliced input's word d_in beats of them, a packed output's d_out
+  * results, the last word short, zero above its slices); STATUS polled until bit 0 reads 0; then BUSY_COUNTER read, and
+  * STATUS again: done (2). The outputs must equal the goldens (NumPy's, `vectors.json`) but at an output's pads (a pad
+  * copy's write into a tail's padding, no element of its container), and the counter the fixture's value, worked from
+  * the nest controller's rule or, for a linked group, the Cycles of CONTRACTS, "Accelerator RTL spec" (`vectors.json`'s
   * `working`).
   *
-  * Then each linked fixture without a fork at W 4 (dot 4) at N 8 and 16, on random int64 data of one seed per N (the
-  * cycles do not depend on the data, which ShellRandomSpec varies): J = 1, the results NumPy's (int64, wrapping), the
-  * counter the busy cycles of snax-gvsoc's matching group case (`dot<k>_n<N>_j<J>`: its run line's classes added up;
-  * cancelled without `SNAX_GVSOC_GROUP_CASES`).
+  * Then each linked fixture of uncopied units without a fork at W 4 (dot 4) at N 8 and 16, on random int64 data of one
+  * seed per N (the cycles do not depend on the data, which ShellRandomSpec varies): J = 1, the results NumPy's (int64,
+  * wrapping), the counter the busy cycles of snax-gvsoc's matching group case (`dot<k>_n<N>_j<J>`: its run line's
+  * classes added up; cancelled without `SNAX_GVSOC_GROUP_CASES`).
   *
   * And dot_v1_2: its two groups on one set's movers through `<tag>_dot_port_mux`, `main.c`'s CSR writes in its order
   * (vmul's JOBS, PORT_MUX_SEL 0, vmul's START, vsum's JOBS and JOB_BEATS while vmul runs, vmul's STATUS polled and its
@@ -37,8 +38,9 @@ class ShellEndToEndSpec extends AnyFlatSpec with ForgeTester {
     ins:     Seq[Seq[BigInt]],
     beats:   Seq[Int],
     outs:    Seq[Seq[BigInt]],
-    results: Seq[Int] = Nil,
-    values:  Boolean  = true
+    results: Seq[Int]      = Nil,
+    values:  Boolean       = true,
+    pads:    Seq[Set[Int]] = Nil
   )
 
   /** Run `run` on `spec`'s wrapper: the outputs and the counter (`counter`, when given) checked. */
@@ -77,19 +79,26 @@ class ShellEndToEndSpec extends AnyFlatSpec with ForgeTester {
         val w     = IntType(p.dtype).width
         val got   = d.outputs(k).map(_ & LaneBits.mask(per(p) * w))
         assert(got.size == all, s"$clue: output $k's words")
+        // a pad's element is no element of the output's container: its bits are not compared
+        val pads  = run.pads.lift(k).getOrElse(Set.empty[Int])
+        def kept(t: Int): BigInt =
+          LaneBits.pack((0 until per(p)).map(i => if (pads(t * per(p) + i)) BigInt(0) else LaneBits.mask(w)), w)
         if (run.values)
-          assert(got.takeRight(beats) == (0 until beats).map(t => packed(p, want, t, zero = true)), s"$clue: output $k")
+          assert(
+            got.takeRight(beats).zipWithIndex.map { case (g, t) => g & kept(t) } ==
+              (0 until beats).map(t => packed(p, want, t, zero = true) & kept(t)),
+            s"$clue: output $k"
+          )
       }
       assert(d.taken.toSeq == words, s"$clue: every input word taken")
     }
   }
 
-  /** The fixtures whose readers do not stream their arrays in memory order, which `vectors.json` gives and `drive`
-    * streams: bicg_v4_1's strips read A, p and r a strip at a time, and its seed reads back q's writes through L1;
-    * atax_v4's x is read again for every row of A, its array padded to whole DMA beats. Their counter, STATUS, input
-    * words and output words are checked; ShellRandomSpec checks their values on its model.
+  /** The fixtures whose inputs `vectors.json` cannot give as their streamers read them: bicg_v4_1's seed reads back q's
+    * writes of the run's first strip through L1. Their counter, STATUS, input words and output words are checked;
+    * ShellRandomSpec checks their values on its model.
     */
-  private val Strided = Set("bicg_v4_1", "atax_v4")
+  private val Strided = Set("bicg_v4_1")
 
   behavior of "the shell wrapper end to end"
 
@@ -107,16 +116,18 @@ class ShellEndToEndSpec extends AnyFlatSpec with ForgeTester {
           ins.map(_.beats),
           outs.map(p => p.values.take(p.beats * p.lanes)),
           outs.map(p => p.beats * p.lanes),
-          !Strided(f.name)
+          !Strided(f.name),
+          outs.map(_.pads)
         )
         drive(spec, run, Some(task.counter), s"${f.name}, ${task.name}")
       }
     }
 
-  /** The linked fixtures without a fork at `lanes` lanes (W): at 4, dot 4. */
+  /** The linked fixtures of uncopied units without a fork at `lanes` lanes (W): at 4, dot 4. */
   private def linked(lanes: Int) =
     RtlFixtures.all.filter { f =>
-      f.spec.groups.exists(_.links.nonEmpty) && f.spec.forks.isEmpty && f.spec.units.head.port("a").lanes == lanes
+      f.spec.groups.exists(_.links.nonEmpty) && f.spec.forks.isEmpty && f.spec.units.forall(_.copies.isEmpty) &&
+      f.spec.units.head.port("a").lanes == lanes
     }
   private val variants           = linked(4)
 

@@ -23,7 +23,15 @@ class PortMuxHarness(tag: String, set: SetSpec) extends Module {
   * snax-gvsoc's `forge/mvt_v1_2_2/`. Each driven `Cycles` cycles with every input random each cycle: the select over
   * all its values (2 or 3 groups, and 3 at 2 bits, which selects none), the movers' and users' data, valids and
   * readies. Every output checked each cycle; then every ready flipped and every valid checked unchanged: `valid` never
-  * depends on `ready`.
+  * depends on `ready`. ds_cnn_v1_1's set (`forge/`) the same: users of other shapes on one set of movers.
+  *
+  * A run on a mover of more dimensions (a shared mover's user of another shape): a user of n words at stride t bytes on
+  * a reader and a writer of spatial bounds 1 × 3 × k (the depthwise's window, its full-width user the other group),
+  * with the strides and ENABLED_CHANNEL snax-forge's program writes (s = t, t B0, t B0 B1, all 0 for one channel; (1 <<
+  * n) - 1 by 32-bit CSR). The streamer's address split is snax_cluster's AddressGenUnit, here its rule (`agu`, as
+  * snax-gvsoc's `snax_agu.hpp`): channel c = i0 + B0 i1 + B0 B1 i2 at i0 s0 + i1 s1 + i2 s2, a lane off reading 0 and
+  * writing nothing. Through the mux the user's word i must be memory's word at i t, and a write must change exactly
+  * those words.
   */
 class PortMuxSpec extends AnyFlatSpec with ForgeTester {
 
@@ -126,6 +134,84 @@ class PortMuxSpec extends AnyFlatSpec with ForgeTester {
         )
       }
     }
+
+  /** AddressGenUnit's spatial split: channel `c`'s byte offset over `bounds` (fastest first) at `strides`. */
+  private def agu(bounds: Seq[Int], strides: Seq[Long], c: Int): Long =
+    bounds.indices.map { j => strides(j) * ((c / bounds.take(j).product) % bounds(j)) }.sum
+
+  /** ENABLED_CHANNEL's 32-bit CSRs for a mover of `channels` with its first `n` on, and channel `c`'s bit. */
+  private def enables(channels: Int, n: Int): Seq[Long] =
+    Seq.tabulate((channels + 31) / 32)(i => ((BigInt(1) << n) - 1 >> (32 * i) & LaneBits.mask(32)).toLong)
+  private def on(csrs: Seq[Long], c: Int): Boolean = ((csrs(c / 32) >> (c % 32)) & 1) == 1
+
+  for {
+    k <- Seq(3, 11)
+    t <- Seq(8L, 64L)
+  }
+    it should s"hand a run of n words its words in order on a mover of 1 × 3 × $k at stride $t" in
+      Seeds.run(Seeds().head) { r =>
+        val bounds   = Seq(1, 3, k)
+        val channels = bounds.product
+        for (n <- (Seq(1, 2, 4, 8, 9, 32, channels) :+ r.between(1, channels)).distinct.filter(_ <= channels)) {
+          val clue    = s"1 × 3 × $k, n $n, t $t"
+          val strides = bounds.scanLeft(t)(_ * _).init.map(s => if (n == 1) 0L else s)
+          val csrs    = enables(channels, n)
+          for (c <- 0 until channels) {
+            assert(on(csrs, c) == (c < n), s"$clue: channel $c's enable")
+            if (c < n) assert(agu(bounds, strides, c) == (if (n == 1) 0 else c * t), s"$clue: channel $c's address")
+          }
+          val (full, run) = (MuxUser("g0", "dw" -> "a", channels), MuxUser("g1", "pw" -> "b", n))
+          val set         = SetSpec(
+            "s",
+            Seq.empty,
+            Seq.empty,
+            Seq("g0", "g1"),
+            Seq(
+              MoverSpec("reader0", "read", channels, true, Seq(full, run)),
+              MoverSpec("writer0", "write", channels, true, Seq(full, run))
+            ),
+            Some(PortMuxSpec(Seq("g0", "g1"), CsrSpec("PORT_MUX_SEL", "rw", 0, 1)))
+          )
+          val base        = 32L
+          val mem         = Array.tabulate((base / 8 + channels * t / 8 + 8).toInt)(i => BigInt(1000 + i))
+          def word(c: Int) = (base + agu(bounds, strides, c)) / 8
+          test(new PortMuxHarness("t", set)) { dut =>
+            val io   = dut.io
+            io.uint("sel_i").poke(1.U)
+            // read: the mover's beat, each lane its channel's word or 0 when off
+            val beat = (0 until channels).map(c => if (on(csrs, c)) mem(word(c).toInt) else BigInt(0))
+            io.uint("reader0_data_i").poke(LaneBits.pack(beat, 64).U)
+            io.uint("reader0_valid_i").poke(true.B)
+            val got  = io.uint(s"${PortMux.user(run)}_data_o").peek().litValue
+            for (i <- 0 until n)
+              assert((got >> (64 * i) & LaneBits.mask(64)) == mem(((base + i * t) / 8).toInt), s"$clue: read word $i")
+            // write: the user's words on the mover's first channels, each written where its lane is on
+            val words = Seq.tabulate(n)(i => BigInt(5000 + i))
+            io.uint(s"${PortMux.user(run)}_data_i").poke(LaneBits.pack(words, 64).U)
+            io.uint(s"${PortMux.user(run)}_valid_i").poke(true.B)
+            val out   = io.uint("writer0_data_o").peek().litValue
+            val after = mem.clone()
+            for (c <- 0 until channels if on(csrs, c)) after(word(c).toInt) = out >> (64 * c) & LaneBits.mask(64)
+            for (w <- mem.indices) {
+              val at  = w * 8L - base
+              val hit = at >= 0 && at % t == 0 && at / t < n
+              assert(after(w) == (if (hit) BigInt(5000 + at / t) else mem(w)), s"$clue: memory word $w after the write")
+            }
+          }
+        }
+      }
+
+  it should "give every output as the mux's model on ds_cnn_v1_1's set" in Seeds.run(Seeds().head) { r =>
+    val f    = RtlFixtures.Fixture("ds_cnn_v1_1", RtlFixtures.dir.resolve("ds_cnn_v1_1"))
+    val sets = f.spec.sets.filter(_.shared)
+    assert(sets.size == 1, "ds_cnn_v1_1: one shared set")
+    assert(
+      sets.head.movers.map(m => m.numChannel -> m.users.map(_.numChannel)) ==
+        Seq(9 -> Seq(8, 9, 8, 1, 1), 9 -> Seq(2, 9, 4, 1), 4 -> Seq(1, 4, 2, 1), 2 -> Seq(2, 1, 2, 1, 1)),
+      "ds_cnn_v1_1's movers and their users' channels"
+    )
+    drive(sets.head, r, "ds_cnn_v1_1")
+  }
 
   private lazy val shared = RtlFixtures.all.filter(_.spec.sets.exists(_.shared))
 
