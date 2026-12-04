@@ -76,6 +76,8 @@ FORGE_FIXTURES: dict[str, tuple[str, tuple[str, ...]]] = {
     "dwconv2d_int_v1_padded": ("dwconv2d_int_v1", ("memory.passes.layout=padded_rows",)),
     # the inner array on the pointwise: a pixel tail, pad copies
     "pwconv2d_int_v2": ("pwconv2d_int_v2", ()),
+    "ds_cnn_v1": ("ds_cnn_v1", ()),  # five accelerators, one unit for four layers
+    "ds_cnn_v1_1": ("ds_cnn_v1_1", ()),  # one shared set of five groups, ports as runs of words
 }
 
 
