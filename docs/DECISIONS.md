@@ -7,7 +7,7 @@ Rules (D117):
 - An entry is a choice with a real alternative that someone may want to reverse: direction, ownership, the interfaces between components, the order of work. Implementation details live in the module's docstring and its tests.
 - An entry says what was decided, why, and where the detail lives, in a few short bullets; an edge case only when there is one. A change is written into the entry, not chained after it.
 - Entries merged into one keep all their numbers in its heading, so a cite of any of them still finds it. A number is never changed or reused; the text of a removed entry is in git history.
-- A new decision gets the next free number, under the area it belongs to. Next free number: **D222** (D212–D214 left to E2E1's image pipeline).
+- A new decision gets the next free number, under the area it belongs to. Next free number: **D223** (D212–D214 left to E2E1's image pipeline).
 
 Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29–D45, D47–D50, D53, D54, D56, D58–D63, D65–D67, D69, D74, D76–D78, D80, D81, D83, D88–D97, D100, D101, D103, D104, D106, D107, D109, D110, D114, D115, D119, D124, D127, D128, D132, D133, D138–D141, D151, D156, D159, D160, D181.
 
@@ -192,6 +192,12 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Decided:** two nests run on one set of hardware by binding them to one instance (mvt's variant 1: both halves on one `vmul`, `vsum` and `vadd`), chosen in `bind`'s form ("share with") or by `share` for a linked group. LOWER runs the group once per nest on the same streamers; the estimate counts the area once.
 - **Why:** reuse of hardware is a mapping choice, not a new block.
 - **Where:** CONTRACTS, "SNAX-DFG", "Recipe" and "Estimate".
+
+### D222 — A literal slot may go into a CSR, written per task
+
+- **Decided:** `bind` takes `csr`, a list of slots the matched code fills with a literal; each leaves the params, goes onto the accelerated node as `csrs` `{slot: value}`, and is read from an R/W CSR (`Instance.read`) as a kernel's scalar is (D161). LOWER writes the node's own literal per task (`{"value": v}`), so binds that differ only in those literals share one unit (D165). `requant`, `qmul` and `rqadd` take d, lo and hi from CSRs; d stays a power of two, checked at `bind`, and the unit shifts by its trailing zeros. axpbypcz's d stays wired.
+- **Why:** the encoder's tails differ in their constants (Q, K, V shift 10, the scores 8, W1 clamps at 0); one shared `requant` and a linked one behind the array serve them all only with the constants in registers (Ryan, 4 Dec).
+- **Where:** `sandbox/transforms.py` (`_bind_csrs`), `dfg/kinds.py` (`csrs`), `design/streamers.py` (`instance_of`), `lower/derive.py`, `lower/c.py`, `gen/blocks.py` (`NAMED_OPS`); CONTRACTS, "Block runtime model", "Recipe" and "Task list".
 
 ### D166 — A recipe is the unit of reuse
 

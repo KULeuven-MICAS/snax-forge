@@ -7,7 +7,8 @@ sums shifted and clamped into int8), ``requant_by_1000`` (a divisor that is no p
 1-2-1 blur along a row and down a column, three reads of one container), ``threshold`` (255
 where V >= t, t a scalar), and the encoder's softmax pieces: ``rowmax`` (a row's max, a fold),
 ``iexp`` (I-BERT's exp against the row's max), ``recip`` (2^23 // c), ``qmul`` (U f shifted
-by 23 and clamped, f one a row) and ``rqadd`` (a requant plus the residual).
+by 23 and clamped, f one a row) and ``rqadd`` (a requant plus the residual); ``two_requants``
+(the FFN's and the scores' requants, d and lo apart, for one unit with them in CSRs).
 
 No ``from __future__ import annotations`` here: DaCe reads a program's type hints as objects.
 """
@@ -95,3 +96,9 @@ def qmul(u: dace.int32[N, M], f: dace.int32[N], o: dace.int8[N, M]):
 @dace.program
 def rqadd(z: dace.int32[N], x: dace.int8[N], y: dace.int8[N]):
     y[:] = np.minimum(np.maximum(z // np.int32(256) + x, -128), 127).astype(np.int8)
+
+
+@dace.program
+def two_requants(z: dace.int32[N], s: dace.int32[N], a: dace.int8[N], q: dace.int8[N]):
+    a[:] = np.minimum(np.maximum(z // np.int32(1024), 0), 127).astype(np.int8)
+    q[:] = np.minimum(np.maximum(s // np.int32(256), -128), 127).astype(np.int8)

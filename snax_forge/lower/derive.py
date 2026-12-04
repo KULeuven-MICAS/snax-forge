@@ -479,11 +479,14 @@ class _Derivation:
     # -- helpers ----------------------------------------------------------------------------
     run_nodes: dict[str, Any] | None = None
 
-    def slot_values(self, un: Any) -> dict[str, dict[str, str]]:
-        """A unit's slots read from a container (CSRs, ``Instance.read``), each
-        ``{"from": <container>}``, in slot order."""
+    def slot_values(self, un: Any) -> dict[str, dict[str, Any]]:
+        """A unit's slots written into CSRs (``Instance.read``), in slot order: one read from a
+        container ``{"from": <container>}``, one written from this task's literal
+        ``{"value": <int>}``."""
         inst = self.insts[un.attrs["instance"]]
-        return {k: {"from": un.inputs[k].data} for k in inst.read}
+        csrs = un.attrs.get("csrs", {})
+        return {k: {"value": csrs[k]} if k in csrs else {"from": un.inputs[k].data}
+                for k in inst.read}  # fmt: skip
 
     def unit_node(self, u: str) -> Any:
         """A linked unit's node in the group's run being lowered (streamers.py's

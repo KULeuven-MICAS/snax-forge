@@ -235,16 +235,17 @@ def _lanes_arg(inst: Instance, what: str) -> int:
 
 AXPBY = "axpby"  # SimdLanes' k1 * a + k2 * b (k2 unset: + b)
 # SimdLanes' ops with slots of their own: streams, the slots it needs, those it may take, and
-# those that must be baked (the unit shifts by d; requant's bounds are wires)
+# those that must be baked (axpbypcz shifts by a wired d; requant, qmul and rqadd take d, lo
+# and hi from CSRs too, a shift by a register)
 NAMED_OPS = {
     AXPBY: (2, {"k1"}, {"k1", "k2"}, set()),
     "axpbypcz": (3, {"d"}, {"k1", "k2", "k3", "d"}, {"d"}),
-    "requant": (1, {"d", "lo", "hi"}, {"d", "lo", "hi"}, {"d", "lo", "hi"}),
+    "requant": (1, {"d", "lo", "hi"}, {"d", "lo", "hi"}, set()),
     "threshold": (1, {"k", "hi"}, {"k", "hi"}, {"hi"}),
     "iexp": (2, {"k1", "k2", "k3"}, {"k1", "k2", "k3"}, {"k1", "k2", "k3"}),
     "recip": (1, {"k"}, {"k"}, set()),
-    "qmul": (2, {"d", "lo", "hi"}, {"d", "lo", "hi"}, {"d", "lo", "hi"}),
-    "rqadd": (2, {"d", "lo", "hi"}, {"d", "lo", "hi"}, {"d", "lo", "hi"}),
+    "qmul": (2, {"d", "lo", "hi"}, {"d", "lo", "hi"}, set()),
+    "rqadd": (2, {"d", "lo", "hi"}, {"d", "lo", "hi"}, set()),
 }
 SLOTS = ("k", "k1", "k2", "k3", "d", "lo", "hi")
 STAGES = "stages"  # SimdLanes' pipeline depth, its latency

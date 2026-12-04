@@ -371,7 +371,8 @@ def _check_unit(where: str, v: Mapping[str, Any], inst: Any, point: DesignPoint)
     """A unit's accelerator values: its registers (``n``, the named rates), a carried unit's
     ``carry`` and each slot it
     reads from a container (``Instance.read``) as ``{"from": <container>}``, a kernel's scalar
-    argument (shape [1]) that lives in a memory (the core's)."""
+    argument (shape [1]) that lives in a memory (the core's), or as ``{"value": <int>}``, the
+    task's literal."""
     from snax_forge.dfg.graph import SCALAR
 
     names = [*inst.brm.registers, *inst.read]
@@ -382,9 +383,12 @@ def _check_unit(where: str, v: Mapping[str, Any], inst: Any, point: DesignPoint)
                          "revisit, at least 1")  # fmt: skip
     for k in inst.read:
         src = v[k]
+        if isinstance(src, Mapping) and set(src) == {"value"} and type(src["value"]) is int:
+            continue  # this task's literal
         if not isinstance(src, Mapping) or set(src) != {"from"}:
             raise ValueError(f"{where}: {k} is {src!r}; a slot read from a container is "
-                             "{'from': <container>}")  # fmt: skip
+                             "{'from': <container>}, one written from a literal "
+                             "{'value': <int>}")  # fmt: skip
         c = point.graph.containers.get(src["from"])
         if c is None or SCALAR not in c.attrs:  # shape [1], read as element 0
             raise ValueError(f"{where}: {k} from {src['from']!r}, which is no kernel's scalar "

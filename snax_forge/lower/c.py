@@ -334,21 +334,23 @@ class _Program:
             by_unit = s.values if s.component in self.linked else {s.component: s.values}
             for unit in mine:
                 for slot in self.units[unit].read:
-                    src = by_unit[unit][slot]["from"]
+                    src = by_unit[unit][slot]
                     self.emit(core, *self.scalar(unit, slot, src, s.task_name))
 
-    def scalar(self, unit: str, slot: str, container: str, task: str) -> list[str]:
-        """The writes of a slot read from ``container`` into its CSR (two at 64 bits, low word
-        first): data.h's element 0, extended to the scalar's dtype (the unit's opType)."""
+    def scalar(self, unit: str, slot: str, src: Mapping[str, Any], task: str) -> list[str]:
+        """The writes of a slot into its CSR (two at 64 bits, low word first): read ``from`` a
+        container, data.h's element 0, or this task's literal ``value``, extended to the
+        scalar's dtype (the unit's opType)."""
         from snax_forge.gen.accelerator import scalar_csrs
         from snax_forge.gen.data import ctype
 
         (u,) = [x for x in self.acc.units if x.name == unit]
         dtype = u.scalars[slot]
-        value = f"{self.l2_symbol(container, task)}[0]"
+        literal = "value" in src
+        value = f"({src['value']})" if literal else f"{self.l2_symbol(src['from'], task)}[0]"
         names = [self.csr(c, unit, task) for c in scalar_csrs(slot, dtype)]
         if len(names) == 1:
-            return [f"csrw_ss({names[0]}, {value});"]
+            return [f"csrw_ss({names[0]}, {f'({ctype(dtype, slot)})' if literal else ''}{value});"]
         wide = f"(uint64_t)({ctype(dtype, slot)}){value}"
         return [f"csrw_ss({names[0]}, (uint32_t){wide});",
                 f"csrw_ss({names[1]}, (uint32_t)({wide} >> 32));"]  # fmt: skip

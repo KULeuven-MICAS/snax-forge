@@ -483,11 +483,13 @@ def set_channels(graph: Graph, found: dict[str, Streamer]) -> dict[str, int]:
 def instance_of(node: Node) -> Instance:
     """The node's instance, resolved against the BRM library (raises BrmError); an input
     connector named after a slot of the BRM's code, and no port, is the slot read from its
-    container (``Instance.read``); any other connector is left to the checks."""
+    container, and a slot in ``csrs`` one written per task from its literal: both
+    ``Instance.read``; any other connector is left to the checks."""
     a = node.attrs
     brm = load_brm(a["brm"])
     ports = {p.name for p in brm.interface.ports}
     read = [c for c in node.inputs if c not in ports and c in brm.all_slots()]
+    read += list(a.get("csrs", {}))
     return brm.resolve(a["implementation"], a["params"], read)
 
 

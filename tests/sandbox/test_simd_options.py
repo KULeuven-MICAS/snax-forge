@@ -22,6 +22,7 @@ from snax_forge.gen.blocks import fill_node
 from snax_forge.sandbox import SandboxError, bind, fuse_map, split_map, unbind, unfuse_map
 from snax_forge.sandbox.compose import fuse_pairs
 from snax_forge.sandbox.patterns import fused_tree, fused_view
+from snax_forge.sandbox.share import share
 from snax_forge.sandbox.transforms import tag_map
 
 from . import simd_programs as progs
@@ -299,3 +300,59 @@ def test_rqadd_binds_a_requant_and_the_residual():
     z, x = full("int32", 64), full("int8", 64)
     want = np.clip(z // 256 + x.astype(np.int32), -128, 127)
     assert np.array_equal(ran(b, {"z": z, "x": x}, "y", (64,), "int8"), want)
+
+
+# =============================================================================
+# A slot written per task from a literal (csr)
+# =============================================================================
+
+
+def _two_requants(csr: list[str]) -> Graph:
+    """The two requants fused, split by 4 and bound, each with ``csr``."""
+    g = imported(progs.two_requants, N=64)
+    for k in ("", "_1"):
+        for nxt in ("numpy_maximum_map", "numpy_minimum_map", "convert_to_int8_map"):
+            g = fuse_map(g, f"floordiv_map{k}", f"{nxt}{k}")
+        g = split_map(g, f"floordiv_map{k}", 4)
+        g = bind(g, **(BIND | {"node": f"floordiv_map{k}_s", "instance": f"rq{k}",
+                               "csr": csr}))  # fmt: skip
+    return g
+
+
+def test_requants_apart_in_d_and_lo_share_one_unit_with_them_in_csrs():
+    """d and lo by CSR leave the params equal, so ``share`` takes both binds onto one unit;
+    each node keeps its literals for its task."""
+    g = _two_requants(["d", "lo"])
+    nodes = sorted((n for n, _ in g.walk() if n.kind == "accelerated"), key=lambda n: n.id)
+    assert [n.attrs["params"] for n in nodes] == [{"W": 4, "op": "requant", "streams": 1,
+                                                   "hi": 127}] * 2  # fmt: skip
+    assert [n.attrs["csrs"] for n in nodes] == [{"d": 1024, "lo": 0}, {"d": 256, "lo": -128}]
+    assert instances(g)["rq"].read == ("d", "lo")
+    g = share(g, "rq_1", **{"with": "rq"})
+    z, s = full("int32", 64), full("int32", 64)
+    got = execute(g, {"z": z, "s": s, "a": np.zeros(64, np.int8), "q": np.zeros(64, np.int8)})
+    assert np.array_equal(got["a"], np.clip(z // 1024, 0, 127))
+    assert np.array_equal(got["q"], np.clip(s // 256, -128, 127))
+
+
+def test_baked_the_two_requants_differ_and_do_not_share():
+    g = _two_requants([])
+    with pytest.raises(SandboxError, match="no group of its shape to share with"):
+        share(g, "rq_1", **{"with": "rq"})
+
+
+@pytest.mark.parametrize(
+    ("prog", "csr", "message"),
+    [
+        (progs.requant, ["k"],
+         r"csr names k, no literal slot of the code 'out = min\(max\(a // d, lo\), hi\)'"),
+        (progs.requant_by_1000, ["d"],
+         "d = 1000 is not a power of two: the unit divides by shifting"),
+        (progs.threshold, ["k"], "csr names k, which the tasklet reads from the scalar t"),
+    ],
+    ids=["no_slot", "d_1000", "a_scalar"],
+)  # fmt: skip
+def test_csr_takes_a_literal_slot_only(prog, csr, message):
+    g, node = split(fused(imported(prog, N=8))[0])
+    with pytest.raises(SandboxError, match=message):
+        bind(g, **(BIND | {"node": node, "csr": csr}))
