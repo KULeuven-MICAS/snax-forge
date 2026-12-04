@@ -18,8 +18,9 @@ def test_every_entry_is_a_catalogue_datapath_with_complete_params(tech):
     each point's lanes (and depth) a valid and complete param set there, its rule known, its
     points unique, a narrow fold's slope given. A block measured before it took a seed (a Mac)
     or a bank has no seed or rows key in any entry, its unseeded one-row form; one measured
-    before it took a slot or a CSR pin (SimdLanes' k3, d, lo, hi, k3Csr) has no key for it, the
-    slot unset and the pin off, which build no hardware."""
+    before it took a slot, a CSR pin or a param with a default (SimdLanes' k3, d, lo, hi,
+    k3Csr, stages) has no key for it, the slot unset, the pin off and the param at its default,
+    which build no more hardware."""
     cat, t = catalogue(), load(tech)
     assert t.tech == tech and t.source["snax_forge"] and t.source["snax_forge_experiments"]
     assert t.flop_um2 > 0 and t.e_load_pj > t.e_ctrl_pj > 0
@@ -35,7 +36,8 @@ def test_every_entry_is_a_catalogue_datapath_with_complete_params(tech):
             keys = [(p.get("lanes"), p.get("depth")) for p in e["points"]]
             assert len(keys) == len(set(keys)), (dp, keys)
             later = {k for k, v in sig.items()
-                     if k not in e["params"] and v.get("type") in ("const", "bool")}  # fmt: skip
+                     if k not in e["params"]
+                     and (v.get("type") in ("const", "bool") or "default" in v)}  # fmt: skip
             own = {k: v for k, v in sig.items() if k not in later}
             for p in e["points"]:
                 full = {**e["params"], **{k: p[k] for k in ("lanes", "depth") if k in p}}
