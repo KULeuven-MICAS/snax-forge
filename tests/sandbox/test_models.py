@@ -53,6 +53,24 @@ def test_one_group_per_layer_type_each_run_once_per_layer(name):
 
 
 @pytest.mark.parametrize("name", BY_MODEL)
+def test_the_padded_buffers_are_loaded_before_their_interiors_are_written(name):
+    """pa and pb are inputs at zero whose interiors the conv and the pointwise write and whose
+    borders the depthwise reads: each is loaded before its first write, the writer after it
+    (``kept_by_load``), as data.h's zeros must be in L1."""
+    g = last(name)
+    d = Design(Platform.load(SNAX_FORGE), g)
+    assert run_checks(d) == []
+    steps = task_list(DesignPoint.of(d, name)).steps
+    configs = [s for s in steps if isinstance(s, Configure)]
+    order = [c.task_name for c in configs]
+    first_accel = next(i for i, c in enumerate(configs) if c.type == "accel")
+    assert order.index("load_pa") < first_accel  # before the conv writes pa
+    for c in ("pa", "pb"):
+        writers = [x for x in configs if x.type == "streamer" and f"load_{c}" in x.after]
+        assert writers, f"no streamer waits on load_{c}"
+
+
+@pytest.mark.parametrize("name", BY_MODEL)
 @pytest.mark.parametrize("data", ["kernel", "full"])
 def test_the_last_graph_computes_the_kernel_reference(name, data):
     """The sandbox checks each step against the import; this checks the import against
