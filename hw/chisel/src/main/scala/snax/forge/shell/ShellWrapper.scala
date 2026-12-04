@@ -404,6 +404,7 @@ class ShellWrapper(spec: AcceleratorSpec) extends RawModule {
         for ((name, pin) <- d.elements if !u.ports.exists(_._1 == name))
           pin := (name match {
             case "fire" | "en"                    => e.fire
+            case "adv"                            => e.adv // a pipelined unit's stages move with its valid bits
             case "first"                          => e.first
             case "read"                           => e.read
             case "lane"                           => e.lane

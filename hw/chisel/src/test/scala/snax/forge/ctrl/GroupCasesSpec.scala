@@ -364,7 +364,8 @@ object GroupCasesSpec {
         beat = Some(if (sink) cp.beats((u.name, None)) else copyMajor(cp.levels, outLanes, one = false))
       )
       val params    = u.datapath match {
-        case "SimdLanes"      => Map("op" -> ujson.Str(t.op.get))
+        case "SimdLanes"      => // pipelined: its latency, as stages
+          Map("op" -> ujson.Str(t.op.get)) ++ (if (u.latency > 0) Map("stages" -> ujson.Num(u.latency)) else Map.empty)
         case "TreeAccumulate" => Map("op" -> ujson.Str("add"))
         case _                =>
           Map[String, ujson.Value]("accumulate" -> true, "regOut" -> false) ++

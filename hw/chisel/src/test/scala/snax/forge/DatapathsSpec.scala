@@ -30,19 +30,20 @@ class DatapathsSpec extends AnyFlatSpec {
   private def least(d: Datapaths.Datapath, flag: Boolean): Map[String, ujson.Value] = {
     val plain = d.name == "Mac" && !flag
     d.params.map {
-      case (n, IntParam(min), _) => n -> ujson.Num(min.max(if (n == "lanes") 8 else min))
-      case (n, OpParam(vs), _)   => n -> ujson.Str(vs.head)
-      case (n, BoolParam, _)     => n -> ujson.Bool(if (n == "regOut") !flag else flag)
-      case (n, FlagParam, _)     => n -> ujson.Bool(flag)
-      case (n, DtypeParam, _)    => n -> ujson.Str(IntType.names.head)
-      case (n, DtypesParam, _)   => n -> ujson.Arr.from(Seq.fill(if (plain) 3 else 2)(IntType.names.head))
-      case (n, ConstParam, _)    => n -> ujson.Null
+      case (n, IntParam(min, _), _) => n -> ujson.Num(min.max(if (n == "lanes") 8 else min))
+      case (n, OpParam(vs, _), _)   => n -> ujson.Str(vs.head)
+      case (n, BoolParam, _)        => n -> ujson.Bool(if (n == "regOut") !flag else flag)
+      case (n, FlagParam, _)        => n -> ujson.Bool(flag)
+      case (n, DtypeParam, _)       => n -> ujson.Str(IntType.names.head)
+      case (n, DtypesParam, _)      => n -> ujson.Arr.from(Seq.fill(if (plain) 3 else 2)(IntType.names.head))
+      case (n, ConstParam, _)       => n -> ujson.Null
     }.toMap
   }
 
   /** The params each datapath is built at: its least at both flags; SimdLanes' at two streams, at one with k from its
     * CSR pin, at axpby with k1 and k2 from theirs, and at axpbypcz (three streams, the port c) with k1, k2 and k3 from
-    * theirs, so every port and pin is live once.
+    * theirs, and at qmul with d, lo and hi from theirs over two stages (the pin adv), so every port and pin is live
+    * once.
     */
   private def variants(d: Datapaths.Datapath): Seq[Map[String, ujson.Value]] =
     if (d.name != "SimdLanes") Seq(false, true).map(least(d, _))
@@ -60,6 +61,13 @@ class DatapathsSpec extends AnyFlatSpec {
           "k1Csr"   -> ujson.Bool(true),
           "k2Csr"   -> ujson.Bool(true),
           "k3Csr"   -> ujson.Bool(true)
+        ),
+        two ++ Map(
+          "op"     -> ujson.Str("qmul"),
+          "dCsr"   -> ujson.Bool(true),
+          "loCsr"  -> ujson.Bool(true),
+          "hiCsr"  -> ujson.Bool(true),
+          "stages" -> ujson.Num(2)
         )
       )
     }

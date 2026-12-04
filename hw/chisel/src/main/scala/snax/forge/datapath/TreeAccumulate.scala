@@ -18,6 +18,10 @@ import snax.forge.IntType
   * first beat until the seed is valid and takes the seed with that firing (`ctrl.GroupRule`). Unseeded it is the block
   * it was, the same RTL.
   *
+  * At `op` max (a row's max, the encoder's softmax) the tree and the register take the larger by outType's signedness
+  * in place of the sum: acc ← first ? tree(in) : max(acc, tree(in)), seeded max(first ? seed : acc, tree(in)); the
+  * module's name ends in `_max`. At add the RTL and the name are as before.
+  *
   * @param inType
   *   the input's type, NumPy's name ("int32", "uint8"), from the unit's input port's dtype
   * @param outType
@@ -27,14 +31,19 @@ import snax.forge.IntType
   *   elements per input beat, the unit's input port's lanes
   * @param seed
   *   whether the unit has a seed port (the BRM's `seed`)
+  * @param op
+  *   the fold, `add` or `max` (the unit's `params.op`)
   */
 class TreeAccumulate(
   val inType:  String  = "int32",
   val outType: String  = "int32",
   val lanes:   Int     = 1,
-  val seed:    Boolean = false
+  val seed:    Boolean = false,
+  val op:      String  = "add"
 ) extends DatapathModule {
   require(lanes > 0, s"lanes must be positive, got $lanes")
+  require(TreeAccumulate.Ops.contains(op), s"op $op: TreeAccumulate folds with ${TreeAccumulate.Ops.mkString(" or ")}")
+  private val isMax = op == "max"
 
   private val inT  = IntType(inType)
   private val outT = IntType(outType)
@@ -43,7 +52,8 @@ class TreeAccumulate(
     s"outType $outType must be at least as wide as inType $inType, otherwise every lane is truncated on the way in"
   )
 
-  override def desiredName: String = s"TreeAccumulate_${inT.tag}_${outT.tag}_n${lanes}${if (seed) "_seed" else ""}"
+  override def desiredName: String =
+    s"TreeAccumulate_${inT.tag}_${outT.tag}_n${lanes}${if (seed) "_seed" else ""}${if (isMax) "_max" else ""}"
 
   val io = IO(new Bundle {
     val in    = Input(Vec(lanes, inT.lane))
@@ -53,20 +63,36 @@ class TreeAccumulate(
     val first = Input(Bool())
   })
 
-  // The tree: each lane cast to outType (extended by inType's signedness), then summed, wrapping at outType's width.
-  private val beat = VecInit(io.in.map(IntType.cast(_, inT, outT).asUInt)).reduceTree(_ + _)
+  // The tree: each lane cast to outType (extended by inType's signedness), then summed, wrapping at outType's width
+  // (or the larger taken).
+  private def fold(x: UInt, y: UInt): UInt = if (isMax) IntType.max(x, y, outT) else x + y
+  private val beat = VecInit(io.in.map(IntType.cast(_, inT, outT).asUInt)).reduceTree(fold)
   private val acc  = RegInit(0.U(outT.width.W))
 
   io.seed match {
-    case None    =>
+    case None if isMax    =>
+      when(io.fire) {
+        acc := Mux(io.first, beat, fold(acc, beat))
+      }
+    case Some(q) if isMax => // a job's first beat starts from the seed
+      when(io.fire) {
+        acc := fold(Mux(io.first, IntType.cast(q, outT, outT).asUInt, acc), beat)
+      }
+    case None             =>
       when(io.fire) {
         acc := Mux(io.first, beat, acc + beat)
       }
-    case Some(q) => // a job's first beat starts from the seed
+    case Some(q)          => // a job's first beat starts from the seed
       when(io.fire) {
         acc := Mux(io.first, IntType.cast(q, outT, outT).asUInt, acc) + beat
       }
   }
 
   io.out := IntType.cast(acc, outT, outT)
+}
+
+object TreeAccumulate {
+
+  /** The folds `op` takes. */
+  val Ops: Seq[String] = Seq("add", "max")
 }

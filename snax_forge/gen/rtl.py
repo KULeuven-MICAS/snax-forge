@@ -9,8 +9,9 @@ checks are CONTRACTS, "Accelerator RTL spec". Python resolves and checks; Scala 
 Per unit the checks run in order: the params by its fill rule, its live ports and pins
 (``live``), its ports, its timing; then each buffer's ``LinkBuffer`` params. The fill rule's
 keys: ``inputs.dtype``, ``outputs.dtype``, ``inputs.lanes``, ``inputs.count``, ``unit.opType``,
-``unit.params.<name>`` (None where unset; a bool with a ``default`` left out),
-``unit.scalars.<slot>``, ``unit.ports.seed`` and a
+``unit.params.<name>`` (None where unset; a param with a ``default`` left out),
+``unit.scalars.<slot>`` (a flag with a ``default`` left out where the unit has no such scalar),
+``unit.ports.seed`` and a
 link's (``LINK_RULES``): a buffer's ``link.depth``, a halo link's ``link.taps``, and their
 ends' ``link.lanes``, ``link.dtype``. ``vectors`` and ``write_fixture`` write
 the Chisel specs' ``vectors.json``: per outer port its data.h array (lane i of beat t is element
@@ -77,7 +78,7 @@ def _input_dtypes(unit: Unit, kind: str) -> Any:
 
 # The catalogue's fill rules (module doc): rule -> its value for a unit, given the param's type;
 # ``unit.params.<key>`` is the unit's param of that name, an ``int`` the unit lacks its min, a
-# ``bool`` with a ``default`` the unit lacks left out (``narrowMul``, as a block leaves it)
+# param with a ``default`` the unit lacks left out (``narrowMul``, ``stages``, as a block leaves it)
 FILL_RULES: dict[str, Callable[[Unit, str], Any]] = {
     "inputs.dtype": _input_dtypes,
     "outputs.dtype": lambda u, kind: _ports(u, "out")[0].dtype,
@@ -102,7 +103,9 @@ def fill(acc: Description | None, unit: Unit, sig: Mapping[str, Any]) -> dict[st
             if key in unit.params or "default" not in t:
                 out[name] = unit.params.get(key, t.get("min") if t["type"] == "int" else None)
         elif rule.startswith(SCALARS_RULE):
-            out[name] = rule.removeprefix(SCALARS_RULE) in unit.scalars
+            there = rule.removeprefix(SCALARS_RULE) in unit.scalars
+            if there or "default" not in sig["params"][name]:  # a flag left out where false
+                out[name] = there
         else:
             raise GenError(
                 "gen.catalogue", f"{unit.datapath}.{name}: the fill rule {rule!r} is unknown"
@@ -115,8 +118,15 @@ def at_min(params: Mapping[str, Any], sig: Mapping[str, Any]) -> dict[str, Any]:
     out at its min, as ``fill`` gives a unit without it (a ``Mac``'s ``rows`` 1; gen-block and
     ``Emit --block``, ``Datapath.complete``)."""
     return {**{name: sig["params"][name]["min"] for name, rule in sig["fill"].items()
-               if rule.startswith(PARAMS_RULE) and sig["params"][name]["type"] == "int"},
+               if rule.startswith(PARAMS_RULE) and sig["params"][name]["type"] == "int"
+               and "default" not in sig["params"][name]},
             **params}  # fmt: skip
+
+
+def with_defaults(params: Mapping[str, Any], sig: Mapping[str, Any]) -> dict[str, Any]:
+    """``params`` with each catalogue param it leaves out at its ``default`` (``stages`` 0): what
+    a latency, a span and ``flops`` read."""
+    return {**{k: t["default"] for k, t in sig["params"].items() if "default" in t}, **params}
 
 
 def link_params(acc: Description, link: Link, sig: Mapping[str, Any]) -> dict[str, Any]:
@@ -174,10 +184,13 @@ def live(entries: Any, params: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _holds(x: Any, v: Any) -> bool:
-    """A ``when`` match: ``x`` equal to ``v``, or with ``v`` ``{"min": m}`` an int of at least m
-    (a ``Mac``'s ``row`` pin at ``rows`` 2 or more)."""
+    """A ``when`` match: ``x`` equal to ``v``, one of ``v``'s values when it is a list (a signed
+    ``opType``), or with ``v`` ``{"min": m}`` an int of at least m (a ``Mac``'s ``row`` pin at
+    ``rows`` 2 or more)."""
     if isinstance(v, Mapping) and set(v) == {"min"}:
         return type(x) is int and x >= v["min"]
+    if isinstance(v, list):
+        return x in v
     return x == v
 
 
@@ -192,9 +205,16 @@ def value(v: int | str, params: Mapping[str, Any]) -> int:
 
 
 def flops(datapath: str, params: Mapping[str, Any], cat: Mapping[str, Any]) -> int:
-    """A catalogue datapath's register bits on its params: its ``flops`` (the block cost model
-    prices a register as its bits)."""
-    return value(cat[datapath]["flops"], params)
+    """A catalogue datapath's register bits on its params (each left out at its default): its
+    ``flops``, or with ``cases`` the first whose ``when`` holds, else its ``default`` (recip's
+    divider; the block cost model prices a register as its bits)."""
+    full = with_defaults(params, cat[datapath])
+    f = cat[datapath]["flops"]
+    if isinstance(f, Mapping):
+        f = next((c["flops"] for c in f["cases"]
+                  if all(k in full and _holds(full[k], v) for k, v in c["when"].items())),
+                 f["default"])  # fmt: skip
+    return value(f, full)
 
 
 def check_params(datapath: str, params: Mapping[str, Any], sig: Mapping[str, Any]) -> None:
@@ -246,7 +266,8 @@ def check_unit(acc: Description, unit: Unit, cat: Mapping[str, Any]) -> None:
         if s not in pins:
             raise GenError("gen.port_map", f"unit {unit.name}: scalar {s} is no pin of "
                            f"{unit.datapath} here ({list(pins)})")  # fmt: skip
-    latency, span = value(sig["latency"], params), value(sig["span"], params)
+    full = with_defaults(params, sig)
+    latency, span = value(sig["latency"], full), value(sig["span"], full)
     if (unit.latency, unit.ii, unit.span) != (latency, 1, span):
         raise GenError("gen.timing", f"unit {unit.name}: latency {unit.latency}, ii {unit.ii}, "
                        f"span {unit.span}; {unit.datapath} here is latency {latency}, ii 1, "
