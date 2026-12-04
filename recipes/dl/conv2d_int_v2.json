@@ -1,0 +1,238 @@
+{
+ "name": "conv2d_int_v2",
+ "id": "conv2d_int_rowseed_rqlink_i32_o8",
+ "description": "KWS's first conv in the row form: a `dot3` of 4 lanes over a window row's taps (kw), copied over the CO output channels (D217), the window's KH · CI rows folded in time by the tree; the row's input read once for all copies, int32 two pixels a word; the sum seeded from the bias per channel, read again for every pixel (D221); the requant linked behind the tree, copied alike at one lane. 4 · CO multiply-adds a cycle.",
+ "kernel": "conv2d_int",
+ "symbols": {
+  "H": "H",
+  "W": "W",
+  "CI": "CI",
+  "CO": "CO"
+ },
+ "params": {
+  "H": 3,
+  "W": 2,
+  "CI": 1,
+  "CO": 16
+ },
+ "steps": [
+  {
+   "transform": "fuse_seed",
+   "params": {
+    "first": "sum_map",
+    "second": "add_map"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_conv2d_int_conv2d_int_30",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_conv2d_int_conv2d_int_30_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_conv2d_int_conv2d_int_30_3",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_conv2d_int_conv2d_int_30_4",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_conv2d_int_conv2d_int_30_2",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_conv2d_int_conv2d_int_30_5",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_conv2d_int_conv2d_int_30_2",
+    "with": "kernel_conv2d_int_conv2d_int_30_3"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_conv2d_int_conv2d_int_30_2",
+    "with": "kernel_conv2d_int_conv2d_int_30_4"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "kernel_conv2d_int_conv2d_int_33",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "mul"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_3",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_4",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_2",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_5",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_2",
+    "with": "sum_map_3"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_2",
+    "with": "sum_map_4"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "sum"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "prod",
+    "depth": 0,
+    "group": "conv"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map",
+    "second": "numpy_maximum_map"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map",
+    "second": "numpy_minimum_map"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map",
+    "second": "convert_to_int8_map"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_2",
+    "factor": 1
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_2",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_2_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "floordiv_map_2_inner",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "requant"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "z",
+    "depth": 0,
+    "group": "conv"
+   }
+  }
+ ]
+}

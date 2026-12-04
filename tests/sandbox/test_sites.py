@@ -17,8 +17,8 @@ from snax_forge.sandbox.run import step_params
 from snax_forge.sandbox.transforms import tag_map
 
 from .helpers import (
-    RECIPES,
     SELECTED,
+    STEPPED,
     default_calls,
     graph,
     recipe_graphs,
@@ -54,7 +54,7 @@ def test_every_transform_has_a_site():
     assert {n for n, spec in TRANSFORMS.items() if spec.site} == set(SELECTED)
 
 
-@pytest.mark.parametrize("name", RECIPES)
+@pytest.mark.parametrize("name", STEPPED)
 def test_the_site_accepts_every_recipe_step(name):
     r, graphs = recipe_graphs(name)
     for i in range(len(r.steps)):
@@ -97,13 +97,13 @@ def test_a_site_refuses_as_its_transform_on_the_fixtures(fixture):
     _refusals_match(graph(fixture))
 
 
-@pytest.mark.parametrize("name", RECIPES)
+@pytest.mark.parametrize("name", STEPPED)
 def test_a_site_refuses_as_its_transform_on_every_step(name):
     for g in recipe_graphs(name)[1]:
         _refusals_match(g)
 
 
-@pytest.mark.parametrize("name", RECIPES)
+@pytest.mark.parametrize("name", STEPPED)
 def test_split_map_is_split_then_two_tags(name):
     r, graphs = recipe_graphs(name)
     for i in range(len(r.steps)):

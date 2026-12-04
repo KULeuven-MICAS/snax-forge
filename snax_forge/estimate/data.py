@@ -32,6 +32,7 @@ from snax_forge.design.streamers import (
     port_loops,
     port_shape,
     port_words,
+    seed_fold,
     slices_per_word,
     stream_lanes,
     unplaced,
@@ -117,7 +118,7 @@ def outer_ports(graph: Graph) -> list[tuple[Node, str, PortData]]:
             if f"{n.attrs['instance']}.{p.name}" in linked:
                 continue
             m = (n.inputs | n.outputs)[p.name]
-            mine = port_loops(inst, p.name, m, loops, p.name in carried_ports(n))
+            mine = port_loops(inst, p.name, m, loops, p.name in carried_ports(n), seed_fold(n))
             counts = [lp.count for lp in mine]
             lanes = stream_lanes(graph, n, inst, p.name)  # one for a broadcast
             dtype = graph.containers[m.data].dtype

@@ -154,3 +154,48 @@ def test_each_lanes_first_read_one_bank_at_64_distinct_at_65(spec, banks):
     assert first.tolist() == banks
     every = (lay.address(a.indices) - lay.base) // word % n  # every beat: the same story
     assert all(len(set(beat)) == (4 if spec is PADDED else 1) for beat in every.tolist())
+
+
+def conv(spec: MemorySpec, **params: int):
+    """conv2d_int_v1 bound by its recipe, one input channel (x is [rows, cols, 1] int32), as a
+    Design under ``spec``; its checks run and returned."""
+    from snax_forge.design import Design, Platform, run_checks
+    from snax_forge.sandbox import Recipe, apply_recipe
+    from tests.helpers import imported, recipe_path
+
+    from .helpers import SNAX_FORGE
+
+    r = Recipe.load(recipe_path("conv2d_int_v1")).with_params(params)
+    g = apply_recipe(r, imported("conv2d_int"), check=False)[-1].graph
+    d = Design(Platform.load(SNAX_FORGE), g, memory_spec=spec)
+    return d, run_checks(d)
+
+
+def test_a_row_is_the_last_dimension_longer_than_one():
+    """x[14, 8, 1] int32: its row is the 8 pixels (4 words, pitched to 5), not the one channel,
+    so no gap falls inside the words the conv slices two pixels from."""
+    d, problems = conv(PADDED, W=3)
+    assert problems == []
+    assert list(d.memory.layouts["x"]["l1"].strides) == [40, 4, 4]
+
+
+def test_memory_pack_finds_a_gap_inside_a_word_a_port_slices():
+    """A layout pitching x's last dimension (one int32 to a word, the other half a gap) passes
+    connect.pack, which reads row-major, and fails memory.pack on the layout's strides."""
+
+    def last_dim(ctx, residency):
+        from snax_forge.design.memory import Layout, contiguous_layout
+
+        out = contiguous_layout(ctx, residency)
+        for m, lay in out["x"].items():
+            pitched = (*ctx.padded("x")[:-1], ctx.word_bytes(m) // ctx.elem_bytes("x"))
+            out["x"][m] = Layout(0, lay.shape, Layout.contiguous(0, pitched, 4).strides)
+        return out
+
+    register_memory_pass("layout", "last_dim", last_dim)
+    try:
+        _, problems = conv(MemorySpec().with_changes([("passes.layout", "last_dim")]))
+    finally:
+        del MEMORY_PASSES["layout"]["last_dim"]
+    assert [p.code for p in problems] == ["memory.pack"]
+    assert "pops are not contiguous" in problems[0].message

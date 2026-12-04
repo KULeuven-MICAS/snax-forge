@@ -31,6 +31,7 @@ import numpy as np
 
 from snax_forge import expr
 from snax_forge.brm import SEED, Instance, memlet_ordered
+from snax_forge.design.memory import MemoryContext
 from snax_forge.design.streamers import (
     Loop,
     accelerated,
@@ -43,6 +44,7 @@ from snax_forge.design.streamers import (
     instances,
     no_streamer,
     port_loops,
+    seed_fold,
     streamer_name,
 )
 from snax_forge.design.streamers import groups as unit_groups
@@ -444,6 +446,7 @@ class _Derivation:
         self.final: dict[str, str] = {}  # container -> task that leaves it in its last memory
         self.copies = {m.data: t for t, _ in g.walk() if t.kind == "transpose"
                        for m in t.outputs.values()}  # fmt: skip
+        self.kept = self.kept_by_load()  # loaded before their first write
 
     def run(self) -> TaskList:
         done: set[str] = set()
@@ -570,10 +573,44 @@ class _Derivation:
             starts[u], unit_loops[u] = unit_firings(self.g, un, self.insts[u])
         return starts, unit_loops
 
+    def kept_by_load(self) -> set[str]:
+        """The containers with an L2 home whose first accelerator access writes part of them
+        and a later read takes an element no write before it gave (a padded buffer whose
+        border stays the input's zeros): loaded before that write, as an input is."""
+        firsts: dict[str, str] = {}
+        for n in self.nodes:
+            for c in [m.data for m in n.inputs.values()] + [m.data for m in n.outputs.values()]:
+                firsts.setdefault(c, "in" if c in {m.data for m in n.inputs.values()} else "out")
+        read = {m.data for n in self.nodes for m in n.inputs.values()}
+        candidates = {c for c, f in firsts.items() if f == "out" and c in read
+                      and not self.g.containers[c].transient and self.moved(c)}  # fmt: skip
+        if not candidates:
+            return set()
+        ctx = MemoryContext(self.g, self.pf)
+        written = {c: np.zeros(ctx.shape(c), dtype=bool) for c in candidates}
+        kept = set()
+        for a in ctx.accesses:
+            if a.container not in written:
+                continue
+            mask = written[a.container]
+            idx = a.indices.reshape(-1, mask.ndim)
+            idx = tuple(idx[(idx < mask.shape).all(axis=1)].T)  # a tail's pads aside
+            if a.direction == "out":
+                mask[idx] = True
+            elif not mask[idx].all():
+                kept.add(a.container)
+        return kept
+
     def loads(self, unit_nodes: list[Any]) -> None:
-        """A DMA into L1 for each input not there yet: a load, or the copy that makes it."""
+        """A DMA into L1 for each input not there yet: a load, or the copy that makes it; and
+        for a container written before it is read where the writes leave some of it
+        (``kept_by_load``)."""
         for un in unit_nodes:
             for p in self.outer(un):
+                if p in un.outputs and un.outputs[p].data in self.kept:
+                    if un.outputs[p].data not in self.in_l1:
+                        self.load(un.outputs[p].data)
+                    continue
                 c = un.inputs[p].data if p in un.inputs else None
                 if c is not None and c not in self.in_l1 and c in self.copies:
                     self.copy(self.copies[c])
@@ -639,7 +676,7 @@ class _Derivation:
                 lay = self.layout(m.data, "l1")
                 if lay is None:
                     raise LowerError(f"{what}.{p}: container {m.data} has no L1 layout")
-                mine = port_loops(inst, p, m, loops, p in carried_ports(un))
+                mine = port_loops(inst, p, m, loops, p in carried_ports(un), seed_fold(un))
                 cl = copy_loops(self.g, un)
                 size = np.dtype(s.dtype).itemsize
                 values, sb = memlet_values(m, mine, lay, self.symbols, f"{what}.{p}", s.num_slc,

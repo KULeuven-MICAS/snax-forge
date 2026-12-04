@@ -7,7 +7,7 @@ Rules (D117):
 - An entry is a choice with a real alternative that someone may want to reverse: direction, ownership, the interfaces between components, the order of work. Implementation details live in the module's docstring and its tests.
 - An entry says what was decided, why, and where the detail lives, in a few short bullets; an edge case only when there is one. A change is written into the entry, not chained after it.
 - Entries merged into one keep all their numbers in its heading, so a cite of any of them still finds it. A number is never changed or reused; the text of a removed entry is in git history.
-- A new decision gets the next free number, under the area it belongs to. Next free number: **D220** (D212–D214 left to E2E1's image pipeline).
+- A new decision gets the next free number, under the area it belongs to. Next free number: **D224** (D212–D214 left to E2E1's image pipeline).
 
 Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29–D45, D47–D50, D53, D54, D56, D58–D63, D65–D67, D69, D74, D76–D78, D80, D81, D83, D88–D97, D100, D101, D103, D104, D106, D107, D109, D110, D114, D115, D119, D124, D127, D128, D132, D133, D138–D141, D151, D156, D159, D160, D181.
 
@@ -143,10 +143,11 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Why:** HLS tools narrow a product themselves; at `i8` the default's 32 × 32 multipliers on sign-extended int8 would cost E7 area for a reason that is not the engine's structure. Off by default, so the char tables, the cluster synthesis and §C's runs stay as measured until E7's int8 probe says whether it should become the default (open item 134). SNAX-GVSoC and the estimate need no change: the product is the same.
 - **Where:** `hw/chisel/` (`Mac`, `SimdLanes`, param `narrowMul`); set per design with `--set design.narrow_mul=true` (TOOL.md); CONTRACTS, "Accelerator RTL spec". No BRM carries it: the BRMs, the estimate and SNAX-GVSoC see the same product.
 
-### D163 · D187 — A fold's seed is a port
+### D163 · D187 · D221 — A fold's seed is a port
 
 - **Decided:** a fold's result read only by an elementwise nest of the same op (mvt's x₁ + A y₁, in place, or a layer's z = W a + b into a new container) is folded in as the fold's seed, a per-job port read on a job's first firing, by `fuse_seed` (inverse `unfuse_seed`). A seed has its output's lanes: one for a lane fold (`TreeAccumulate`, `SerialAccumulate`), W for a `Mac` (BRM `mac`'s `seed` port at design param `seed` 1, first firing `seed + a·b`). Only these three take one; their unseeded RTL and the group's rule are unchanged.
-- **Why:** no vecadd after the fold and no "init" port on every block; the column form (mvt's x₂ + Aᵀ y₂) needs no link and no second unit.
+- **A broadcast seed (D221):** the seed may be read under fewer of the output's loops (a conv's bias b[c] for z[p, c]) into a new container: `fuse_seed` maps the reader's variables onto the fold's subset, the port may skip a firing loop outside one it uses (`named_rates`), its rate its output's, and its streamer runs over the output's loops but the folded ones (`seed_fold`), at stride 0 where it skips one, so each job reads its seed again; across copies it is shared or distributed as any read (D217), a seed on a copy variable alone (b[co] over the copies) too.
+- **Why:** no vecadd after the fold and no "init" port on every block; the column form (mvt's x₂ + Aᵀ y₂) needs no link and no second unit. A conv's bias is one per channel for every pixel; through L1 it would cost each layer's int32 sums a pass.
 - **Where:** CONTRACTS, "Block runtime model" and "Recipe".
 
 ### D186 — A broadcast input: one lane given to all
@@ -267,6 +268,12 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Why:** a 2-D array (gemm's inner and outer products, later conv's) is copies of the 1-D forms tier A built, chosen in the recipe by which loops run in space (Ryan, 1 Dec), with no new block and no fork per head.
 - **Where:** `sandbox/transforms.py` (`bind`), `dfg/execute.py`, `design/streamers.py` (`copy_loops`, `port_shape`, `port_words`, `beat_map`), `design/check.py` (`connect.pack`), `lower/derive.py` (`memlet_values`), `estimate/cycles.py`, `estimate/cost.py`; CONTRACTS, "Recipe" and "Accelerator RTL spec"; `recipes/matmul/matmul_v3`, `matmul_v4`.
 
+### D220 — A unit's lanes may run over several maps
+
+- **Decided:** `bind`'s `lane_maps` (default 1) takes that many innermost spatial maps around the tasklet as its lanes, lane k the row-major index over them (a 3 × 3 window's taps as 9 lanes); every memlet uses all of their variables or none, each on a dimension of its own, which becomes that map's range; the spatial maps further out are copies (D217). The beat holds the lanes as one run, the inner map's first (`beat_map` refuses otherwise), each map a spatial dimension of the streamer, so the unit, `accelerator.json` and the model see W lanes as before. On a link, or distributed over copies, a unit's lanes need not fill whole channels alone: the beat does (`connect.pack`).
+- **Why:** D217 refuses a reduction across copies, so the depthwise's 9-tap sum must be one unit's lanes, and the taps are not affine in one index (kh · row + kw · pixel), so no single map can hold them. A bind param leaves the graph's maps as they are (`unbind` gives both back).
+- **Where:** `sandbox/transforms.py` (`bind`), `design/streamers.py` (`port_shape`, `beat_map`), `design/check.py` (`connect.pack`), `gen/blocks.py` (`fill_node`); CONTRACTS, "Recipe"; `recipes/dl/dwconv2d_int_v1`.
+
 ### D206 — A halo link: one stream as a row's shifted windows
 
 - **Decided:** a halo link gives one stream's beat to a unit's T inputs as windows shifted by 0 … T − 1 elements. It holds ⌈(T − 1)/W⌉ beats, the taps are wires, `load` is its one pin, and a run (START) gives beats in − H outputs (D211).
@@ -310,6 +317,12 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Decided:** one streamer per accelerator port; a bank word packs num_slc = 64 / b elements, little-endian. An input with W a multiple of num_slc is wire-sliced on num_ch = W / num_slc channels; with W dividing num_slc a slicer takes a word on num_ch = 1 and gives d_in = num_slc / W pops, only while its group is busy, cleared at start. An output is wired, or packed: d_out = num_slc / W results a word, sent when full or on the last push. Other W are refused with the fix; with an outer loop, d_in or d_out divides the innermost count. The flow places both. `share_ports` (off by default, sets in series, D158) puts a writer and reader on one set by `PORT_MUX_SEL`; a streamer starts after its group is idle (D179).
 - **Why:** the streamer matches snax_cluster's, the slicer is safe in any start order, and shared movers save crossbar inputs.
 - **Where:** `design/streamers.py`; `FifoSlicer`, `FifoPacker`, `SnaxSlicer`, `SnaxPacker`; CONTRACTS, "Platform" and "Accelerator RTL spec".
+
+### D222 — A shared mover takes ports of other shapes as runs of words
+
+- **Decided:** a shared mover's spatial bounds are those of its user with most dimensions past 1 (on a tie the widest), the slowest raised until the mover has as many channels as its widest user. A user of its bounds but a smaller slowest takes its first channels as before (D169); a user whose bounds have one dimension past 1, a run of words at that dimension's stride t, is laid on the mover's dimensions with nested strides (s_k = t times the bounds before k), so mover channel c is its c-th word, and `ENABLED_CHANNEL` switches its first channels on. Any other shape stays `share.shape`. Sets whose ports all share one shape come out as before.
+- **Why:** a model's units differ in shape (keyword spotting's depthwise reads 3 × 3 words, its pointwise 8, its conv's bias 32 in a row), so with D169 alone no two of them could share a mover; laid as runs, all five layer types share one set of movers (102 crossbar inputs down to 56). The streamer already takes its spatial strides and channel enables per task, so only the program's strides change.
+- **Where:** `design/streamers.py` (`mover_bounds`, `mover_strides`, `shared_movers`), `lower/c.py`; CONTRACTS, "Recipe" (`share_ports`) and "Accelerator RTL spec"; `recipes/dl/ds_cnn_v1_1`.
 
 ### D86 · D105 · D144 — Memory: planned by passes, chained through L1, padded in the data
 
@@ -375,10 +388,10 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Why:** the model owns what it counts and snax-forge only names it.
 - **Where:** CONTRACTS, "Profile and trace"; `run/`; snax-gvsoc's `docs/EVENTS.md`.
 
-### D123 — SNAX-GVSoC is checked against the RTL by one ELF
+### D123 · D223 — SNAX-GVSoC is checked against the RTL by one ELF
 
-- **Decided:** snax-forge's ELF runs on SNAX-GVSoC and on snax_cluster's RTL. The data must match exactly; each group's BUSY_COUNTER is compared by its gap beyond the group's streamer fill, $e = \max(0, |c_\text{RTL} - c_\text{GVSoC}| - \text{fill}) / c_\text{GVSoC}$. The worst counter gives the verdict: PERFECT when all are equal, NEAR up to 10 %, WARNING up to 15 % (each with an open item, neither blocks a merge), FAIL beyond or on any data error.
-- **Why:** the BUSY_COUNTER counts the streamer's head start, which the core's timing sets and SNAX-GVSoC does not model (open items 65, 67). snax-forge never runs RTL; snax_cluster's `snax-forge-check` does.
+- **Decided:** snax-forge's ELF runs on SNAX-GVSoC and on snax_cluster's RTL. The data must match exactly; each group's BUSY_COUNTER is compared by its gap beyond the group's streamer fill or a floor of 20 cycles, the larger (D223), $e = \max(0, |c_\text{RTL} - c_\text{GVSoC}| - \max(\text{fill}, 20)) / c_\text{GVSoC}$. The worst counter gives the verdict: PERFECT when all are equal, NEAR up to 10 %, WARNING up to 15 % (each with an open item, neither blocks a merge), FAIL beyond or on any data error.
+- **Why:** the BUSY_COUNTER counts the streamer's head start, which the core's timing sets and SNAX-GVSoC does not model (open items 65, 67). snax-forge never runs RTL; snax_cluster's `snax-forge-check` does. The floor (Ryan, 4 Dec): an instruction-block fetch between a task's streamer start and its START gives the streamer up to a FIFO of beats' head start, wherever the compiler lays the code, and on the two simulators it lands at different tasks (their I-caches differ); a short task's counter moves by up to that many cycles (keyword spotting's 12-beat layers: 13 against 24), which as a share of the count failed designs whose data and every other counter agreed.
 - **Where:** CONTRACTS, "Bundle"; docs/TOOL.md section 6.
 
 ### D195 — Fixtures and check sets by feature

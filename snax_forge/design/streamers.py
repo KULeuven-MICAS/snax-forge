@@ -18,14 +18,18 @@ every problem, so ``resolve`` raises on the first thing that does not fit.
 
 Shared movers (a container marked ``hw.share_ports``, sandbox/share_ports.py):
 ``shared_movers`` puts, per role, each group's k-th widest port (a stable sort, unit by unit in
-port order) on mover k, which takes its users' widest channels and spatial bounds, most
-temporal loops and deepest FIFO; a user that does not fit is ``share.shape``. ``set_channels``
+port order) on mover k, most temporal loops and deepest FIFO. Its spatial bounds are its most
+dimensional user's, the slowest raised to its widest user's channels (``mover_bounds``); a
+user of its bounds but a smaller slowest takes its first channels as they are, and a run of
+words (one bound past 1) is laid on its dimensions with nested strides (``mover_strides``);
+any other is ``share.shape``. ``set_channels``
 gives each accelerator's channels, the sum over roles and k of the widest k-th port over its
 groups, the count check.py's ``crossbar_inputs`` sums.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from math import prod
 from typing import Any
@@ -358,6 +362,7 @@ class MoverUser:
     streamer: str
     port: str
     num_ch: int
+    bounds: tuple[int, ...] = ()  # its spatial bounds in words, fastest first
 
 
 @dataclass(frozen=True)
@@ -381,6 +386,67 @@ class SharedMover:
 
     def user(self, streamer: str) -> MoverUser | None:
         return next((u for u in self.users if u.streamer == streamer), None)
+
+    def strides(self, streamer: str, spatial: Sequence[int]) -> list[int]:
+        """A user's spatial strides (fastest first, its own dimensions') as this mover's."""
+        u = self.user(streamer)
+        assert u is not None, streamer
+        return mover_strides(u.bounds, spatial, self.spatial_bounds)
+
+
+def _runs(bounds: Sequence[int]) -> bool:
+    """Bounds of one dimension past 1: a run of words at that dimension's stride."""
+    return sum(1 for b in bounds if b > 1) <= 1
+
+
+def _fits(bounds: Sequence[int], mover: Sequence[int]) -> str | None:
+    """How a user of ``bounds`` sits on a mover of ``mover``: ``"same"`` (its bounds but a
+    smaller slowest, its channels the mover's first as they are), ``"run"`` (laid on the
+    mover's dimensions with nested strides), or None."""
+    if (
+        len(bounds) == len(mover)
+        and tuple(bounds[:-1]) == tuple(mover[:-1])
+        and bounds[-1] <= mover[-1]
+    ):
+        return "same"
+    if _runs(bounds) and prod(bounds) <= prod(mover):
+        return "run"
+    return None
+
+
+def mover_bounds(users: Sequence[tuple[tuple[int, ...], int]]) -> tuple[int, ...]:
+    """A shared mover's spatial bounds from its users' (bounds, channels): the bounds of the
+    user with most dimensions past 1 (on a tie, the widest), the slowest raised until it has as
+    many channels as the widest user. Users of one shape keep it."""
+
+    def rank(u: tuple[tuple[int, ...], int]) -> tuple[int, int]:
+        return sum(1 for b in u[0] if b > 1), u[1]
+
+    shape, _ = max(users, key=rank)
+    lead = prod(shape[:-1])
+    need = max(ch for _, ch in users)
+    return (*shape[:-1], max(shape[-1], -(-need // lead)))
+
+
+# NB (D222): a run of words on a mover of several dimensions is the mover's channels in order,
+# channel i0 + B0 i1 + ... at i0 s0 + i1 s1 + ... from the base: the strides nest, s_k = t ·
+# B0 ··· B_{k-1}, so channel c is c · t from the base, its c-th word, and the port mux hands
+# the user its first channels in that order.
+def mover_strides(bounds: Sequence[int], spatial: Sequence[int],
+                  mover: Sequence[int]) -> list[int]:  # fmt: skip
+    """A user's spatial strides on a mover of ``mover`` bounds: its own when it has the
+    mover's dimensions, else, for a run, the run's stride nested over the mover's."""
+    if len(bounds) == len(mover) and _fits(bounds, mover) == "same":
+        return list(spatial)
+    if not _runs(bounds):
+        raise ValueError(f"spatial bounds {list(bounds)} on a mover of {list(mover)}")
+    long = [k for k, b in enumerate(bounds) if b > 1]
+    t = spatial[long[0]] if long else spatial[0]
+    out, step = [], t
+    for b in mover:
+        out.append(step)
+        step *= b
+    return out
 
 
 # NB (D142): a bank word packs 64 / b elements little-endian, as NumPy lays them out; the
@@ -441,23 +507,23 @@ def shared_movers(graph: Graph, found: dict[str, Streamer]) -> dict[str, list[Sh
             ranked = {g: sorted(by_group[g][role], key=lambda s: -s.num_ch) for g in names}
             for k in range(max((len(v) for v in ranked.values()), default=0)):
                 users = [(g, ranked[g][k]) for g in names if k < len(ranked[g])]
-                widest = max((s for _, s in users), key=lambda s: s.num_ch)
-                bounds = word_bounds(widest)
+                bounds = mover_bounds([(word_bounds(s), s.num_ch) for _, s in users])
                 name = f"{'writer' if role == 'write' else 'reader'}{k}"
                 for _, s in users:
                     b = word_bounds(s)
-                    if len(b) != len(bounds) or b[:-1] != bounds[:-1] or b[-1] > bounds[-1]:
+                    if _fits(b, bounds) is None:
                         raise ShareError(
                             f"accelerator {acc}'s {name}: {s.name}'s spatial bounds {list(b)} "
-                            f"(in words) do not fit in the first channels of {widest.name}'s "
-                            f"{list(bounds)}: a shared mover takes ports of its bounds but the "
-                            "slowest, which may be smaller"
+                            f"(in words) do not fit on the mover's {list(bounds)}: a shared "
+                            "mover takes ports of its bounds but the slowest, which may be "
+                            "smaller, and runs of words (one bound past 1)"
                         )
+                widest = max((s for _, s in users), key=lambda s: s.num_ch)
+                num_ch = widest.num_ch if bounds == word_bounds(widest) else prod(bounds)
                 movers.append(SharedMover(
-                    name, role == "write", widest.num_ch, bounds,
-                    max(s.temporal_dims for _, s in users),
+                    name, role == "write", num_ch, bounds, max(s.temporal_dims for _, s in users),
                     max(s.options.fifo_depth for _, s in users),
-                    tuple(MoverUser(g, s.name, f"{s.instance}.{s.port}", s.num_ch)
+                    tuple(MoverUser(g, s.name, f"{s.instance}.{s.port}", s.num_ch, word_bounds(s))
                           for g, s in users),
                 ))  # fmt: skip
         out[acc] = movers
@@ -583,21 +649,34 @@ def _beat_dims(graph: Graph, node: Node, port: str, lanes: list[int]) -> list[tu
     strides = _strides(graph, m.data)
     what = f"node {node.id}.{port}"
     dims: list[tuple[int, int, int]] = []
-    ranges = 0
+    ranged = [k for k, d in enumerate(m.subset) if len(parse_dim(d, what)) == 3]
     for k, d in enumerate(m.subset):
         parts = parse_dim(d, what)
         for level, lp in enumerate(cl):
             co = expr.linear(parts[0], [lp.var])[1][lp.var] if lp.var in m.names else 0
             if co:
                 dims.append((abs(int(co)) * lp.step * strides[k], lp.count, level))
-        if len(parts) == 3:
-            ranges += 1
-            dims.append((parts[2] * strides[k], int(prod(lanes)), -1))
+        if len(parts) == 3:  # NB (D220): lanes over several maps, a range each, outer first
+            n = int(prod(lanes)) if len(ranged) == 1 else _range_count(graph, parts, what)
+            dims.append((parts[2] * strides[k], n, _lane_source(len(ranged) - 1 - ranged.index(k))))
     used = sum(1 for d in dims if d[2] >= 0)
-    if used != sum(1 for lp in cl if lp.var in m.names) or ranges > 1:
+    if used != sum(1 for lp in cl if lp.var in m.names):
         raise ValueError(f"{what}: a copy loop indexes more than one dimension of {m.data}")
     dims = sorted((d for d in dims if d[1] > 1), key=lambda d: d[0]) or [(1, 1, -2)]
     return dims if dims[0][0] == 1 else [(1, 1, -2), *dims]
+
+
+def _lane_source(j: int) -> int:
+    """A beat dimension's source for the lanes: -1 for the innermost lane map's range (the only
+    one but where the lanes run over several maps), -10 - j for the j-th out from it; -2 is the leading pad's."""
+    return -1 if j == 0 else -10 - j
+
+
+def _range_count(graph: Graph, parts: tuple[Any, ...], what: str) -> int:
+    """The elements a lanes' range ``begin:end:step`` takes."""
+    names = sorted(expr.names(str(parts[0])) | expr.names(str(parts[1])))
+    diff = expr.linear(f"({parts[1]}) - ({parts[0]})", names)[0]
+    return len(range(0, int(expr.evaluate(diff, graph.bound_symbols)), parts[2]))
 
 
 def port_shape(graph: Graph, node: Node, port: str, lanes: list[int]) -> list[int]:
@@ -619,10 +698,17 @@ def beat_map(graph: Graph, node: Node, port: str, lanes: list[int]) -> tuple[lis
     dims = _beat_dims(graph, node, port, lanes)
     if not dims:
         return [0] * len(cl), 1
-    pos, at = 1, {}
+    pos, at, count = 1, {}, {}
     for _, b, src in dims:
-        at[src] = pos
+        at[src], count[src] = pos, b
         pos *= b
+    j = 1  # NB (D220): lanes over several maps sit in the beat as one run, the inner one first
+    while _lane_source(j) in at:
+        inner = _lane_source(j - 1)
+        if at.get(inner, 0) * count.get(inner, 1) != at[_lane_source(j)]:
+            raise ValueError(f"node {node.id}.{port}: its lanes over several maps are not one run "
+                             "of its beat, inner map first")  # fmt: skip
+        j += 1
     return [at.get(level, 0) for level in range(len(cl))], at.get(-1, 0)
 
 
@@ -681,10 +767,12 @@ def port_per_word(
 
 
 def port_loops(inst: Instance, port: str, memlet: Memlet, loops: list[Loop],
-               carried: bool = False) -> list[Loop]:  # fmt: skip
+               carried: bool = False, fold: Memlet | None = None) -> list[Loop]:  # fmt: skip
     """The firing loops a port's streamer runs over: all of them at rate 1 but a held input's
     bank loops; for a named rate, which moves one beat per T firings, the loops its
-    memlet uses, and a ``carried`` port's the loops that revisit it too."""
+    memlet uses, and a seed's or a ``carried`` port's the loops that revisit it too. A seed
+    folds the loops its fold's output ``fold`` (``seed_fold``) folds, its own memlet's when
+    None."""
     if is_held(inst, port, memlet, loops):
         rows = bank_loops(inst, loops)
         return [lp for lp in loops if lp not in rows]
@@ -695,7 +783,22 @@ def port_loops(inst: Instance, port: str, memlet: Memlet, loops: list[Loop],
         while k and loops[k - 1].var not in memlet.names:
             k -= 1
         return loops[:k]
+    if port == SEED:  # every loop but the ones its rate folds (after a bank's rows): a seed is
+        # read again under an outer loop it does not use (a bias per channel for every pixel)
+        rows = bank_loops(inst, loops)
+        k = len(loops) - len(rows)
+        names = (fold or memlet).names
+        while k and loops[k - 1].var not in names:
+            k -= 1
+        return [*loops[:k], *rows]
     return [lp for lp in loops if lp.var in memlet.names]
+
+
+def seed_fold(node: Node) -> Memlet | None:
+    """A seeded node's output, whose loops its seed folds; None without a seed."""
+    if SEED not in node.inputs or len(node.outputs) != 1:
+        return None
+    return next(iter(node.outputs.values()))
 
 
 def bank_loops(inst: Instance, loops: list[Loop]) -> list[Loop]:
@@ -790,6 +893,7 @@ def resolve(platform: Platform, graph: Graph, insts: dict[str, Instance]) -> dic
                         (n.inputs | n.outputs)[p.name],
                         loops[n.id],
                         p.name in carried_ports(n),
+                        seed_fold(n),
                     )
                 )
                 for n in mine

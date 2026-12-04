@@ -33,9 +33,11 @@ from snax_forge.expr import ExprError, Value
 
 from .graph import SCALAR, Graph, Memlet, Node
 from .kinds import DfgError
-from .loops import DIM
+from .loops import DIM, PIECE
 from .pad import pad_value, padded_shape, tailed_split, valid_count
 from .subset import parse_dim
+
+SEED = "seed"  # a fold's seed port, brm.SEED
 
 
 class ExecutionError(DfgError):
@@ -233,23 +235,42 @@ def _check_pads(idx: list[Any], padded: tuple[int, ...], m: Memlet, what: str) -
 def _tasklet_lanes(ctx: Context, env: Mapping[str, Any]) -> Any:
     """The valid lanes over a tasklet's grid: under each tailed split map, ``W * v_t + v_s``
     below its valid count, over the chain of its dimension's pieces nested right below it (a
-    row padded to whole words is split twice); None when no enclosing map has a tail."""
+    row padded to whole words is split twice), or over its pieces that are copies, spatial maps
+    outside the innermost (the lanes), wherever they moved (the pixels' tile of a copied array);
+    None when no enclosing map has a tail."""
     mask = None
+    lanes_at = len(ctx.loops) - 1 if ctx.loops and _spatial(ctx.loops[-1]) else None
     for i, loop in enumerate(ctx.loops[:-1]):
-        inner = ctx.loops[i + 1]
-        if tailed_split(loop.node) is None or not any(n is inner.node for n in loop.node.body):
+        if tailed_split(loop.node) is None:
             continue
-        pos = len(inner.values) * env[loop.var] + env[inner.var]
-        dim, outer = loop.node.attrs.get(DIM), inner
-        for below in ctx.loops[i + 2 :]:
-            if (dim is None or inner.node.attrs.get(DIM) != dim or below.node.attrs.get(DIM) != dim
-                    or not any(n is below.node for n in outer.node.body)):  # fmt: skip
-                break
-            pos = pos * len(below.values) + env[below.var]
-            outer = below
+        dim, piece = loop.node.attrs.get(DIM), loop.node.attrs.get(PIECE, 0)
+        copies = [lp for k, lp in enumerate(ctx.loops[i + 1 :], i + 1)
+                  if dim is not None and lp.node.attrs.get(DIM) == dim and k != lanes_at
+                  and _spatial(lp) and lp.node.attrs.get(PIECE, 0) > piece]  # fmt: skip
+        inner = ctx.loops[i + 1]
+        if copies:
+            pos = env[loop.var]
+            for lp in sorted(copies, key=lambda lp: lp.node.attrs.get(PIECE, 0)):
+                pos = pos * len(lp.values) + env[lp.var]
+        elif any(n is inner.node for n in loop.node.body):
+            pos = len(inner.values) * env[loop.var] + env[inner.var]
+            outer = inner
+            for below in ctx.loops[i + 2 :]:
+                if (dim is None or inner.node.attrs.get(DIM) != dim
+                        or below.node.attrs.get(DIM) != dim
+                        or not any(n is below.node for n in outer.node.body)):  # fmt: skip
+                    break
+                pos = pos * len(below.values) + env[below.var]
+                outer = below
+        else:
+            continue
         lanes = pos < valid_count(ctx.graph, loop.node)
         mask = lanes if mask is None else mask & lanes
     return None if mask is None else np.broadcast_to(mask, ctx.shape())
+
+
+def _spatial(loop: Loop) -> bool:
+    return loop.node.attrs.get("loop.kind") == "spatial"
 
 
 @dataclass(frozen=True)
@@ -422,10 +443,11 @@ def named_rates(
     first takes the innermost loops it uses whose counts multiply to R, its rows, then folds
     the unused loops outside them; its rate counts both. A ``carried`` port may skip a
     loop outside one it uses: that loop revisits its elements. Two ports naming one rate must
-    agree. Raises ExecutionError naming the port.
+    agree. A ``seed`` may skip one too: each job reads its seed again, a bias per
+    channel for every pixel. Raises ExecutionError naming the port.
     """
     out: dict[str, int] = {}
-    for port, (m, rate) in ports.items():
+    for port, (m, rate) in sorted(ports.items(), key=lambda kv: kv[0] == SEED):  # the seed last
         if not isinstance(rate, str):
             continue
         used = m.names
@@ -443,10 +465,12 @@ def named_rates(
                     f"innermost loops it uses run {inner}: split its loop by {rows} times the "
                     "lanes and move the fold's loop outside it"
                 )
+        if port == SEED and rate in out:  # once a job: its fold's output's rate
+            continue
         while k and loops[k - 1][0] not in used:
             k -= 1
         skipped = [var for var, _ in loops[:k] if var not in used]
-        if skipped and port not in carried:
+        if skipped and port not in carried and port != SEED:
             raise ExecutionError(
                 f"{what}: port {port!r} ({m.data}{m.subset}) does not use loop {skipped[0]!r}, "
                 "which is outside a loop it uses: a named rate folds innermost loops only"
@@ -521,6 +545,7 @@ def _run_accelerated(node: Node, ctx: Context) -> None:
                             if below.node.attrs.get(DIM) == lp.node.attrs.get(DIM))
               for i, lp in enumerate(inner) if lp.var in tails}  # fmt: skip
     pads = {m.data: pad_value(ctx.graph, m.data) for m in node.inputs.values()} if tails else {}
+    pad_copies = _pad_copies(inner, copies, tails, what)
     in_what = {name: f"{what}.inputs.{name}" for name in node.inputs}
     out_what = {name: f"{what}.outputs.{name}" for name in node.outputs}
     plans = {  # the beats' shared work, once for the node
@@ -537,9 +562,13 @@ def _run_accelerated(node: Node, ctx: Context) -> None:
         env0 = dict(ctx.symbols) | {lp.var: int(v) for lp, v in zip(outer, point, strict=True)}
         for k, beat in enumerate(itertools.product(*(loop.values for loop in inner))):
             env = env0 | {lp.var: int(v) for lp, v in zip(inner, beat, strict=True)}
+            pad = any(pos(env) >= n for pos, n in pad_copies)  # a copy past a tail: all pads
             ins = {}
             for name in cfg.due(k, rate, "in"):
                 p, m = cfg.port(name), node.inputs[name]
+                if pad:
+                    ins[name] = np.full(p.lanes, pads.get(m.data, 0))
+                    continue
                 idx, ok = _beat_indices(m, env, ctx, in_what[name], plans["in", name], tails)
                 beat = np.array(ctx.data[m.data][idx])
                 beat[~ok] = pads.get(m.data, 0)  # a pad lane reads the pad
@@ -551,6 +580,8 @@ def _run_accelerated(node: Node, ctx: Context) -> None:
             if sorted(outs) != sorted(due):
                 raise ExecutionError(f"{what}: firing {k} gave {sorted(outs)}")
             for p in map(cfg.port, due):
+                if pad:  # a pad copy's outputs land in the padding: nothing to write
+                    continue
                 m = node.outputs[p.name]
                 plan = plans["out", p.name]
                 idx, ok = _beat_indices(m, env, ctx, out_what[p.name], plan, tails)
@@ -563,6 +594,36 @@ def _run_accelerated(node: Node, ctx: Context) -> None:
                     )
                 written[m.data][at] = True
                 arr[at] = beat_out[ok].astype(arr.dtype)
+
+
+def _pad_copies(inner: list[Loop], copies: list[Loop], tails: Mapping[str, int],
+                what: str) -> list[tuple[Callable[[Mapping[str, int]], int], int]]:  # fmt: skip
+    """Per tailed firing loop whose split's inner pieces are copies (the pixels' tile
+    copied over a unit), the position ``W v_t + v_s`` of a copy and the valid count: a copy at
+    or past it is a pad copy, its lanes all pads, its outputs written nowhere."""
+    out = []
+    for lp in inner:
+        if lp.var not in tails:
+            continue
+        dim, piece = lp.node.attrs.get(DIM), lp.node.attrs.get(PIECE, 0)
+        mine = sorted((c for c in copies if dim is not None and c.node.attrs.get(DIM) == dim
+                       and c.node.attrs.get(PIECE, 0) > piece),
+                      key=lambda c: c.node.attrs.get(PIECE, 0))  # fmt: skip
+        if not mine:
+            continue
+        if any(lq.node.attrs.get(DIM) == dim for lq in inner if lq is not lp):
+            raise ExecutionError(f"{what}: {lp.var}'s tail is split over copies and firing loops "
+                                 "both; not run yet")  # fmt: skip
+        sizes = [(c.var, len(c.values)) for c in mine]
+
+        def pos(env: Mapping[str, int], v: str = lp.var, sizes: list = sizes) -> int:
+            x = env[v]
+            for var, n in sizes:
+                x = x * n + env[var]
+            return x
+
+        out.append((pos, tails[lp.var]))
+    return out
 
 
 def carried_ports(node: Node) -> tuple[str, ...]:

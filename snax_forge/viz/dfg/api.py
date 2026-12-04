@@ -41,6 +41,7 @@ from snax_forge.design.streamers import (
     port_copies,
     port_loops,
     port_per_word,
+    seed_fold,
     sliced,
     stream_lanes,
 )
@@ -1346,7 +1347,8 @@ def drawing_details(g: Graph, drawn: dict[str, Any], est: Any) -> dict[str, dict
             try:
                 if n.id not in loops_of:
                     loops_of[n.id] = firing_loops(g, n)
-                mine = port_loops(instance_of(n), port, m, loops_of[n.id], port in carried_ports(n))
+                mine = port_loops(instance_of(n), port, m, loops_of[n.id], port in carried_ports(n),
+                                  seed_fold(n))  # fmt: skip
                 d["loops"] = [[lp.var, lp.count] for lp in mine]
                 d["beats"] = prod(lp.count for lp in mine)
             except (BrmError, ExprError, KeyError, ValueError):

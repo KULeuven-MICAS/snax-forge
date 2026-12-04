@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from snax_forge.design import DesignPoint
-from snax_forge.dfg.reference import kernel_inputs, kernel_spec
+from snax_forge.dfg.reference import Goldens, kernel_inputs, kernel_spec
 from snax_forge.gen import GenError
 from snax_forge.gen import data as data_mod
 from snax_forge.gen.data import arrays, literal
@@ -89,7 +89,11 @@ def test_refused_a_missing_input(tmp_path, monkeypatch):
         return {k: v for k, v in spec.make_inputs(rng, n).items() if k != "B"}
 
     monkeypatch.setattr(data_mod, "kernel_spec", lambda *_: replace(spec, make_inputs=no_b))
-    monkeypatch.setattr(data_mod, "execute", lambda g, i: {"C": np.zeros(64, np.int64)})
+
+    def goldens(s, g, seed, data):  # the reference would want B: the executor's C stands in
+        return Goldens(kernel_inputs(s, g, seed, data), {"C": np.zeros(64, np.int64)})
+
+    monkeypatch.setattr(data_mod, "reference_check", goldens)
     with pytest.raises(GenError, match=r"\[gen.inputs\] B"):
         arrays(p)
 
@@ -100,6 +104,15 @@ def test_refused_a_strided_layout(tmp_path):
     p.memory.layouts["A"]["l2"] = Layout(lay.base, lay.shape, (16,))
     with pytest.raises(GenError, match=r"\[gen.layout\] A's L2 layout"):
         arrays(p)
+
+
+def test_real_marks_the_containers_own_elements_not_a_tails_pads_or_a_pitched_gap():
+    """A 2 x 3 container in a tail's padded 2 x 4, rows pitched to 5, then zeros to 16: its
+    own six elements are real, the tail's pad, the gap and the zeros not."""
+    a = data_mod._array("x", "x", "golden", "int32_t", np.arange(1, 7).reshape(2, 3), 16, 64,
+                        (2, 4), 9, (2, 5))  # fmt: skip
+    assert a.values[:10] == (1, 2, 3, 9, 0, 4, 5, 6, 9, 0)
+    assert [i for i, r in enumerate(data_mod.real(a)) if r] == [0, 1, 2, 5, 6, 7]
 
 
 # =============================================================================

@@ -23,7 +23,10 @@ object RtlFixtures {
   /** snax-gvsoc's `forge/`, in the submodule. */
   val forge: Path = RepoPaths.root.resolve("gvsoc/snax-gvsoc/forge")
 
-  case class Port(port: String, array: String, lanes: Int, beats: Int, values: Seq[BigInt])
+  /** A port's stream: `values` in its streamer's order; an output's `pads`, the places in `values` that are no element
+    * of its container (a pad copy's write into a tail's padding), which no spec checks.
+    */
+  case class Port(port: String, array: String, lanes: Int, beats: Int, values: Seq[BigInt], pads: Set[Int] = Set.empty)
   case class Task(name: String, csrs: Seq[(String, Long)], firings: Int, counter: Long)
 
   case class Fixture(name: String, folder: Path) {
@@ -57,7 +60,8 @@ object RtlFixtures {
         p("array").str,
         p("lanes").num.toInt,
         p("beats").num.toInt,
-        p("values").arr.toSeq.map(v => BigInt(v.num.toLong))
+        p("values").arr.toSeq.map(v => BigInt(v.num.toLong)),
+        p.obj.get("pads").map(_.arr.map(_.num.toInt).toSet).getOrElse(Set.empty)
       )
     }
 

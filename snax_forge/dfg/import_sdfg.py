@@ -78,8 +78,9 @@ def _variable(depth: int, taken: set[str]) -> str:
 
 
 def _value(v: Any, rename: dict[str, str], what: str) -> Value:
-    """A sympy value or string as a canonical value, DaCe names replaced by ours."""
-    text = str(v)
+    """A sympy value or string as a canonical value, DaCe names replaced by ours; a name's
+    whole power (a stacked array's stride ``C**2``) written as a product."""
+    text = re.sub(r"\b([A-Za-z_]\w*)\*\*(\d+)\b", lambda m: " * ".join([m[1]] * int(m[2])), str(v))
     try:
         expr.check(text, what)
     except ExprError as e:

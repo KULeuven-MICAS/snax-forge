@@ -6,13 +6,14 @@ the core reads to write a CSR (a slot's container, in L2 only: axpy's ``alpha``)
 the kernel's ``make_inputs`` at the bound size (``dfg.reference.kernel_inputs``), or uniform over
 its dtype when the design point's ``data`` is ``full``; an output is
 zeroed, or ``make_inputs``' value when it gives one (an in-place update, axpy's ``y``), with its
-``<name>_golden`` from the reference executor (dfg/execute.py). Inputs and goldens are
+``<name>_golden`` from the reference executor (dfg/execute.py), which must give the kernel's
+reference (``dfg.reference.reference_check``). Inputs and goldens are
 ``const``; main.c (lower/c.py) reads the arrays by name.
 
 Refusals are ``GenError``s: a dtype that is not intN or uintN (``gen.dtype``), an L2 layout
 that is not the array's contiguous elements (``gen.layout``), a graph named after no kernel, an
-input ``make_inputs`` does not give, or a moved container that is neither an input nor an
-output (``gen.inputs``).
+input ``make_inputs`` does not give, a graph whose outputs differ from the kernel's reference,
+or a moved container that is neither an input nor an output (``gen.inputs``).
 """
 
 from __future__ import annotations
@@ -24,9 +25,8 @@ import numpy as np
 
 from snax_forge.common import c_name, generated_header
 from snax_forge.design.point import DesignPoint
-from snax_forge.dfg.execute import execute
 from snax_forge.dfg.pad import pad_value, padded_shape
-from snax_forge.dfg.reference import Goldens, KernelError, kernel_inputs, kernel_spec, on_graph
+from snax_forge.dfg.reference import Goldens, KernelError, kernel_spec, reference_check
 from snax_forge.lower.layout import l2_bytes, over
 
 from .blocks import GenError, port_dtype
@@ -90,11 +90,9 @@ def arrays(point: DesignPoint, seed: int = 0, kernel: str | None = None,
     graph = point.graph
     try:
         spec = kernel_spec(kernel or graph.name, "--kernel" if kernel else "the graph's name")
-        if goldens is None:
-            inputs = kernel_inputs(spec, graph, seed, point.data)
-            golden = execute(graph, {k: np.copy(v) for k, v in on_graph(graph, inputs).items()})
-        else:
-            inputs, golden = goldens
+        if goldens is None:  # the flow's check: a graph that differs from the kernel is refused
+            goldens = reference_check(spec, graph, seed, point.data)
+        inputs, golden = goldens
     except KernelError as e:
         raise GenError("gen.inputs", str(e)) from None
     beat = point.platform.l2.beat_bits // 8
@@ -148,6 +146,15 @@ def _array(
     flat = [int(v) for v in block.reshape(-1)]
     return Array(name, c, role, t, values.size, tuple(flat + [0] * (padded - len(flat))), align,
                  tuple(values.shape), tuple(rows), tuple(tile))  # fmt: skip
+
+
+def real(a: Array) -> list[bool]:
+    """Which of ``a.values`` are its container's own elements, not a tail's pads, a pitched
+    row's gap or the zeros to whole beats."""
+    ones = np.ones(a.shape, dtype=np.uint8)
+    mask = _array(a.name, a.container, a.role, a.ctype, ones, len(a.values), a.align, None, 0,
+                  a.padded, a.tile)  # fmt: skip
+    return [bool(v) for v in mask.values]
 
 
 def literal(v: int, t: str) -> str:

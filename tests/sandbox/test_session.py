@@ -17,7 +17,7 @@ from snax_forge.sandbox import Recipe, SandboxError, apply_recipe, session
 from snax_forge.sandbox.session import Roots, Session
 from tests.helpers import REPO, imported, recipe_path
 
-from .helpers import RECIPES, recipe_graphs
+from .helpers import STEPPED, recipe_graphs
 
 pytestmark = pytest.mark.slow
 
@@ -230,7 +230,7 @@ def test_the_diff_of_a_split_and_of_a_link(roots):
 SESSION_CHECKED = ("vecadd_v1", "vecadd_v1_4")  # the recipes the sweep also opens as a session
 
 
-@pytest.mark.parametrize("name", RECIPES)
+@pytest.mark.parametrize("name", STEPPED)
 def test_the_estimate_of_every_step_of_every_recipe(name, roots):
     """Every step's estimate on the editor's platform and technology, from recipe_graphs'
     graphs: a session replays the same steps (apply_recipe's) and would build them again. On

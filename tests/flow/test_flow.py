@@ -153,7 +153,7 @@ def test_the_executor_and_the_task_list_run_once(tmp_path, monkeypatch):
     the generator: each is made once per flow."""
     from snax_forge.dfg import reference
     from snax_forge.flow import run as flow_run
-    from snax_forge.gen import data, gvsoc
+    from snax_forge.gen import gvsoc
 
     stub(monkeypatch, tmp_path)
     calls = {"execute": 0, "task_list": 0}
@@ -167,8 +167,7 @@ def test_the_executor_and_the_task_list_run_once(tmp_path, monkeypatch):
 
         monkeypatch.setattr(mod, name, wrapper)
 
-    for mod in (reference, data):
-        counted(mod, "execute")
+    counted(reference, "execute")  # data.h takes the flow's goldens, not a run of its own
     for mod in (flow_run, gvsoc):
         counted(mod, "task_list")
     assert flow(tmp_path).passed
