@@ -25,6 +25,9 @@ package snax.forge.ctrl
   * which that unit needs one of and pops on each firing; the fork is blocked, as a split one, while the ring is full
   * and its consumer does not pop (snax-gvsoc's `snax/snax_group_rule.py`). A bank's held outer inputs are not modelled.
   *
+  * A unit without a bank that holds (`UnitDesc.holdBeats`; its HOLD_BEATS H the start's): its held outer inputs' valid
+  * is `holds(k)` in `step`, needed only where its firings mod H = 0, and taken (`UnitStep.take`) there.
+  *
   * A halo (`halos`) on unit k counts its loads up to N + H, N the unit's firings: load i fires the unit when i >= H and
   * pops the source (its outer input, whose valid is `haloIn`, or its in-edge) when i < N. A fill load (i < H) needs the
   * source's beat (none once i >= N) and no room; a firing load is the unit's firing, which needs the source only while
@@ -99,7 +102,11 @@ class GroupModel(
   /** Whether link i feeds a halo's first tap; halo x's unit's N, its source's beats. */
   private def haloEdge(i: Int): Boolean = halos.exists(h => h.input.isEmpty && ins(h.to) == Seq(i))
   private def nOf(x:      Int): Long    = counts(halos(x).to)
-  private var rows    = units.map(_.rows.toLong)
+  private var rows = units.map(_.rows.toLong)
+  private var hold = units.map(_ => 1L)
+
+  /** Unit k's firings a held beat is kept: its bank's ROWS, else its HOLD_BEATS, else 1. */
+  private def period(k: Int): Long = if (units(k).rows > 1) rows(k) else if (units(k).holdBeats) hold(k) else 1L
   private var started = false
   private var startAt = 0L
   private var endAt   = -1L
@@ -129,12 +136,13 @@ class GroupModel(
 
   def start(jobs: Seq[Long], t: Seq[Long]): String = start(jobs, t, units.map(_.rows.toLong))
 
-  /** A start with each bank's ROWS (1 for a unit without a bank). */
-  def start(jobs: Seq[Long], t: Seq[Long], bankRows: Seq[Long]): String =
+  /** A start with each bank's ROWS (1 for a unit without a bank) and each HOLD_BEATS (1 for a unit without one). */
+  def start(jobs: Seq[Long], t: Seq[Long], bankRows: Seq[Long], holdBeats: Seq[Long] = Nil): String =
     if (!idle) "refused"
     else if (jobs.contains(0L) || t.contains(0L)) "ignored"
     else {
       started                  = true; startAt = cycle; endAt = -1; beats = t; rows = bankRows
+      hold                     = if (holdBeats.isEmpty) units.map(_ => 1L) else holdBeats
       counts                   = firings(jobs, t)
       u.foreach { x => x.firings = 0; x.lane = 0 }
       hl.indices.foreach(hl(_) = 0)
@@ -166,7 +174,7 @@ class GroupModel(
     def left(x:    Int) = hl(x) < nOf(x)
     for (k <- order) {
       val c            = units(k); val us = u(k)
-      val taking       = us.firings                                                   % rows(k) == 0
+      val taking       = us.firings                                                   % period(k) == 0
       val halo         = halos.indexWhere(_.to == k)
       def beat(i: Int) =
         if (links(i).depth == 0) offer(links(i).from) else l(i).occupancy > 0 || (links(i).hold && !taking)
@@ -215,7 +223,10 @@ class GroupModel(
         isBusy = isBusy || s.fire || s.read || inGap
         waits  = waits || (wants(k) && !outer(k))
       }
-      st(k) = s.copy(seed = s.fire && first && c.seeded, take = s.fire && holding(k) && us.firings % rows(k) == 0)
+      st(k) = s.copy(
+        seed = s.fire && first && c.seeded,
+        take = s.fire && (holding(k) || c.holdBeats) && us.firings % period(k) == 0
+      )
     }
     (st, isBusy, waits, fills)
   }
@@ -224,13 +235,24 @@ class GroupModel(
     step(inputs, rooms, seeds, Seq.fill(halos.size)(true))
 
   /** A step with each halo's source valid (`haloIn`; any value for a link's), not in `inputs`. */
-  def step(inputs: Seq[Boolean], rooms: Seq[Boolean], seeds: Seq[Boolean], haloIn: Seq[Boolean]): Option[Step] = {
+  def step(inputs: Seq[Boolean], rooms: Seq[Boolean], seeds: Seq[Boolean], haloIn: Seq[Boolean]): Option[Step] =
+    step(inputs, rooms, seeds, haloIn, Nil)
+
+  /** A step with each holding unit's held outer inputs' valid (`holds`, true where missing), not in `inputs`. */
+  def step(
+    inputs: Seq[Boolean],
+    rooms:  Seq[Boolean],
+    seeds:  Seq[Boolean],
+    haloIn: Seq[Boolean],
+    holds:  Seq[Boolean]
+  ): Option[Step] = {
     if (!busy) { cycle += 1; return None }
     val outer                      = units.indices.map { k =>
       val x      = halos.indexWhere(h => h.to == k && h.input.nonEmpty)
       val source = x < 0 || haloIn(x) || hl(x) >= nOf(x) // a halo's source only while it has beats left
-      inputs(k)                        && source   &&
-      (!units(k).seeded || u(k).firings % beats(k) >= rows(k) || seeds.lift(k).getOrElse(true))
+      inputs(k)                           && source   &&
+      (!units(k).seeded || u(k).firings    % beats(k) >= rows(k) || seeds.lift(k).getOrElse(true)) &&
+      (!units(k).holdBeats || u(k).firings % period(k) != 0 || holds.lift(k).getOrElse(true))
     }
     // NB (D189): a forked input's units fire together; one that would fire waits while another cannot, and a fork with
     // a buffered branch while its ring is full and its consumer does not pop

@@ -13,20 +13,26 @@ object SnaxGroupCases {
   val Env = "SNAX_GVSOC_GROUP_CASES"
 
   /** A unit line; `seed`, its last outer input a fold's seed, one beat per job (`seed 1`); `rows`, a bank's rows (`rows
-    * R`, 1 without); `hold`, its outer inputs read once every `rows` firings and kept (`hold J`).
+    * R`, 1 without); `holdBeats`, a unit without a bank that holds, its H (`hold_beats H`); `hold`, its outer inputs
+    * read once every `rows` (or H) firings and kept (`hold J`).
     */
   case class UnitLine(
-    name:     String,
-    datapath: String,
-    latency:  Int,
-    ii:       Int,
-    span:     Int,
-    t:        Int,
-    inputs:   Int,
-    seed:     Boolean  = false,
-    rows:     Int      = 1,
-    hold:     Seq[Int] = Nil
-  )
+    name:      String,
+    datapath:  String,
+    latency:   Int,
+    ii:        Int,
+    span:      Int,
+    t:         Int,
+    inputs:    Int,
+    seed:      Boolean     = false,
+    rows:      Int         = 1,
+    hold:      Seq[Int]    = Nil,
+    holdBeats: Option[Int] = None
+  ) {
+
+    /** The firings a held beat is kept: its bank's rows, or its H. */
+    def period: Int = holdBeats.getOrElse(rows)
+  }
 
   /** A cycle line: the outer inputs' valids (unit by unit; a sliced input's its reader's; a forked input's once, at its
     * first unit's place), each output's ready (`readies`, `ready` the first's); per unit fire and give; per buffer its
@@ -128,20 +134,24 @@ object SnaxGroupCases {
     def columns: Int = place.flatten.distinct.size
   }
 
-  /** A unit line's options after its inputs, `[seed 0|1] [rows R] [hold J]...`, or None. */
-  private case class Options(seed: Boolean = false, rows: Int = 1, hold: Seq[Int] = Nil)
+  /** A unit line's options after its inputs, `[seed 0|1] [rows R] [hold_beats H] [hold J]...`, or None. */
+  private case class Options(seed: Boolean = false, rows: Int = 1, hold: Seq[Int] = Nil, beats: Option[Int] = None)
   private def options(rest: List[String]): Option[Options] = {
-    val (seed, more)  = rest match {
+    val (seed, more)   = rest match {
       case "seed" :: x :: m if x == "0" || x == "1" => (x == "1", m)
       case m                                        => (false, m)
     }
-    val (rows, holds) = more match {
+    val (rows, rest2)  = more match {
       case "rows" :: r :: m if r.forall(_.isDigit) => (r.toInt, m)
       case m                                       => (1, m)
     }
-    val pairs         = holds.grouped(2).toList
+    val (beats, holds) = rest2 match {
+      case "hold_beats" :: h :: m if h.forall(_.isDigit) => (Some(h.toInt), m)
+      case m                                             => (None, m)
+    }
+    val pairs          = holds.grouped(2).toList
     Option.when(pairs.forall(p => p.size == 2 && p.head == "hold" && p(1).forall(_.isDigit)))(
-      Options(seed, rows, pairs.map(_(1).toInt))
+      Options(seed, rows, pairs.map(_(1).toInt), beats)
     )
   }
 
@@ -187,7 +197,7 @@ object SnaxGroupCases {
       case "unit" :: n :: d :: "latency" :: l :: "ii" :: ii :: "span" :: s :: "t" :: t :: "inputs" :: i :: rest
           if options(rest).nonEmpty =>
         val o = options(rest).get
-        units :+= UnitLine(n, d, l.toInt, ii.toInt, s.toInt, t.toInt, i.toInt, o.seed, o.rows, o.hold)
+        units :+= UnitLine(n, d, l.toInt, ii.toInt, s.toInt, t.toInt, i.toInt, o.seed, o.rows, o.hold, o.beats)
       case "link" :: f :: t :: "depth" :: d :: Nil              => links :+= LinkLine(f, t, d.toInt)
       case "link" :: f :: t :: "depth" :: d :: "hold" :: Nil    => links :+= LinkLine(f, t, d.toInt, hold = true)
       case "forkbuf" :: f :: t :: "depth" :: d :: Nil           => forkBufs :+= ForkBufLine(f.toInt, t, d.toInt)

@@ -50,34 +50,35 @@ class PackedGroupCtrl(desc: GroupDesc, dOut: Int, dIn: Seq[(Int, Int)] = Seq.emp
   pk.word             := packer.io.out.bits.asUInt
 }
 
-/** `GroupCtrl` alone (no datapath, as UnitCasesSpec drives shapes it has none for) through snax-gvsoc's 90 group cases
+/** `GroupCtrl` alone (no datapath, as UnitCasesSpec drives shapes it has none for) through snax-gvsoc's 97 group cases
   * (`SnaxGroupCases`: dot 2-6 at T 2 and 4, J 1 and 2, dot 5 and 6 at W 1, backpressure, an input gap, JOBS 0, the
   * fold's seed: two folds unseeded, the first or both seeded, a late seed on one fold, on a SerialAccumulate and on a
   * Mac; the output packer, `pack_*`; the input slicer, `slice_*`, among them a seeded Mac's broadcast input sliced 8
   * from a word (wires after the slicer, which the rule does not see); and bicg's one pass, `fork_*`, two chains on a
   * forked input, a JOBS and a ready per chain's output; the bank, `bank_*`, a Mac's rows with its r held, ROWS on its
-  * wire the case's rows, alone and in bicg's two strips; atax's one group, `atax_*`, its t over a held link into the
-  * bank and A forked through a fork buffer (also into a chain of its own, which the buffer joins), the buffer's
-  * occupancy after the links'; gesummv's one group, `join_*`, both dot rows into the axpby over wires or buffers (a
-  * join), with x, B or the writer late and with x read twice; the halo, `halo_*`, the row blur's taps from its reader
-  * (H 1 and 2, a gap, a slicer, backpressure) or from gray's link (a wire, a buffer), each halo's load and zero
-  * compared, a halo's source ready its pop; their data is checked by `tb.cpp`, and dot5_w1_j2's through the wrapper by
-  * ShellEndToEndSpec), cycle for cycle: per cycle the outer valids (a forked input's on each of its units' handshakes,
-  * as the wrapper wires it) and each output's ready poked; each input's ready (its unit's firing, the per-unit join of
-  * CONTRACTS, "Accelerator RTL spec"; a seed's that firing on its job's first beat, the unit's firings counted mod its
-  * T), each unit's fire and give, each buffer's occupancy after the cycle and busy compared; at the run's end its line
-  * from `cls` per busy cycle and the head's firings. Each case runs twice (the rule does not tell the two apart, the
-  * control unit's counters do): with every unit's T fixed (`params.T`), JOBS on its wire; and with every unit of T != 1
-  * open, its T a JOB_BEATS read live from its wire, so dot 2's and dot 3's mul counts against or borrows from a sum
-  * whose T is the csr's. A `pack_*` case (`dout`) runs through `PackedGroupCtrl`: the case's ready is the writer's, the
-  * owner's n-th push in a run is -(n + 1) at the lane's width, and per busy cycle `sent` is the packer's word going
-  * out; at the end the words sent are the case's `words`. A `slice_*` case (`din`) runs through it too, its sliced
-  * inputs through slicers: their valids are the readers', and their ready, the word taken, is compared with the case's
-  * `took`. A copy case (`copy_*`: the inner array's dot at 2 × 2 copies, three levels of an add, the outer array's bank
-  * with its broadcast held and sliced per channel, a buffer per copy) runs through `CopiedGroup`, the control unit
-  * beside the real `<tag>_datapath` (`copiedSpec`, each unit a `Copies` module): each outer input its case's beats (a
-  * sliced one's reader words, a slicer a channel), each sink's push compared with its copies' results, beat by beat.
-  * Without `SNAX_GVSOC_GROUP_CASES` the spec cancels.
+  * wire the case's rows, alone and in bicg's two strips; a unit holding without a bank, `hold_beats_*`, its b held for
+  * H firings (HOLD_BEATS on its wire, the case's H), at L 0 and 4; atax's one group, `atax_*`, its t over a held link
+  * into the bank and A forked through a fork buffer (also into a chain of its own, which the buffer joins), the
+  * buffer's occupancy after the links'; gesummv's one group, `join_*`, both dot rows into the axpby over wires or
+  * buffers (a join), with x, B or the writer late and with x read twice; the halo, `halo_*`, the row blur's taps from
+  * its reader (H 1 and 2, a gap, a slicer, backpressure) or from gray's link (a wire, a buffer), each halo's load and
+  * zero compared, a halo's source ready its pop; their data is checked by `tb.cpp`, and dot5_w1_j2's through the
+  * wrapper by ShellEndToEndSpec), cycle for cycle: per cycle the outer valids (a forked input's on each of its units'
+  * handshakes, as the wrapper wires it) and each output's ready poked; each input's ready (its unit's firing, the
+  * per-unit join of CONTRACTS, "Accelerator RTL spec"; a seed's that firing on its job's first beat, the unit's firings
+  * counted mod its T), each unit's fire and give, each buffer's occupancy after the cycle and busy compared; at the
+  * run's end its line from `cls` per busy cycle and the head's firings. Each case runs twice (the rule does not tell
+  * the two apart, the control unit's counters do): with every unit's T fixed (`params.T`), JOBS on its wire; and with
+  * every unit of T != 1 open, its T a JOB_BEATS read live from its wire, so dot 2's and dot 3's mul counts against or
+  * borrows from a sum whose T is the csr's. A `pack_*` case (`dout`) runs through `PackedGroupCtrl`: the case's ready
+  * is the writer's, the owner's n-th push in a run is -(n + 1) at the lane's width, and per busy cycle `sent` is the
+  * packer's word going out; at the end the words sent are the case's `words`. A `slice_*` case (`din`) runs through it
+  * too, its sliced inputs through slicers: their valids are the readers', and their ready, the word taken, is compared
+  * with the case's `took`. A copy case (`copy_*`: the inner array's dot at 2 × 2 copies, three levels of an add, the
+  * outer array's bank with its broadcast held and sliced per channel, a buffer per copy) runs through `CopiedGroup`,
+  * the control unit beside the real `<tag>_datapath` (`copiedSpec`, each unit a `Copies` module): each outer input its
+  * case's beats (a sliced one's reader words, a slicer a channel), each sink's push compared with its copies' results,
+  * beat by beat. Without `SNAX_GVSOC_GROUP_CASES` the spec cancels.
   */
 class GroupCasesSpec extends AnyFlatSpec with ForgeTester {
   import GroupCasesSpec._
@@ -185,6 +186,7 @@ class GroupCasesSpec extends AnyFlatSpec with ForgeTester {
       } p.poke(j.U)
       io.settings.beats.zip(beats).foreach { case (p, t) => p.poke(t.U) }
       for (rows <- io.settings.rows) d.banks.zip(rows).foreach { case (k, p) => p.poke(d.units(k).rows.U) }
+      for (hold <- io.settings.hold) d.holders.zip(hold).foreach { case (k, p) => p.poke(c.units(k).period.U) }
       if (offer) {
         val got = if (!high(io.start.ready)) "refused" else if (c.jobsAll.contains(0)) "ignored" else "taken"
         assert(got == c.start._2, s"$clue: start $got")
@@ -215,9 +217,9 @@ class GroupCasesSpec extends AnyFlatSpec with ForgeTester {
               // row's first
               val halo = c.halos.indexWhere(h => h.unit == u.name && h.input.contains(j))
               val want =
-                if (halo      >= 0) cyc.loads(halo) && loads(halo) < haloN(halo)
+                if (halo >= 0) cyc.loads(halo) && loads(halo) < haloN(halo)
                 else
-                  cyc.fire(k) && (!seed || fired(k)  % u.t < u.rows) && (!u.hold.contains(j) || fired(k) % u.rows == 0)
+                  cyc.fire(k) && (!seed || fired(k) % u.t < u.rows) && (!u.hold.contains(j) || fired(k) % u.period == 0)
               assert(high(io.in(at).ready) == want, s"$clue: input $at's ready, ${u.name}'s firing")
             case s  => // a sliced input: its reader's word taken
               val took = high(io.in(at).ready) && cyc.valids(place(at))
@@ -257,7 +259,7 @@ class GroupCasesSpec extends AnyFlatSpec with ForgeTester {
       it should "give every group case's cycles and runs" in
         cancel(s"${SnaxGroupCases.Env} is not set (snax-gvsoc's tests/snax/group/cases)")
     case Some(all) =>
-      it should "find the 90 group cases" in assert(all.size == 90, s"${all.size} cases")
+      it should "find the 97 group cases" in assert(all.size == 97, s"${all.size} cases")
       for (c <- all) {
         it should s"give ${c.name}'s cycles and runs" in run(c, open = false)
         it should s"give ${c.name}'s cycles and runs with its T from JOB_BEATS" in run(c, open = true)
@@ -282,7 +284,19 @@ object GroupCasesSpec {
       c.units.map { u =>
         val fed = bufs(u.name) + c.links.count(_.to == u.name)
         val t   = if (open && u.t != 1) None else Some(u.t)
-        UnitDesc(u.name, u.latency, u.ii, u.span, u.inputs, t, u.inputs until u.inputs + fed, u.seed, u.rows, u.hold)
+        UnitDesc(
+          u.name,
+          u.latency,
+          u.ii,
+          u.span,
+          u.inputs,
+          t,
+          u.inputs until u.inputs + fed,
+          u.seed,
+          u.rows,
+          u.hold,
+          holdBeats = u.holdBeats.nonEmpty
+        )
       },
       c.links.zipWithIndex.map { case (l, i) =>
         val to = c.units(at(l.to)).inputs + bufs(l.to) + c.links.take(i).count(_.to == l.to)
