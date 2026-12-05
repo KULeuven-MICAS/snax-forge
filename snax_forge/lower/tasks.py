@@ -369,15 +369,17 @@ def _check_size(v: Mapping[str, Any], point: DesignPoint) -> None:
 
 def _check_unit(where: str, v: Mapping[str, Any], inst: Any, point: DesignPoint) -> None:
     """A unit's accelerator values: its registers (``n``, the named rates), a carried unit's
-    ``carry`` and each slot it
-    reads from a container (``Instance.read``) as ``{"from": <container>}``, a kernel's scalar
+    ``carry``, a holding unit's ``hold`` (its H) and each slot it reads from a container (``Instance.read``) as ``{"from": <container>}``, a kernel's scalar
     argument (shape [1]) that lives in a memory (the core's), or as ``{"value": <int>}``, the
     task's literal."""
     from snax_forge.dfg.graph import SCALAR
 
     names = [*inst.brm.registers, *inst.read]
-    if set(v) - {"carry"} != set(names):  # a carried unit's jobs before it revisits
+    if set(v) - {"carry", "hold"} != set(names):  # a carried unit's jobs, a held input's H
         raise ValueError(f"{where}: parameters {sorted(v)}, registers {names}")
+    if "hold" in v and (type(v["hold"]) is not int or v["hold"] < 2):
+        raise ValueError(f"{where}: hold {v['hold']!r}; the firings a held input keeps its "
+                         "beat, at least 2")  # fmt: skip
     if "carry" in v and (type(v["carry"]) is not int or v["carry"] < 1):
         raise ValueError(f"{where}: carry {v['carry']!r}; a carried unit's jobs before its first "
                          "revisit, at least 1")  # fmt: skip

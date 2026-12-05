@@ -355,7 +355,8 @@ def counter(unit: Unit, n: int) -> tuple[int, str]:
     )
 
 
-def rule_graph(group: Group, forked: list[list[str]] = ()) -> tuple[
+def rule_graph(group: Group, forked: list[list[str]] = (),
+               holds: Mapping[str, int] | None = None) -> tuple[
         list[dict[str, Any]], list[dict[str, Any]], str | list[str], list[list[tuple[str, int]]],
         list[dict[str, Any]], list[dict[str, Any]]]:  # fmt: skip
     """``group`` as snax_group_rule's GroupRule takes it: per unit its name, L, II, span and
@@ -366,7 +367,9 @@ def rule_graph(group: Group, forked: list[list[str]] = ()) -> tuple[
     (``forked``, the accelerator's) as ``(unit, outer input)``, and their buffered branches as
     ``{fork, to, to_input, depth}``; the halos as ``{to, input, held}``, the place of the first
     tap among its unit's outer inputs (or ``"link"`` when a link feeds it) and H, its later taps
-    no outer inputs. A banked unit adds its ``rows`` and its held inputs' places, ``hold``."""
+    no outer inputs. A banked unit adds its ``rows`` and its held inputs' places, ``hold``; a
+    unit without a bank with held inputs its H from ``holds`` (by unit, the task's HOLD_BEATS),
+    ``hold_beats``, and their places."""
     buffered = {k.to: k.depth for k in group.fork_links}
     taps = {x for h in group.halos for x in h.taps[1:]}  # windows of the first tap's beats
     fed = {link.to for link in group.links} | set(buffered) | taps
@@ -378,7 +381,8 @@ def rule_graph(group: Group, forked: list[list[str]] = ()) -> tuple[
     units = [{"name": u.name, "L": u.latency, "ii": u.ii, "span": u.span,
               "inputs": sum(f"{u.name}.{p}" not in fed for p in ins(u)),
               "d_in": [u.ports[p].d_in for p in ins(u) if f"{u.name}.{p}" not in fed]}
-             | rule_bank(u, [p for p in ins(u) if f"{u.name}.{p}" not in fed])
+             | rule_bank(u, [p for p in ins(u) if f"{u.name}.{p}" not in fed],
+                         (holds or {}).get(u.name, 1))
              for u in group.units]  # fmt: skip
     by_name = {u.name: u for u in group.units}
     links = []
@@ -414,23 +418,28 @@ def rule_graph(group: Group, forked: list[list[str]] = ()) -> tuple[
     return units, links, owner, rule_forks, branches, halos
 
 
-def rule_bank(u: Unit, outer: list[str]) -> dict[str, Any]:
-    """A banked unit's ``rows`` and ``hold`` (its held inputs' places among ``outer``) as the
-    group rule takes them; nothing without a bank."""
+def rule_bank(u: Unit, outer: list[str], hold: int = 1) -> dict[str, Any]:
+    """A unit's ``rows`` (a bank's), ``hold_beats`` (``hold``, a unit's H without a bank)
+    and ``hold`` (its held inputs' places among ``outer``) as the group rule takes them;
+    nothing for a unit that holds nothing."""
     rows = u.params.get("rows", 1)
     held = [i for i, p in enumerate(outer) if u.ports[p].hold]
-    return ({"rows": rows} if rows > 1 else {}) | ({"hold": held} if held else {})
+    return (({"rows": rows} if rows > 1 else {})
+            | ({"hold_beats": hold} if held and rows == 1 else {})
+            | ({"hold": held} if held else {}))  # fmt: skip
 
 
 def group_counter(group: Group, jobs: int | list[int], beats: Mapping[str, int],
-                  forked: list[list[str]] = ()) -> tuple[int, str]:  # fmt: skip
+                  forked: list[list[str]] = (),
+                  holds: Mapping[str, int] | None = None) -> tuple[int, str]:  # fmt: skip
     """The counter of a linked group's task with an always-ready streamer, from the group rule
     (snax-gvsoc's snax_group_rule.py, estimate/cycles.py's ``group_cycles``) stepped with every
     input
     valid and the output ready, and the working: JOBS ``jobs``, each unit's T its JOB_BEATS
     (``beats``, by unit) or its fixed T (``params.T``, else 1). BUSY_COUNTER counts the busy cycles,
-    E - s: the rule starts the run in cycle 0. A run that does not end is ``gen.counter``."""
-    units, links, owner, forks, branches, halos = rule_graph(group, forked)
+    E - s: the rule starts the run in cycle 0. A run that does not end is ``gen.counter``.
+    ``holds``, each holding unit's HOLD_BEATS."""
+    units, links, owner, forks, branches, halos = rule_graph(group, forked, holds)
     ts = [beats.get(u.name, u.params.get("T", 1)) for u in group.units]
     if 0 in (jobs if isinstance(jobs, list) else [jobs]) or 0 in ts:
         return (
@@ -516,6 +525,8 @@ def vectors(design_point: str | Path, root: str | Path | None = None) -> dict:
             held = next(u for u in group.units if u.name == name).ports[port].hold
             per_row = p.direction == "out" or p.name == SEED
             beats = beats * rows if per_row else beats // rows if held else beats
+        elif "hold" in values and next(u for u in group.units if u.name == name).ports[port].hold:
+            beats //= values["hold"]  # NB (D225): a held input, a pop every H firings
         unit = next(u for u in group.units if u.name == name)
         index = stream_index(point, streams, name, p.name, c)
         pads = pad_places(real(data[array]), index) if p.direction == "out" else []
@@ -543,9 +554,10 @@ def vectors(design_point: str | Path, root: str | Path | None = None) -> dict:
                  else f"{u.upper()}_{k}"): v for u, k, v in writes}  # fmt: skip
         n = task.values[group.units[0].name]["n"]
         beats = {u: v for u, k, v in writes if k == "JOB_BEATS"}
+        holds = {u: v for u, k, v in writes if k == "HOLD_BEATS"}
         jobs = [v for _, k, v in writes if k.startswith("JOBS")]
         value, working = group_counter(group, jobs[0] if len(jobs) == 1 else jobs, beats,
-                                       acc.forks)  # fmt: skip
+                                       acc.forks, holds)  # fmt: skip
     else:
         csrs = job_values(found[task.component], task.values)
         n = task.values["n"]

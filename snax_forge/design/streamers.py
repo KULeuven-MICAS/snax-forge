@@ -6,7 +6,9 @@ shell) and "Memory plan and design point" (the design point's ``streamers``) def
 port on a link has none, an outer port narrower than a word is packed (an output, ``packed``)
 or sliced (an input, ``sliced``), one rule (``per_word``); ``stream_lanes`` gives the
 lanes a streamer moves, one for a broadcast input (``is_broadcast``); a banked unit's
-input that skips the bank's rows is read once a row and held (``is_held``).
+input that skips the bank's rows, or a broadcast of a unit without a bank that skips its
+innermost firing loops, is read once every H firings and held (``is_held``, ``hold_loops``,
+``hold_beats``).
 ``instances``, ``groups`` and ``accelerators`` read the instances off the graph and put them
 into groups and accelerators; ``links``, ``linked_ports``, ``unplaced`` and ``slot_containers``
 read the links, the containers with no L1 space and those read only through a slot connector;
@@ -775,9 +777,8 @@ def port_loops(inst: Instance, port: str, memlet: Memlet, loops: list[Loop],
     memlet uses, and a seed's or a ``carried`` port's the loops that revisit it too. A seed
     folds the loops its fold's output ``fold`` (``seed_fold``) folds, its own memlet's when
     None."""
-    if is_held(inst, port, memlet, loops):
-        rows = bank_loops(inst, loops)
-        return [lp for lp in loops if lp not in rows]
+    if held := hold_loops(inst, port, memlet, loops):
+        return [lp for lp in loops if lp not in held]
     if inst.brm.port(port).rate == 1:
         return loops
     if carried:  # a carried seed or output: every loop but the folded ones, innermost
@@ -815,12 +816,54 @@ def bank_loops(inst: Instance, loops: list[Loop]) -> list[Loop]:
 
 
 def is_held(inst: Instance, port: str, memlet: Memlet, loops: list[Loop]) -> bool:
-    """Whether ``port`` is held: an input at rate 1, not the seed, of a banked unit whose
-    memlet uses none of the bank's row loops, so it is read once a row and kept."""
+    """Whether ``port`` is held, read once every H firings and kept (``hold_loops``)."""
+    return bool(hold_loops(inst, port, memlet, loops))
+
+
+def hold_loops(inst: Instance, port: str, memlet: Memlet, loops: list[Loop]) -> list[Loop]:
+    """The firing loops a held input skips, innermost; none for one that is not held. An input
+    at rate 1, not the seed, is held when its memlet uses none of a bank's row loops, or,
+    of a unit without a bank whose ports all move at rate 1, when it is a broadcast (
+    one element for every lane) whose memlet uses none of the innermost firing loops, their counts
+    multiplying past 1."""
     p = inst.brm.port(port)
-    rows = bank_loops(inst, loops)
-    return (p.direction == "in" and p.rate == 1 and port != SEED and bool(rows)
-            and not {lp.var for lp in rows} & memlet.names)  # fmt: skip
+    if p.direction != "in" or p.rate != 1 or port == SEED:
+        return []
+    if inst.params.get("rows", 1) > 1:
+        rows = bank_loops(inst, loops)
+        return rows if rows and not {lp.var for lp in rows} & memlet.names else []
+    if any(q.rate != 1 for q in inst.ports) or not _broadcast_memlet(inst, port, memlet):
+        return []
+    k = len(loops)
+    while k and loops[k - 1].var not in memlet.names:
+        k -= 1
+    return loops[k:] if prod(lp.count for lp in loops[k:]) > 1 else []
+
+
+def _broadcast_memlet(inst: Instance, port: str, memlet: Memlet) -> bool:
+    """Whether ``port``'s memlet reads one element for its lanes: a port of more than one lane
+    whose ranges each take one element (``stream_lanes``' one)."""
+    if inst.lanes(port) == 1:
+        return False
+    try:  # a range of one element cancels its loop variables and needs no symbol
+        return prod(memlet_spatial_bounds(memlet, {}, f"port {port}")) == 1
+    except (expr.ExprError, ValueError):
+        return False
+
+
+def hold_beats(inst: Instance, memlets: dict[str, Memlet], loops: list[Loop]) -> int:
+    """H of a unit without a bank: the firings each of its held inputs keeps a beat,
+    the product of the counts of the loops they skip; 1 without one or with a bank (its rows). Raises ValueError when two held inputs skip loops of different counts."""
+    if inst.params.get("rows", 1) > 1:
+        return 1
+    held = {p.name: prod(lp.count for lp in hold_loops(inst, p.name, memlets[p.name], loops))
+            for p in inst.ports
+            if p.name in memlets and is_held(inst, p.name, memlets[p.name], loops)}  # fmt: skip
+    if len(set(held.values())) > 1:
+        each = ", ".join(f"{p} every {h}" for p, h in held.items())
+        raise ValueError(f"its held inputs would take a beat at different rates ({each} "
+                         "firings); a unit holds them all for one H")  # fmt: skip
+    return next(iter(held.values()), 1)
 
 
 def memlet_spatial_bounds(m: Memlet, symbols: dict[str, int], what: str) -> list[int]:

@@ -7,7 +7,7 @@
 per unit its T when fixed at design time, None when a JOB_BEATS CSR sets it. A count of T is
 ⌈log₂ T⌉ bits for a fixed T, ``job_width`` for one from a JOB_BEATS. Per group ``busy`` and
 ``done``; per unit its job-beats counters, ``jobs_counter`` (none when the unit borrows),
-``row`` (a bank's), ``gap`` (at II > 1), ``v`` (max(L, 1) bits, dropped at L 0) and ``lane`` (at span > 1); per link
+``row`` (a bank's), ``hold_count`` (a holding unit's without a bank, ``job_width``), ``gap`` (at II > 1), ``v`` (max(L, 1) bits, dropped at L 0) and ``lane`` (at span > 1); per link
 ``occupancy`` and two slots (dropped for a wire and a depth-1 buffer), and per fork link the
 same, ``<fork's first unit>_<to>_fork_*``; per halo its unit's ``halo_fill`` (⌈log₂(H + 1)⌉) and
 its source's count in the unit's own digits, ``halo_*`` (a unit feeding a halo over a wire does
@@ -81,6 +81,8 @@ def ctrl_registers(units: Sequence[Mapping[str, Any]], links: Sequence[Mapping[s
             regs.append((f"{k}_job_beats_counter", count(t)))
         if u.get("rows", 1) > 1:  # a bank's row, the beat mod ROWS
             regs.append((f"{k}_row", _log2_ceil(u["rows"])))
+        if u.get("hold_beats"):  # NB (D225): its firings mod HOLD_BEATS, a counter of its own
+            regs.append((f"{k}_hold_count", job_width))
         if not borrows:
             regs += [(f"{k}_{j}_job_beats_counter", count(fixed[j])) for j in after(k)
                      if fixed[j] != 1]  # fmt: skip
@@ -137,6 +139,8 @@ def accelerator_registers(accelerator: Mapping[str, Any]) -> dict[str, list[tupl
         for g in acc["groups"]:
             units = [{"name": u["name"], "L": u["timing"]["latency"], "ii": u["timing"]["ii"],
                       "span": u["timing"]["span"], "rows": u["params"].get("rows", 1)}
+                     | ({"hold_beats": True} if any(c["name"] == "HOLD_BEATS" for c in u["csrs"])
+                        else {})
                      for u in g["units"]]  # fmt: skip
             links = [{"from": e["from"].split(".")[0], "to": e["to"].split(".")[0],
                       "depth": e["depth"]} for e in g["links"]]  # fmt: skip

@@ -41,6 +41,7 @@ from snax_forge.design.streamers import (
     firing_loops,
     group_runs,
     halo_of,
+    hold_beats,
     instances,
     no_streamer,
     port_loops,
@@ -398,7 +399,11 @@ def unit_firings(g: Graph, node: Node, inst: Instance) -> tuple[dict[str, Any], 
     out = {"n": prod(lp.count for lp in loops)} | rates
     if node.attrs.get("carry"):  # the jobs before the first revisit
         out["carry"] = carry_jobs(node, inst, loops, out, what)
-    return out, loops
+    try:  # NB (D225): a unit without a bank keeps its held inputs H firings, per task
+        hold = hold_beats(inst, dict(node.inputs), loops)
+    except ValueError as e:
+        raise LowerError(f"{what}: {e}") from None
+    return out | ({"hold": hold} if hold > 1 else {}), loops
 
 
 def carry_jobs(node: Node, inst: Instance, loops: list[Loop], values: dict[str, Any],

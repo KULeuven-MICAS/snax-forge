@@ -47,8 +47,10 @@ from .streamers import (
     firing_loops,
     halo_taps,
     halos,
+    hold_beats,
     instance_nodes,
     instance_of,
+    is_held,
     linked_ports,
     memlet_spatial_bounds,
     nest_spatial_bounds,
@@ -960,6 +962,37 @@ def _connect_halo(design: Design) -> Iterable[Problem]:
                           "halo_read it again on the bound unit")  # fmt: skip
 
 
+def _connect_hold(design: Design) -> Iterable[Problem]:
+    """A unit without a bank holds its held inputs for one H, each from its streamer."""
+    g = design.graph
+    linked = linked_ports(g)
+    for n in accelerated(g):
+        inst, where = instance_of(n), f"node {n.id}"
+        if inst.params.get("rows", 1) > 1:
+            continue  # a bank holds its held inputs for its rows
+        try:
+            loops = firing_loops(g, n)
+        except LoopError:
+            continue  # connect.temporal's
+        try:
+            hold_beats(inst, n.inputs, loops)
+        except ValueError as e:
+            yield Problem("connect.hold", where, str(e),
+                          "interchange_map so the inputs skip the same innermost loops, or "
+                          "read one as a full stream")  # fmt: skip
+        for p in inst.ports:
+            name = f"{n.attrs['instance']}.{p.name}"
+            if name in linked and p.name in n.inputs and is_held(inst, p.name, n.inputs[p.name],
+                                                                 loops):  # fmt: skip
+                yield Problem(
+                    "connect.hold",
+                    f"{where}.{p.name}",
+                    "a held input of a unit without a bank comes over a link; only "
+                    "a bank's takes one",
+                    f"unlink {n.inputs[p.name].data}, so its streamer reads it",
+                )
+
+
 def _memory_halo(design: Design) -> Iterable[Problem]:
     """A halo's container lies in L1 as contiguous rows (no pitch): its stream runs on across
     rows, the first tap's beats one run of addresses."""
@@ -1438,6 +1471,7 @@ for _code, _stage, _fn in (
     ("connect.pack", "connect", _connect_pack),
     ("connect.pad", "connect", _connect_pad),
     ("connect.halo", "connect", _connect_halo),
+    ("connect.hold", "connect", _connect_hold),
     ("connect.num_ch", "connect", _connect_num_ch),
     ("share.shape", "connect", _connect_share),
     ("connect.xbar_inputs", "connect", _connect_xbar_inputs),

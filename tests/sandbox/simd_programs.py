@@ -8,7 +8,9 @@ sums shifted and clamped into int8), ``requant_by_1000`` (a divisor that is no p
 where V >= t, t a scalar), and the encoder's softmax pieces: ``rowmax`` (a row's max, a fold),
 ``iexp`` (I-BERT's exp against the row's max), ``recip`` (2^23 // c), ``qmul`` (U f shifted
 by 23 and clamped, f one a row) and ``rqadd`` (a requant plus the residual); ``two_requants``
-(the FFN's and the scores' requants, d and lo apart, for one unit with them in CSRs).
+(the FFN's and the scores' requants, d and lo apart, for one unit with them in CSRs);
+``two_rates`` (two broadcasts, one a value per row of a 3-D map, one per its inner rows, so
+each would be held for a different number of firings).
 
 No ``from __future__ import annotations`` here: DaCe reads a program's type hints as objects.
 """
@@ -102,3 +104,18 @@ def rqadd(z: dace.int32[N], x: dace.int8[N], y: dace.int8[N]):
 def two_requants(z: dace.int32[N], s: dace.int32[N], a: dace.int8[N], q: dace.int8[N]):
     a[:] = np.minimum(np.maximum(z // np.int32(1024), 0), 127).astype(np.int8)
     q[:] = np.minimum(np.maximum(s // np.int32(256), -128), 127).astype(np.int8)
+
+
+P = dace.symbol("P")
+
+
+@dace.program
+def two_rates(z: dace.int32[N, P, M], x: dace.int32[N], y: dace.int32[N, P],
+              o: dace.int32[N, P, M]):  # fmt: skip
+    for i, p, j in dace.map[0:N, 0:P, 0:M]:
+        with dace.tasklet:
+            a << z[i, p, j]
+            b << x[i]
+            c << y[i, p]
+            out >> o[i, p, j]
+            out = (a + b + c) // 2

@@ -12,6 +12,7 @@ Neural-network layers and small models. NPBench's sources keep their `float32` (
 | `ds_cnn` | keyword spotting's DS-CNN whole: the conv, four depthwise-separable pairs, an average pool and a classifier | int8 activations and weights (x stored int32), int32 sums, int32 logits | yes |
 | `mlp` | NPBench's MLP, with softmax | float32 | no (staged) |
 | `encoder_int` | one transformer encoder layer: four heads of attention with an integer softmax, then the FFN | int8 data, int32 sums, E int16 | not yet |
+| `softmax_exp_int` | `encoder_int`'s per-head softmax piece before the reciprocal: the row max, I-BERT's exp, the row sum | int8 scores, E int16, int32 sums | yes |
 | `softmax` | row-wise softmax | float32 | no (staged) |
 | `conv2d_bias` | 2-D convolution plus a bias | int64 | no (staged) |
 | `lenet` | LeNet-5 | float32 | no (staged) |
@@ -137,6 +138,16 @@ Example, one row of $\hat S = (16, 32, 48)$ and one column of $V_h$, $(10, -20, 
 
 $c = 1027$, $f = \lfloor 2^{23} / 1027 \rfloor = 8168$, $U = 91 \cdot 10 - 250 \cdot 20 + 686 \cdot 30 = 16490$, $O = \lfloor 16490 \cdot 8168 / 2^{23} \rfloor = 16$; the float softmax of (1, 2, 3) gives (0.090, 0.245, 0.665) and 15.96.
 
+
+## softmax_exp_int
+
+`softmax_exp_int.py` · int8 scores, E int16, c int32 · one head's softmax before the reciprocal, as `encoder_int` writes it
+
+$$m_i = \max_j s_{ij}, \qquad E_{ij} = \mathrm{iexp}(s_{ij}, m_i), \qquad c_i = \sum_j E_{ij}$$
+
+- The exp and its constants are `encoder_int`'s (above). The row max is the kernel's own, so every score is at most its row's max, the exp's domain, on any data: full-range scores too.
+- m is one value a row, read for each of the row's elements: in row order a held broadcast (D225), which lets the exp give each row's beats to the sum one after another (`recipes/dl/softmax_exp_int_v1`, T2's group E).
+- Sizes: N 32 rows of M 32 scores (the encoder's L) by default; N 4, M 16 for the forge/ fixture.
 ## softmax
 
 `softmax.py` · tier C · float32
