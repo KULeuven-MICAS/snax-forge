@@ -26,3 +26,14 @@ def test_a_select_without_a_wait_is_refused(tmp_path, monkeypatch):
     with pytest.raises(CError, match=r"\[c.port_mux\] .*PORT_MUX_SEL of mvt_vadd to vadd \(1\) "
                        r"while its previous task \w+ has no wait"):  # fmt: skip
         mvt(tmp_path)
+
+
+@pytest.mark.parametrize(("on", "num_ch", "words"), [
+    (9, 9, [0x1FF]),
+    (32, 33, [0, 0xFFFFFFFF]),  # keyword spotting's reader 0: the conv's bias
+    (9, 33, [0, 0x1FF]),  # the depthwise's window on it
+    (33, 33, [1, 0xFFFFFFFF]),
+    (40, 70, [0, 0xFF, 0xFFFFFFFF]),
+])  # fmt: skip
+def test_enable_words_put_the_highest_channels_in_the_first_csr(on, num_ch, words):
+    assert c_mod.enable_words(on, num_ch) == words
