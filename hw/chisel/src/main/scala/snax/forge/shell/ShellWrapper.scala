@@ -86,10 +86,11 @@ class ShellPorts(val readers: Seq[Int], val writers: Seq[Int], val groups: Seq[S
   * each unit's handshake, and its ready is the AND of their readies, so a beat is taken only when every unit fires.
   * Each chain's sink has its own outer output, and each its packer when packed.
   *
-  * A held input (`hold`), a banked unit's broadcast input read once a row: its lane is kept in `<unit>_<port>_hold`, a
-  * register of the element's width loaded when the control takes its beat (a row's first firing), and the datapath sees
-  * the live lane on that firing and the held one on the row's others. A held link's is the same, its lane its buffer's
-  * one-lane beat (`<tag>_datapath`'s `held`), taken on the control unit's `take`.
+  * A held input (`hold`), a banked unit's broadcast input read once a row, or a unit's without a bank read once every
+  * HOLD_BEATS firings: its lane is kept in `<unit>_<port>_hold`, a register of the element's width loaded when the
+  * control takes its beat (a row's first firing, or a firing at the unit's `hold_count` 0), and the datapath sees the
+  * live lane on that firing and the held one on the others. A held link's is the same, its lane its buffer's one-lane
+  * beat (`<tag>_datapath`'s `held`), taken on the control unit's `take`.
   *
   * A fork link (`fork_links`) gives a forked input's beat to its port through a `LinkBuffer` in `<tag>_datapath`, its
   * pins from the group's control unit; the port is not among the fork's at the wrapper, so the fork's ready is its
@@ -404,6 +405,7 @@ class ShellWrapper(spec: AcceleratorSpec) extends RawModule {
         for ((name, pin) <- d.elements if !u.ports.exists(_._1 == name))
           pin := (name match {
             case "fire" | "en"                    => e.fire
+            case "adv"                            => e.adv // a pipelined unit's stages move with its valid bits
             case "first"                          => e.first
             case "read"                           => e.read
             case "lane"                           => e.lane

@@ -32,11 +32,11 @@ object AcceleratorSpec {
     * `dOut`, on an outer output a packer feeds, its results per 64-bit word (`d_out`, written only when packed, else
     * 1); `dIn`, on an outer input a slicer feeds, its pops per 64-bit word (`d_in`, written only when sliced, else 1);
     * `broadcast`, an outer input whose stream is one lane, given to all its lanes (`broadcast`, written only when
-    * true), its `dIn` that one lane's; `hold`, a banked unit's input read once a row and kept (`hold`, written only
-    * when true); `carry`, a seed that is the unit's own output carried, 0 on its first CARRY jobs (`carry`, written
-    * only when true); `beat`, on a copied unit, its beat map: its copy strides, outermost level first, and its lane
-    * stride (`beat {copies, lane}`), lane l of the copy (c_0, ...) at element l · lane + Σ c_i · copies(i) of the
-    * port's beat.
+    * true), its `dIn` that one lane's; `hold`, a banked unit's input read once a row and kept, or a unit's with
+    * HOLD_BEATS read once every HOLD_BEATS firings (`hold`, written only when true); `carry`, a seed that is the unit's
+    * own output carried, 0 on its first CARRY jobs (`carry`, written only when true); `beat`, on a copied unit, its
+    * beat map: its copy strides, outermost level first, and its lane stride (`beat {copies, lane}`), lane l of the copy
+    * (c_0, ...) at element l · lane + Σ c_i · copies(i) of the port's beat.
     */
   case class PortSpec(
     port:      String,
@@ -155,6 +155,9 @@ object AcceleratorSpec {
 
     /** Its bank's rows (`params.rows`; 1 without a bank). */
     def rows: Int = params.get("rows").map(_.num.toInt).getOrElse(1)
+
+    /** Whether it holds without a bank: its HOLD_BEATS CSR, its held inputs kept that many firings. */
+    def holdBeats: Boolean = csrs.exists(_.name == "HOLD_BEATS")
   }
 
   case class GroupSpec(
@@ -182,6 +185,7 @@ object AcceleratorSpec {
     /** Each bank's ROWS and each carried seed's CARRY in unit order: the control unit's `settings` after them. */
     def rows:  Seq[CsrSpec] = units.flatMap(_.csrs.filter(_.name == "ROWS"))
     def carry: Seq[CsrSpec] = units.flatMap(_.csrs.filter(_.name == "CARRY"))
+    def holds: Seq[CsrSpec] = units.flatMap(_.csrs.filter(_.name == "HOLD_BEATS"))
   }
 
   /** A port of a group on a shared mover: the group, the port `(unit, port)`, its channels (at most the mover's). */

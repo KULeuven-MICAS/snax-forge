@@ -13,7 +13,10 @@ import snax.forge.elementwise.ElementwiseModel
   * register, one value per beat), then random beats with `fire` and `first` driven at random against the model: `acc`
   * takes the beat's sum on a fire with `first`, adds it on a fire without, and holds otherwise. Seeded, at W = 1, 2 and
   * 4: a random seed each cycle, and a fire with `first` takes seed + the beat's sum; matvec_acc's worked example at W =
-  * 2, rows (1, 2, 3, 4) · p = (1, 2, 0, 1) from q = 1: 6, then 10.
+  * 2, rows (1, 2, 3, 4) · p = (1, 2, 0, 1) from q = 1: 6, then 10. At op max (a row's max): its name's `_max`, then per
+  * seed int8 into int8, int32 into int32 and random types at 1, 2, 4 and 8 lanes, seeded and not, against the model: a
+  * beat's max of its lanes cast to the output type, compared by its signedness, taken on a first fire (seeded: the
+  * larger of it and the seed) and the larger of it and acc on any other.
   */
 class TreeAccumulateSpec extends AnyFlatSpec with ForgeTester {
 
@@ -125,6 +128,57 @@ class TreeAccumulateSpec extends AnyFlatSpec with ForgeTester {
             if (c > 0) assert(LaneBits.peek(dut.io.out) == acc, s"$clue, cycle $c: out")
             val s     = beat.map(ElementwiseModel.cast(_, ti, to)).sum & LaneBits.mask(to.width)
             if (fire) acc = if (first) s else (acc + s) & LaneBits.mask(to.width)
+            dut.clock.step()
+          }
+        }
+      }
+    }
+
+  behavior of "TreeAccumulate at max"
+
+  it should "end its name in _max, and keep add's name" in {
+    def name(op: String) =
+      raw"module (TreeAccumulate\w*)".r
+        .findFirstMatchIn(circt.stage.ChiselStage.emitCHIRRTL(new TreeAccumulate("int8", "int8", 4, op = op)))
+        .get
+        .group(1)
+    assert(name("max") == "TreeAccumulate_i8_i8_n4_max")
+    assert(name("add") == "TreeAccumulate_i8_i8_n4")
+    val e                = intercept[Exception](circt.stage.ChiselStage.emitCHIRRTL(new TreeAccumulate(op = "min")))
+    assert(e.getMessage.contains("op min: TreeAccumulate folds with add or max"), e.getMessage)
+  }
+
+  /** `v` (bits of `t`) as an integer of `t`. */
+  private def value(v: BigInt, t: IntType): BigInt = if (t.signed) LaneBits.signed(v, t.width) else v
+
+  for (seed <- Seeds())
+    it should s"keep the model's max, seeded and not (seed $seed)" in Seeds.run(seed) { r =>
+      val pairs = Seq(("int8", "int8"), ("int32", "int32")) ++ Seq.fill(2) {
+        val ti = r.pick(IntType.names)
+        (ti, r.pick(IntType.names.filter(n => IntType(n).width >= IntType(ti).width)))
+      }
+      for {
+        ((tin, tout), i) <- pairs.zipWithIndex
+        seeded <- Seq(false, true)
+      } {
+        val (ti, to) = (IntType(tin), IntType(tout))
+        val lanes    = Seq(1, 2, 4, 8)((i + (if (seeded) 1 else 0)) % 4)
+        val clue     = s"max ${ti.name} -> ${to.name}, $lanes lanes${if (seeded) ", seeded" else ""}"
+        test(new TreeAccumulate(ti.name, to.name, lanes, seed = seeded, op = "max")) { dut =>
+          var acc = BigInt(0)
+          for (c <- 0 until 40) {
+            val beat  = Seq.fill(lanes)(r.word(ti.width))
+            val q     = r.word(to.width)
+            val fire  = r.chance(0.7)
+            val first = c == 0 || r.chance(0.3)
+            dut.io.fire.poke(fire.B)
+            dut.io.first.poke(first.B)
+            beat.zipWithIndex.foreach { case (v, l) => LaneBits.poke(dut.io.in(l), v) }
+            dut.io.seed.foreach(LaneBits.poke(_, q))
+            if (c > 0) assert(LaneBits.peek(dut.io.out) == acc, s"$clue, cycle $c: out")
+            val m     = beat.map(x => ElementwiseModel.cast(x, ti, to)).maxBy(value(_, to))
+            val from  = if (!first) Some(acc) else if (seeded) Some(q) else None
+            if (fire) acc = from.fold(m)(x => if (value(x, to) < value(m, to)) m else x)
             dut.clock.step()
           }
         }

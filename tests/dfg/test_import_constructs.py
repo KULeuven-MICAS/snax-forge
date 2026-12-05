@@ -75,3 +75,27 @@ def test_cast_rule(code, message):
 # =============================================================================
 # Maps over several parameters: matadd
 # =============================================================================
+
+
+# =============================================================================
+# DaCe's sympy text: powers and floors
+# =============================================================================
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("L**2", "L * L"),  # a 3-D array's stride
+        ("4*L**2 + L", "4 * (L * L) + L"),
+        ("int_floor(D, 4)", "D // 4"),  # a shape D // H
+        ("hq*floor(D/4) + jq", "hq * (D // 4) + jq"),
+        ("N + 1", "N + 1"),
+    ],
+)
+def test_sympy_powers_and_floors_read_in_the_grammar(text, want):
+    from snax_forge import expr
+    from snax_forge.dfg.import_sdfg import _from_sympy
+
+    got = _from_sympy(text)
+    assert got == want
+    expr.check(got, "text")

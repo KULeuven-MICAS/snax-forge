@@ -7,11 +7,13 @@ it refuses with a ``GenError``. ``register_datapath`` registers an adapter by th
 name with its latency and span (an int or an ``expr.py`` expression over its params and
 ``lanes``). The datapaths, their ports and the refusals are CONTRACTS, "Accelerator RTL spec".
 
-The args each adapter reads: ``simd_lanes`` lanes, op, streams (2 by default) and k, or the
-slots of an op that has its own (``NAMED_OPS``: axpby's k1 and k2; axpbypcz's k1, k2, k3 and d;
-requant's d, lo and hi; threshold's k and hi), each baked (an int that fits opType, else
-``gen.k``) or read from a container (a CSR) where the op allows, d a power of two; ``tree_accumulate`` and ``serial_accumulate`` lanes, op add only, a seed port when the
-BRM's design param ``seed`` is 1; ``mac`` lanes, ``accumulate`` and ``regOut``;
+The args each adapter reads: ``simd_lanes`` lanes, op, streams (2 by default), stages (its
+latency, 0 by default) and k, or the slots of an op that has its own (``NAMED_OPS``:
+axpby's k1 and k2; axpbypcz's k1, k2, k3 and d; requant's, qmul's and rqadd's d, lo and hi;
+threshold's k and hi; iexp's k1, k2 and k3; recip's k), each baked (an int that fits opType,
+else ``gen.k``) or read from a container (a CSR) where the op allows, d a power of two;
+``tree_accumulate`` and ``serial_accumulate`` lanes, op add or max (``FOLD_OPS``), a seed
+port when the BRM's design param ``seed`` is 1; ``mac`` lanes, ``accumulate`` and ``regOut``;
 ``lane_accumulate`` lanes. ``mac`` takes a seed port of its lanes when the BRM's design param
 ``seed`` is 1. Every port is whole 64-bit channels, a packed output or a sliced
 input. A datapath registered ``lanewise`` (SimdLanes, Mac: each lane on its own) takes
@@ -127,7 +129,8 @@ class Datapath:
 
     def timing(self, filled: Fill) -> tuple[int, int]:
         """``(L, span)`` for the unit ``filled`` gives (module doc)."""
-        env = {k: int(v) for k, v in filled.params.items() if isinstance(v, (bool, int))}
+        env = {STAGES: 0} | {k: int(v) for k, v in filled.params.items()
+                             if isinstance(v, (bool, int))}  # fmt: skip
         first = next((p for p in filled.ports.values() if p.dir == "in"), None)
         env["lanes"] = 1 if first is None else first.lanes
         return tuple(v if isinstance(v, int) else expr.evaluate(v, env)
@@ -245,14 +248,20 @@ def _lanes_arg(inst: Instance, what: str) -> int:
 
 AXPBY = "axpby"  # SimdLanes' k1 * a + k2 * b (k2 unset: + b)
 # SimdLanes' ops with slots of their own: streams, the slots it needs, those it may take, and
-# those that must be baked (the unit shifts by d; requant's bounds are wires)
+# those that must be baked (axpbypcz shifts by a wired d; requant, qmul and rqadd take d, lo
+# and hi from CSRs too, a shift by a register)
 NAMED_OPS = {
     AXPBY: (2, {"k1"}, {"k1", "k2"}, set()),
     "axpbypcz": (3, {"d"}, {"k1", "k2", "k3", "d"}, {"d"}),
-    "requant": (1, {"d", "lo", "hi"}, {"d", "lo", "hi"}, {"d", "lo", "hi"}),
+    "requant": (1, {"d", "lo", "hi"}, {"d", "lo", "hi"}, set()),
     "threshold": (1, {"k", "hi"}, {"k", "hi"}, {"hi"}),
+    "iexp": (2, {"k1", "k2", "k3"}, {"k1", "k2", "k3"}, {"k1", "k2", "k3"}),
+    "recip": (1, {"k"}, {"k"}, set()),
+    "qmul": (2, {"d", "lo", "hi"}, {"d", "lo", "hi"}, set()),
+    "rqadd": (2, {"d", "lo", "hi"}, {"d", "lo", "hi"}, set()),
 }
 SLOTS = ("k", "k1", "k2", "k3", "d", "lo", "hi")
+STAGES = "stages"  # SimdLanes' pipeline depth, its latency
 
 
 def simd_lanes(inst: Instance, dtypes: Mapping[str, str] | None = None,
@@ -261,9 +270,10 @@ def simd_lanes(inst: Instance, dtypes: Mapping[str, str] | None = None,
     set one (gray's uint16 over uint8 inputs), so a baked slot is checked against it."""
     brm, b = inst.brm, inst.impl.binding
     what = f"{brm.name}.{inst.implementation}"
-    if not {"lanes", "op"} <= set(b["args"]) <= {"lanes", "op", "streams", *SLOTS}:
+    if not {"lanes", "op"} <= set(b["args"]) <= {"lanes", "op", "streams", STAGES, *SLOTS}:
         raise GenError("gen.args", f"{what}: args {sorted(b['args'])}; SimdLanes takes lanes and "
-                       f"op, and optionally streams and the slots {', '.join(SLOTS)}")  # fmt: skip
+                       f"op, and optionally streams, stages and the slots "
+                       f"{', '.join(SLOTS)}")  # fmt: skip
     lanes = _lanes_arg(inst, what)
     op = expr.evaluate(b["args"]["op"], inst.params)
     if op not in ELEMENTWISE_OP and op not in NAMED_OPS:
@@ -321,7 +331,13 @@ def simd_lanes(inst: Instance, dtypes: Mapping[str, str] | None = None,
         if op_type is not None and not fits(v, op_type):
             raise GenError("gen.k", f"{what}: {s} = {v} does not fit the op type {op_type}")
     scalars = {s: op_type for s in slots if s in read and op_type is not None}
-    return Fill(ports, op_type, {"op": op} | baked, scalars)
+    stages = _set_arg(inst, STAGES) or 0
+    if type(stages) is not int or stages < 0:
+        raise GenError("gen.args", f"{what}: stages {stages!r}; a unit's pipeline depth is an "
+                       "int of at least 0")  # fmt: skip
+    # stages, the latency, goes into the params only when it is not 0: a unit without
+    # one keeps the params it had
+    return Fill(ports, op_type, {"op": op} | baked | ({STAGES: stages} if stages else {}), scalars)
 
 
 def _set_arg(inst: Instance, name: str) -> Any:
@@ -345,7 +361,10 @@ def _simd_product(f: Fill) -> bool:
     return op in ("mul", AXPBY) or (op == "axpbypcz" and bool(ks))
 
 
-register_datapath("SimdLanes", 0, simd_lanes, lanewise=True, product=_simd_product)
+register_datapath("SimdLanes", STAGES, simd_lanes, lanewise=True, product=_simd_product)
+
+
+FOLD_OPS = ("add", "max")  # TreeAccumulate's and SerialAccumulate's
 
 
 def tree_accumulate(inst: Instance, dtypes: Mapping[str, str] | None = None,
@@ -357,8 +376,9 @@ def tree_accumulate(inst: Instance, dtypes: Mapping[str, str] | None = None,
         raise GenError("gen.args", f"{what}: args {sorted(b['args'])}; {who} takes lanes only")
     lanes = _lanes_arg(inst, what)
     op = inst.params.get("op")
-    if op != "add":
-        raise GenError("gen.op", f"{what}: op {op!r}; {who} adds")
+    if op not in FOLD_OPS:
+        raise GenError("gen.op", f"{what}: op {op!r}; {who} folds with "
+                       f"{' or '.join(FOLD_OPS)}")  # fmt: skip
     seeded = any(p.name == SEED for p in inst.ports)
     ins, (out,) = _ports(inst, 2 if seeded else 1, 1, who, what)
     a = next(p for p in ins if p.name != SEED)
@@ -372,7 +392,8 @@ def tree_accumulate(inst: Instance, dtypes: Mapping[str, str] | None = None,
         raise GenError("gen.rate", f"{what}: the seed's rate {inst.brm.port(SEED).rate!r}, the "
                        f"output's {out.rate!r}; {who} reads one seed per sum")  # fmt: skip
     _lanes(inst, {a.name: lanes, out.name: 1, **({SEED: 1} if seeded else {})}, what)
-    params = {"op": op} if who == "TreeAccumulate" else {}
+    # SerialAccumulate's op is new with max: an add keeps the params it had
+    params = {"op": op} if who == "TreeAccumulate" or op != "add" else {}
     return Fill(_fill_ports(inst, dtypes, {a.name}, what), params=params)
 
 

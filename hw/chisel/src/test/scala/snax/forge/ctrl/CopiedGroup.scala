@@ -69,6 +69,7 @@ class CopiedGroup(spec: AcceleratorSpec, desc: GroupDesc) extends Module {
     for ((name, pin) <- d.elements if !u.ports.exists(_._1 == name))
       pin := (name match {
         case "fire" | "en" => e.fire
+        case "adv"         => e.adv
         case "first"       => e.first
         case "read"        => e.read
         case "lane"        => e.lane

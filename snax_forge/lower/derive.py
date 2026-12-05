@@ -41,6 +41,7 @@ from snax_forge.design.streamers import (
     firing_loops,
     group_runs,
     halo_of,
+    hold_beats,
     instances,
     no_streamer,
     port_loops,
@@ -398,7 +399,11 @@ def unit_firings(g: Graph, node: Node, inst: Instance) -> tuple[dict[str, Any], 
     out = {"n": prod(lp.count for lp in loops)} | rates
     if node.attrs.get("carry"):  # the jobs before the first revisit
         out["carry"] = carry_jobs(node, inst, loops, out, what)
-    return out, loops
+    try:  # NB (D225): a unit without a bank keeps its held inputs H firings, per task
+        hold = hold_beats(inst, dict(node.inputs), loops)
+    except ValueError as e:
+        raise LowerError(f"{what}: {e}") from None
+    return out | ({"hold": hold} if hold > 1 else {}), loops
 
 
 def carry_jobs(node: Node, inst: Instance, loops: list[Loop], values: dict[str, Any],
@@ -482,11 +487,14 @@ class _Derivation:
     # -- helpers ----------------------------------------------------------------------------
     run_nodes: dict[str, Any] | None = None
 
-    def slot_values(self, un: Any) -> dict[str, dict[str, str]]:
-        """A unit's slots read from a container (CSRs, ``Instance.read``), each
-        ``{"from": <container>}``, in slot order."""
+    def slot_values(self, un: Any) -> dict[str, dict[str, Any]]:
+        """A unit's slots written into CSRs (``Instance.read``), in slot order: one read from a
+        container ``{"from": <container>}``, one written from this task's literal
+        ``{"value": <int>}``."""
         inst = self.insts[un.attrs["instance"]]
-        return {k: {"from": un.inputs[k].data} for k in inst.read}
+        csrs = un.attrs.get("csrs", {})
+        return {k: {"value": csrs[k]} if k in csrs else {"from": un.inputs[k].data}
+                for k in inst.read}  # fmt: skip
 
     def unit_node(self, u: str) -> Any:
         """A linked unit's node in the group's run being lowered (streamers.py's

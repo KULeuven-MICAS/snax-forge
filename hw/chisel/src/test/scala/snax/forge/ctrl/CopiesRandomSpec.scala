@@ -9,12 +9,13 @@ import snax.forge.SnaxGroupCases.{Case, Copied, LinkLine, Types, UnitLine}
 import snax.forge.shell.AcceleratorSpec
 
 /** A copied group under random shapes, data, valids and readies: per seed `Groups` groups, each 1 to 3 copy levels of 2
-  * or 3 copies, W in 1, 2, 4 lanes of int16: `mul`, a SimdLanes add, sub or mul (at int32 for mul) of a and b, alone or
-  * into `sum`, a TreeAccumulate of T in 1..3 beats, over a link of depth 0 or 1; JOBS in 1..4. Each port's beat map is
-  * drawn gap-free: a and b each share a random set of levels (stride 0), b is a broadcast (lane stride 0) one time in
-  * three, and the distributed levels and the lanes run in a random order. The group runs as `shell.ShellWrapper` wires
-  * it (`CopiedGroup`: `GroupCtrl` beside `<tag>_datapath`, each unit a `Copies` module), each input valid and each
-  * output ready with probability 0.7 per cycle.
+  * or 3 copies, W in 1, 2, 4 lanes of int16: `mul`, a SimdLanes add, sub or mul (at int32 for mul) of a and b, at
+  * latency 0 or pipelined over 1 or 4 stages (its registers advancing on the control unit's `adv`), alone or into
+  * `sum`, a TreeAccumulate of T in 1..3 beats, over a link of depth 0 or 1; JOBS in 1..4. Each port's beat map is drawn
+  * gap-free: a and b each share a random set of levels (stride 0), b is a broadcast (lane stride 0) one time in three,
+  * and the distributed levels and the lanes run in a random order. The group runs as `shell.ShellWrapper` wires it
+  * (`CopiedGroup`: `GroupCtrl` beside `<tag>_datapath`, each unit a `Copies` module), each input valid and each output
+  * ready with probability 0.7 per cycle.
   *
   * The model, written from CONTRACTS, "Accelerator RTL spec": copy c's lane l takes element `pos(c, l)` of each input
   * beat by its map; mul gives `a op b` at its op type per lane; without a fold, output beat f puts copy c's lane l at
@@ -81,7 +82,8 @@ class CopiesRandomSpec extends AnyFlatSpec with ForgeTester {
             out(po(c)) = signed((j * t until (j + 1) * t).flatMap(f => (0 until w).map(value(f, c, _))).sum, bits)
           out.toSeq
         }
-    val mul = UnitLine("mul", "SimdLanes", 0, 1, 1, 1, 2)
+    val stages = r.pick(Seq(0, 0, 1, 4)) // a pipelined SimdLanes, its latency its stages
+    val mul   = UnitLine("mul", "SimdLanes", stages, 1, 1, 1, 2)
     val sum   = UnitLine("sum", "TreeAccumulate", 1, 1, 1, t, 0)
     val types = Map("mul" -> Types(w, Seq("int16", "int16"), at, at, Some(op))) ++
       (if (fold) Map("sum" -> Types(w, Seq(at), at, at, None)) else Map.empty)
@@ -92,7 +94,8 @@ class CopiesRandomSpec extends AnyFlatSpec with ForgeTester {
       (sink, None)     -> outMap
     )
     Case(
-      s"copies ${levels.mkString("x")}, W $w, $op${if (fold) s", sum T $t" else ""}, JOBS $jobs",
+      s"copies ${levels.mkString("x")}, W $w, $op${if (stages > 0) s" at L $stages" else ""}" +
+        s"${if (fold) s", sum T $t" else ""}, JOBS $jobs",
       if (fold) Seq(mul, sum) else Seq(mul),
       if (fold) Seq(LinkLine("mul", "sum", r.between(0, 1))) else Nil,
       Seq(jobs),

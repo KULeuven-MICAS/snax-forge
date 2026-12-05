@@ -10,6 +10,10 @@ input to its last step (``vecadd_v1_4`` from vecadd's last, as README.md runs
 it), ``SELECTED``, the param each transform's site fills from the selection,
 and ``default_calls``, a transform's params with the user's ones at defaults.
 
+``bound_simd(prog, w)``, a program of ``simd_programs.py`` imported, fused into one nest, its
+outer maps temporal and its innermost split by ``w``, bound to ``simd`` (instance ``acc``): row
+order, each row's beats one after another.
+
 ``split`` and ``split_map`` name a split differently: ``tagged_names`` gives the map from
 the first's names to the second's on the same graph, and ``renamed`` a graph's text under it.
 """
@@ -23,9 +27,19 @@ from typing import Any
 
 from snax_forge.brm import LIBRARY, Brm, library_names, load_brm
 from snax_forge.dfg import Graph
-from snax_forge.sandbox import TRANSFORMS, Recipe, SandboxError, apply_recipe, split, split_map
+from snax_forge.sandbox import (
+    TRANSFORMS,
+    Recipe,
+    SandboxError,
+    apply_recipe,
+    bind,
+    fuse_map,
+    split,
+    split_map,
+)
+from snax_forge.sandbox.compose import fuse_pairs
 from snax_forge.sandbox.recipe import recipe_paths
-from snax_forge.sandbox.transforms import _locate
+from snax_forge.sandbox.transforms import _locate, tag_map
 from tests.helpers import FIXTURES, recipe_path
 
 RECIPE = recipe_path("vecadd_v1")
@@ -151,3 +165,22 @@ def renamed(g: Graph, names: dict[str, str]) -> str:
     parts = re.split(r'("loop\.split": \{[^}]*\})', g.to_json())
     return "".join(p if p.startswith('"loop.split"') else rx.sub(lambda m: names[m[1]], p)
                    for p in parts)  # fmt: skip
+
+
+def bound_simd(prog: Any, w: int = 4, **symbols: int) -> Graph:
+    """``prog`` (a ``simd_programs`` program) imported at ``symbols``, fused into one nest by
+    ``fuse_map``, the maps around the innermost tagged temporal, the innermost split by ``w``
+    and its tasklet bound to ``simd`` (``chisel_tiled_spatial``, instance ``acc``)."""
+    from snax_forge.dfg.import_sdfg import import_sdfg
+
+    g = import_sdfg(prog.to_sdfg(simplify=True), prog.name.rsplit("_programs_", 1)[1])
+    g.symbols.update(symbols)
+    while pairs := fuse_pairs(g):
+        g = fuse_map(g, *pairs[0])
+    inner = g.body[0]
+    while inner.body[0].kind == "map":
+        g = tag_map(g, inner.id, "temporal")
+        inner = inner.body[0]
+    g = split_map(g, inner.id, w)
+    (t,) = g.node(f"{inner.id}_s").body
+    return bind(g, node=t.id, brm="simd", implementation="chisel_tiled_spatial", instance="acc")

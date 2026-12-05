@@ -78,6 +78,9 @@ FORGE_FIXTURES: dict[str, tuple[str, tuple[str, ...]]] = {
     "pwconv2d_int_v2": ("pwconv2d_int_v2", ()),
     "ds_cnn_v1": ("ds_cnn_v1", ()),  # five accelerators, one unit for four layers
     "ds_cnn_v1_1": ("ds_cnn_v1_1", ()),  # one shared set of five groups, ports as runs of words
+    # a held broadcast without a bank: the row max held for a row's 2 beats (HOLD_BEATS), the exp
+    # into the row sum over a wire
+    "softmax_exp_int_v1": ("softmax_exp_int_v1", ("N=4", "M=16")),
 }
 
 

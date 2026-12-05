@@ -10,8 +10,9 @@ import snax.forge.shell.Block
 /** Every catalogue datapath on snax-gvsoc's NumPy vectors (`SnaxDatapathVectors`): each test's datapath built from the
   * registry (`Datapaths`) by its params, then per step its enables and inputs poked, its output peeked before the clock
   * edge and compared lane by lane, as snax-gvsoc's `tests/snax/datapath/tb.cpp` checks its classes on the same file; a
-  * step's `set` lines poke SimdLanes' scalar pins (`k`, `k1`, `k2`, `k3`, a CSR's value) first. A HaloLink's output is
-  * its `taps`, tap by tap, as the vectors list them. Without `SNAX_GVSOC_DATAPATH_VECTORS` the spec cancels.
+  * step's `set` lines poke SimdLanes' scalar pins (`k`, `k1`, `k2`, `k3`, `d`, `lo`, `hi`, a CSR's value) first, and a
+  * pipelined SimdLanes' `adv` takes the step's adv column, or its `en` without one. A HaloLink's output is its `taps`,
+  * tap by tap, as the vectors list them. Without `SNAX_GVSOC_DATAPATH_VECTORS` the spec cancels.
   */
 class DatapathVectorsSpec extends AnyFlatSpec with ForgeTester {
 
@@ -34,6 +35,7 @@ class DatapathVectorsSpec extends AnyFlatSpec with ForgeTester {
       }
       for ((s, k) <- t.steps.zipWithIndex) {
         bool("fire", s.fire); bool("first", s.first); bool("read", s.read); bool("en", s.en)
+        bool("adv", s.adv.getOrElse(s.en))         // its adv column, or en without one
         bool("load", s.load); slot("lane", s.lane); slot("wslot", s.wslot); slot("rslot", s.rslot)
         slot("row", s.row); slot("drain", s.drain) // a bank's pins, absent without one
         for ((pin, v) <- s.sets) LaneBits.poke(io(pin), v) // a CSR slot's pin, held until set again

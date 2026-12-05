@@ -7,7 +7,7 @@ Rules (D117):
 - An entry is a choice with a real alternative that someone may want to reverse: direction, ownership, the interfaces between components, the order of work. Implementation details live in the module's docstring and its tests.
 - An entry says what was decided, why, and where the detail lives, in a few short bullets; an edge case only when there is one. A change is written into the entry, not chained after it.
 - Entries merged into one keep all their numbers in its heading, so a cite of any of them still finds it. A number is never changed or reused; the text of a removed entry is in git history.
-- A new decision gets the next free number, under the area it belongs to. Next free number: **D225** (D212–D214 left to E2E1's image pipeline).
+- A new decision gets the next free number, under the area it belongs to. Next free number: **D229** (D212–D214 left to E2E1's image pipeline).
 
 Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29–D45, D47–D50, D53, D54, D56, D58–D63, D65–D67, D69, D74, D76–D78, D80, D81, D83, D88–D97, D100, D101, D103, D104, D106, D107, D109, D110, D114, D115, D119, D124, D127, D128, D132, D133, D138–D141, D151, D156, D159, D160, D181.
 
@@ -105,6 +105,12 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Why:** a bias over the whole int32 range would swamp the sums (σ of 24k–85k), so every requantized activation would sit at 0 or 127.
 - **Where:** `sdfg/spec.py`, `dfg/reference.py` (`full_range`); CONTRACTS, "Memory plan and design point".
 
+### D226 — A right shift by a value
+
+- **Decided:** the expression grammar takes `a >> b`, a right shift by a value, beside `+ - * //`: a floor, as `//` by a power of two, so every constant shift stays written as `// 2**s`. It is not affine (`linear` refuses a variable under it); `bounds` gives its range, monotone in each operand, unbounded for a shift that may be negative. The importer reads DaCe's sympy text in the grammar's terms: `L**2` as `L * L`, `int_floor(D, 4)` and `floor(D/4)` as `D // 4` (a 3-D array's strides, a head's width).
+- **Why:** I-BERT's exp, `((p + 21)^2 + 245) >> z`, shifts by a value the data gives; `**` and a power table would be a wider grammar for one use (Ryan, 4 Dec).
+- **Where:** `expr.py` (`_BINOPS`, `bounds`), `dfg/import_sdfg.py` (`_from_sympy`); CONTRACTS, "SNAX-DFG"; `kernels/dl/encoder_int.py`.
+
 ## BRMs and blocks
 
 ### D68 · D70 · D129 — A BRM is a hand-written JSON file
@@ -152,9 +158,15 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 
 ### D186 — A broadcast input: one lane given to all
 
-- **Decided:** an input of a lane-wise datapath (`SimdLanes`, `Mac`) whose memlet lacks the spatial variable is read as one lane a beat and wired to all W lanes (`ShellWrapper`'s `<unit>_<port>_bcast`, `SnaxGroup` beside `SnaxSlicer`). `bind` derives it from the memlet and refuses it where lanes do not compute alone, or on a linked port (but a held one, D197), seed or output. `accelerator.json` marks `"broadcast": true`; channels and d_in follow from one lane (D180); kept for a row it is also a hold (D190). Priced as wires.
+- **Decided:** an input of a lane-wise datapath (`SimdLanes`, `Mac`) whose memlet lacks the spatial variable is read as one lane a beat and wired to all W lanes (`ShellWrapper`'s `<unit>_<port>_bcast`, `SnaxGroup` beside `SnaxSlicer`). `bind` derives it from the memlet and refuses it where lanes do not compute alone, or on a linked port (but a held one, D197), seed or output. `accelerator.json` marks `"broadcast": true`; channels and d_in follow from one lane (D180); kept for a row it is also a hold (D190, D225). Priced as wires.
 - **Why:** the column form reads y₂[i] once a beat for all lanes; a W-lane stream would cost W times the reads and a copy.
 - **Where:** `sandbox/transforms.py`, `design/streamers.py` (`is_broadcast`); CONTRACTS, "Accelerator RTL spec".
+
+### D227 — A pipelined SIMD option is its own implementation
+
+- **Decided:** a `simd` op whose datapath needs pipeline stages (`recip`, a divider) is bound through its own implementation, `chisel_pipelined`, whose `supports` lists those ops and whose timing gives their latency; it passes `SimdLanes` the arg `stages`, its pipeline depth, which `gen` puts in the unit's params when it is not 0 and reads as the unit's latency. `chisel_tiled_spatial` supports every other op, at latency 0. `recip` takes 8 stages, the smallest depth whose slack at the paper's clock (2.5 ns) is not negative: synthesized alone at 2.5 ns, S = 4 misses by 0.053 ns and S = 8 meets with 0.001 ns (snax-forge-experiments X132). A divide has II 1: one result a cycle, as every other lane op.
+- **Why:** a design param `stages` would put `stages: 0` into every bound `simd`'s params and so into every recipe's output; a second implementation keeps the existing ones as they were, and a later pipelined op joins its `supports`. A latency per option was agreed with Ryan on 4 Dec; the encoder's softmax needs it.
+- **Where:** `brm/library/simd.json`, `gen/blocks.py` (`STAGES`, `Datapath.timing`); CONTRACTS, "Block runtime model".
 
 ## Sandbox and recipes
 
@@ -181,6 +193,12 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Decided:** two nests run on one set of hardware by binding them to one instance (mvt's variant 1: both halves on one `vmul`, `vsum` and `vadd`), chosen in `bind`'s form ("share with") or by `share` for a linked group. LOWER runs the group once per nest on the same streamers; the estimate counts the area once.
 - **Why:** reuse of hardware is a mapping choice, not a new block.
 - **Where:** CONTRACTS, "SNAX-DFG", "Recipe" and "Estimate".
+
+### D228 — A literal slot may go into a CSR, written per task
+
+- **Decided:** `bind` takes `csr`, a list of slots the matched code fills with a literal; each leaves the params, goes onto the accelerated node as `csrs` `{slot: value}`, and is read from an R/W CSR (`Instance.read`) as a kernel's scalar is (D161). LOWER writes the node's own literal per task (`{"value": v}`), so binds that differ only in those literals share one unit (D165). `requant`, `qmul` and `rqadd` take d, lo and hi from CSRs; d stays a power of two, checked at `bind`, and the unit shifts by its trailing zeros. axpbypcz's d stays wired.
+- **Why:** the encoder's tails differ in their constants (Q, K, V shift 10, the scores 8, W1 clamps at 0); one shared `requant` and a linked one behind the array serve them all only with the constants in registers (Ryan, 4 Dec).
+- **Where:** `sandbox/transforms.py` (`_bind_csrs`), `dfg/kinds.py` (`csrs`), `design/streamers.py` (`instance_of`), `lower/derive.py`, `lower/c.py`, `gen/blocks.py` (`NAMED_OPS`); CONTRACTS, "Block runtime model", "Recipe" and "Task list".
 
 ### D166 — A recipe is the unit of reuse
 
@@ -222,9 +240,15 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 
 ### D190 — A held input: read once a row, kept for the row
 
-- **Decided:** a banked unit's input whose memlet uses none of the bank's row loops (bicg's r[i] across s's row) is read once every R firings and kept in a register of its element's width: its streamer skips the row loops, taken on a row's first firing when `row` wraps, so no CSR. `bind` derives it from the memlet, as the broadcast (D186); `accelerator.json` marks `"hold": true`. Only a broadcast input of a banked `Mac` for now; it may come over a link instead of a streamer (D197).
+- **Decided:** a banked unit's input whose memlet uses none of the bank's row loops (bicg's r[i] across s's row) is read once every R firings and kept in a register of its element's width: its streamer skips the row loops, taken on a row's first firing when `row` wraps, so no CSR. `bind` derives it from the memlet, as the broadcast (D186); `accelerator.json` marks `"hold": true`. A broadcast input of a banked `Mac`; it may come over a link instead of a streamer (D197). A lane-wise unit without a bank holds by D225.
 - **Why:** r[i] is the same for the N/W beats of row i; read every beat it costs N/W times the reads and the slicer's pops.
 - **Where:** `design/streamers.py` (`is_held`); CONTRACTS, "Accelerator RTL spec"; snax-gvsoc's `snax/snax_group_rule.py`.
+
+### D225 — A held broadcast on a unit without a bank, for HOLD_BEATS firings
+
+- **Decided:** a broadcast input (D186) of a lane-wise unit without a bank (`SimdLanes`; every port at rate 1) whose memlet uses none of the innermost firing loops is held: its streamer skips those loops (one beat for every H firings), the unit takes the beat on firing d where d mod H = 0 and keeps it in a register of its element's width for the H firings, as D190's bank does with its rows. H is the product of the counts of the innermost firing loops that every held input of the unit skips; all of a unit's held inputs share one H, and the design check `connect.hold` refuses held inputs that would need different H, or a held input of such a unit that comes over a link. H is a per-task CSR, `HOLD_BEATS` (rw, the job counter's width, the unit's last CSR), written by LOWER from the task's loops (`hold`); a bank's held inputs keep D190's rows, so a unit has either a bank or HOLD_BEATS, not both. The unit is not a sink: it gives one result a firing as before; its control counts its firings mod HOLD_BEATS in a register of its own (`<unit>_hold_count`).
+- **Why:** the softmax's row max and its reciprocal are one value a row, read for every beat of the row; read every beat they cost H times the reads and the slicer's pops, and the slicer cannot re-read a slice. Holding them keeps the beats of a row in order, so the exp can feed the row sum over a link (T2). Any per-row value (a layer norm's mean and scale) takes the same path. A CSR costs the counter a job-width register where a bank's row is log₂ R bits; agreed with Ryan on 5 Dec.
+- **Where:** `design/streamers.py` (`is_held`, `hold_loops`, `hold_beats`), `design/check.py` (`connect.hold`), `lower/derive.py`, `lower/c.py`, `gen/accelerator.py`, `gen/rtl.py`, `estimate/cycles.py`; snax-gvsoc's `snax/snax_group_rule.py`, `snax/snax_group.hpp` and its group cases `hold_beats_*`; Chisel's `ctrl.GroupRule` and `ShellWrapper`; CONTRACTS, "Accelerator RTL spec" and "Task list"; `recipes/dl/softmax_exp_int_v1`.
 
 ### D191 — A fold's unfinished outputs stay in a bank inside the unit
 

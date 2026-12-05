@@ -110,7 +110,7 @@ def _edit(fn):
         (
             lambda: _edit(lambda d: tasklet(d)["attrs"].update(code="out = in1 + in1")),
             {},
-            "reads in1 more than once; simd reads distinct inputs, each once",
+            "'out = in1 \\+ in1' does not read the input in2",
         ),
         (
             lambda: _edit(lambda d: d["containers"]["C"].update(dtype="int32")),

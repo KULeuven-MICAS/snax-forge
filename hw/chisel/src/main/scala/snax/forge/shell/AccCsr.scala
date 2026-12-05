@@ -115,7 +115,11 @@ class AccCsr(spec: AcceleratorSpec) extends Module {
     for {
       carry     <- io.settings(i).carry
       (c, k)    <- g.carry.zipWithIndex
-    } carry(k)         := regs(c.offset)
+    } carry(k) := regs(c.offset)
+    for {
+      hold   <- io.settings(i).hold
+      (c, k) <- g.holds.zipWithIndex
+    } hold(k)          := regs(c.offset)
     io.starts(i).valid := writing             && hit
     io.starts(i).bits  := DontCare
     (mine              && io.busy(i)) || (hit && !io.starts(i).ready)

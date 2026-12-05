@@ -14,7 +14,10 @@ import snax.forge.elementwise.ElementwiseModel
   * 1, 2, 4 and 8 lanes, read lane by lane as its control unit reads them (`first` high on a job's first beat, so high
   * and low at lane 0, idle cycles between reads), each job's sum against the sum of its elements. Seeded, at 1, 2 and 4
   * lanes: jobs read lane by lane with random gaps, a random seed each, added on the job's first beat's last lane (the
-  * read that fires it), each job's sum against its seed plus its elements.
+  * read that fires it), each job's sum against its seed plus its elements. At op max: its name's `_max`, then per seed
+  * int8 into int8, int32 into int32 and random types at 1, 2, 4 and 8 lanes, jobs of random T read lane by lane with
+  * random gaps, seeded and not, each job's result against the largest of its elements (and its seed), compared by the
+  * output type's signedness; and random reads, lanes and firsts against acc ← (first ∧ lane 0) ? x : max(acc, x).
   */
 class SerialAccumulateSpec extends AnyFlatSpec with ForgeTester {
 
@@ -110,6 +113,83 @@ class SerialAccumulateSpec extends AnyFlatSpec with ForgeTester {
             assert(LaneBits.peek(dut.io.out) == acc, s"$clue, cycle $c")
             val x     = ElementwiseModel.cast(beat(lane), ti, to)
             if (read) acc = if (first && lane == 0) x else (acc + x) & LaneBits.mask(to.width)
+            dut.clock.step()
+          }
+        }
+      }
+    }
+
+  behavior of "SerialAccumulate at max"
+
+  it should "end its name in _max, and keep add's name" in {
+    def name(op: String) =
+      raw"module (SerialAccumulate\w*)".r
+        .findFirstMatchIn(circt.stage.ChiselStage.emitCHIRRTL(new SerialAccumulate("int8", "int8", 4, op = op)))
+        .get
+        .group(1)
+    assert(name("max") == "SerialAccumulate_i8_i8_n4_max")
+    assert(name("add") == "SerialAccumulate_i8_i8_n4")
+  }
+
+  /** `v` (bits of `t`) as an integer of `t`. */
+  private def value(v: BigInt, t: IntType): BigInt = if (t.signed) LaneBits.signed(v, t.width) else v
+
+  private def pairs(r: snax.forge.Rand): Seq[(IntType, IntType)] =
+    (Seq(("int8", "int8"), ("int32", "int32")) ++ Seq.fill(2) {
+      val ti = r.pick(IntType.names)
+      (ti, r.pick(IntType.names.filter(n => IntType(n).width >= IntType(ti).width)))
+    }).map { case (a, b) => (IntType(a), IntType(b)) }
+
+  for (seed <- Seeds())
+    it should s"keep each job's max of its lanes and seed (seed $seed)" in Seeds.run(seed) { r =>
+      for {
+        ((ti, to), i) <- pairs(r).zipWithIndex
+        seeded        <- Seq(false, true)
+      } {
+        val lanes = Seq(1, 2, 4, 8)((i + (if (seeded) 1 else 0)) % 4)
+        val clue  = s"max ${ti.name} -> ${to.name}, $lanes lanes${if (seeded) ", seeded" else ""}"
+        test(new SerialAccumulate(ti.name, to.name, lanes, seed = seeded, op = "max")) { dut =>
+          for (job <- 0 until 6) {
+            val t     = r.between(1, 4)
+            val q     = r.word(to.width)
+            val beats = Seq.fill(t)(Seq.fill(lanes)(r.word(ti.width)))
+            for {
+              (beat, b) <- beats.zipWithIndex
+              lane      <- 0 until lanes
+            } {
+              while (r.chance(0.2)) {
+                dut.io.read.poke(false.B); dut.io.seed.foreach(LaneBits.poke(_, r.word(to.width))); dut.clock.step()
+              }
+              beat.zipWithIndex.foreach { case (v, l) => LaneBits.poke(dut.io.in(l), v) }
+              dut.io.seed.foreach(LaneBits.poke(_, if (b == 0) q else r.word(to.width)))
+              dut.io.read.poke(true.B); dut.io.lane.poke(lane.U); dut.io.first.poke((b == 0).B)
+              dut.clock.step()
+            }
+            dut.io.read.poke(false.B)
+            val xs = beats.flatten.map(ElementwiseModel.cast(_, ti, to)) ++ (if (seeded) Seq(q) else Nil)
+            val want = xs.maxBy(value(_, to))
+            assert(LaneBits.peek(dut.io.out) == want, s"$clue, job $job of $t beats")
+          }
+        }
+      }
+    }
+
+  for (seed <- Seeds())
+    it should s"give the model's max under random reads (seed $seed)" in Seeds.run(seed) { r =>
+      for (((ti, to), i) <- pairs(r).zipWithIndex) {
+        val lanes = Seq(1, 2, 4, 8)(i % 4)
+        test(new SerialAccumulate(ti.name, to.name, lanes, op = "max")) { dut =>
+          var acc = BigInt(0)
+          for (c <- 0 until 32) {
+            val beat  = Seq.fill(lanes)(r.word(ti.width))
+            val read  = r.chance(0.8)
+            val lane  = r.between(0, lanes - 1)
+            val first = r.chance(0.3)
+            beat.zipWithIndex.foreach { case (v, l) => LaneBits.poke(dut.io.in(l), v) }
+            dut.io.read.poke(read.B); dut.io.lane.poke(lane.U); dut.io.first.poke(first.B)
+            assert(LaneBits.peek(dut.io.out) == acc, s"max ${ti.name} -> ${to.name}, $lanes lanes, cycle $c")
+            val x     = ElementwiseModel.cast(beat(lane), ti, to)
+            if (read) acc = if ((first && lane == 0) || value(acc, to) < value(x, to)) x else acc
             dut.clock.step()
           }
         }

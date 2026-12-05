@@ -874,9 +874,9 @@ def _unit(point: DesignPoint, name: str, inst: Instance, offsets: Iterator[int])
                                "whose lanes compute on their own (SimdLanes, Mac)")  # fmt: skip
             ports[p] = replace(ports[p], broadcast=True)
         if held:
-            if not ports[p].broadcast:  # read once a row, held for the row
-                raise GenError("gen.hold", f"{what}: port {p} is held for a bank row but is not "
-                               "a broadcast; a held input is one lane for all for now")  # fmt: skip
+            if not ports[p].broadcast:  # read once every H firings, held for them
+                raise GenError("gen.hold", f"{what}: port {p} is held but is not a broadcast; a "
+                               "held input is one lane for all for now")  # fmt: skip
             ports[p] = replace(ports[p], hold=True)
     cl = copy_loops(point.graph, node)
     if cl:  # each port's (copy, lane) -> beat position
@@ -894,6 +894,8 @@ def _unit(point: DesignPoint, name: str, inst: Instance, offsets: Iterator[int])
     for slot, dtype in fill.scalars.items():  # after JOB_BEATS, ROWS and CARRY, in slot order
         width = min(port_dtype(dtype, f"{what}.{slot}")[0], 32)
         unit_csrs += [Csr(c, "rw", next(offsets), width, slot) for c in scalar_csrs(slot, dtype)]
+    if rows == 1 and any(p.hold for p in ports.values()):  # NB (D225): H, the task's, last
+        unit_csrs.append(Csr("HOLD_BEATS", "rw", next(offsets), point.platform.acc_csr.job_width))
     return Unit(name, inst.brm.name, datapath, ports, params, inst.latency,
                 inst.initiation_interval, unit_csrs, fill.op_type, inst.span,
                 dict(fill.scalars), tuple(lp.count for lp in cl))  # fmt: skip

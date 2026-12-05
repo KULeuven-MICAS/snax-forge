@@ -76,14 +76,15 @@ def job_values(inst: Instance, values: Mapping[str, int], fixed: bool = False) -
     ``JOBS`` = n / T and, for a fold, ``JOB_BEATS`` = T, none when its T is ``fixed``
     (the description's ``params.T``), then a bank's ``ROWS``; T is 1 for a unit without a
     fold, and T = 0 is an empty run (JOBS 0); a carried unit's ``CARRY``, its jobs before its first
-    revisit."""
+    revisit; a holding unit's ``HOLD_BEATS``, its H."""
     rate = fold_rate(inst)
     t = 1 if rate is None else values[rate]
     out = {"JOBS": values["n"] // t if t else 0}
     if rate is not None and not fixed:
         out["JOB_BEATS"] = t
     out |= {"ROWS": rows} if (rows := bank_rows(inst)) > 1 else {}
-    return out | ({"CARRY": values["carry"]} if "carry" in values else {})
+    out |= {"CARRY": values["carry"]} if "carry" in values else {}
+    return out | ({"HOLD_BEATS": values["hold"]} if "hold" in values else {})
 
 
 def bank_rows(inst: Instance) -> int:
@@ -98,7 +99,8 @@ def job_writes(units: Mapping[str, Instance], values: Mapping[str, Any], fixed: 
     by unit, the group's units in order) JOBS = n_s / T_s of its last unit s (its firings, T 1
     unless a fold: n_u / ∏ T_v over its first unit u and its folds v, but for a bank fed over a
     held link), then each fold's JOB_BEATS but those in ``fixed`` (CONTRACTS, "Task
-    list"), then each bank's ROWS. A group of several ``chains`` (each head to sink) writes
+    list"), then each bank's ROWS, each carried unit's CARRY and each holding unit's
+    HOLD_BEATS. A group of several ``chains`` (each head to sink) writes
     one JOBS per chain, ``JOBS_<SINK>``, at its sink."""
     if "n" in values:
         ((unit, inst),) = units.items()
@@ -113,7 +115,8 @@ def job_writes(units: Mapping[str, Instance], values: Mapping[str, Any], fixed: 
                     values[chain[-1]]["n"] // t if t else 0))  # fmt: skip
     out += [(u, "JOB_BEATS", v) for u, v in folds.items() if u not in fixed]
     out += [(u, "ROWS", r) for u in values if (r := bank_rows(units[u])) > 1]
-    return out + [(u, "CARRY", v["carry"]) for u, v in values.items() if "carry" in v]
+    out += [(u, "CARRY", v["carry"]) for u, v in values.items() if "carry" in v]
+    return out + [(u, "HOLD_BEATS", v["hold"]) for u, v in values.items() if "hold" in v]
 
 
 def task_beats(values: Mapping[str, Any]) -> int:
@@ -334,21 +337,23 @@ class _Program:
             by_unit = s.values if s.component in self.linked else {s.component: s.values}
             for unit in mine:
                 for slot in self.units[unit].read:
-                    src = by_unit[unit][slot]["from"]
+                    src = by_unit[unit][slot]
                     self.emit(core, *self.scalar(unit, slot, src, s.task_name))
 
-    def scalar(self, unit: str, slot: str, container: str, task: str) -> list[str]:
-        """The writes of a slot read from ``container`` into its CSR (two at 64 bits, low word
-        first): data.h's element 0, extended to the scalar's dtype (the unit's opType)."""
+    def scalar(self, unit: str, slot: str, src: Mapping[str, Any], task: str) -> list[str]:
+        """The writes of a slot into its CSR (two at 64 bits, low word first): read ``from`` a
+        container, data.h's element 0, or this task's literal ``value``, extended to the
+        scalar's dtype (the unit's opType)."""
         from snax_forge.gen.accelerator import scalar_csrs
         from snax_forge.gen.data import ctype
 
         (u,) = [x for x in self.acc.units if x.name == unit]
         dtype = u.scalars[slot]
-        value = f"{self.l2_symbol(container, task)}[0]"
+        literal = "value" in src
+        value = f"({src['value']})" if literal else f"{self.l2_symbol(src['from'], task)}[0]"
         names = [self.csr(c, unit, task) for c in scalar_csrs(slot, dtype)]
         if len(names) == 1:
-            return [f"csrw_ss({names[0]}, {value});"]
+            return [f"csrw_ss({names[0]}, {f'({ctype(dtype, slot)})' if literal else ''}{value});"]
         wide = f"(uint64_t)({ctype(dtype, slot)}){value}"
         return [f"csrw_ss({names[0]}, (uint32_t){wide});",
                 f"csrw_ss({names[1]}, (uint32_t)({wide} >> 32));"]  # fmt: skip

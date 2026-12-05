@@ -1,7 +1,7 @@
 # HWCOST's tables, copied as they are by util/import_costs.py (pixi run import-costs)
 repo: https://github.com/KULeuven-MICAS/snax-forge-experiments
-commit: 773f4d2e1a97c582c58a511f015ab5ba801004ed
-block_table: results/char/nangate45/char.json sha256 d87d07509708b5da1cffc044b9daa1ea724630a90ebd1cbe81de63ac0cced82a
+commit: 38c2a36dbee6cd04ce75a554ce10fe298c3bed56
+block_table: results/char/nangate45/char.json sha256 de06a0544942bda3dcbe133afaeb84894b12cf41df33c957d31bad9988798289
 ram_table.csv: results/ram/nangate45/ram_table.csv sha256 bcc260759f272102ee599f9a57aa16be0d498b550a71d2720748a7a94b1da138
 streamer.csv: results/strm/nangate45/streamer.csv sha256 43819477f874491139fb602f0ea2417696c50fb94575b63b00405743e3da1900
 xbar.csv: results/strm/nangate45/xbar.csv sha256 47d5a9fee05f4761fd255c566da7d6328f2d17b72bb31df7c58f2496858dafd3

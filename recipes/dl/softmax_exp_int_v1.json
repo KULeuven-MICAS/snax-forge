@@ -1,0 +1,94 @@
+{
+ "name": "softmax_exp_int_v1",
+ "id": "softmax_exp_int_hold_link",
+ "description": "The integer softmax's row max, then its exp linked into its row sum, in row order: `max` (an adder tree at op max) writes m to L1; `exp` (simd at iexp, W lanes over a row) into `sum` (an adder tree, T = M / W) over a wire, one group, e never in L1. m is a broadcast held for its row's M / W firings (HOLD_BEATS, D225), so a row's beats reach the sum one after another.",
+ "kernel": "softmax_exp_int",
+ "symbols": {
+  "N": "N",
+  "M": "M"
+ },
+ "params": {
+  "N": 32,
+  "M": 32,
+  "W": 8
+ },
+ "steps": [
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "max_map",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "max_map_1",
+    "factor": "W"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "max",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "rowmax"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_softmax_exp_int_softmax_exp_int_22",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_softmax_exp_int_softmax_exp_int_22_1",
+    "factor": "W"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "kernel_softmax_exp_int_softmax_exp_int_23",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "exp"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_1",
+    "factor": "W"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "sum"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "e",
+    "depth": 0,
+    "group": "softmax_exp"
+   }
+  }
+ ]
+}
