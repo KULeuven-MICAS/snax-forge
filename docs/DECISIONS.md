@@ -7,7 +7,7 @@ Rules (D117):
 - An entry is a choice with a real alternative that someone may want to reverse: direction, ownership, the interfaces between components, the order of work. Implementation details live in the module's docstring and its tests.
 - An entry says what was decided, why, and where the detail lives, in a few short bullets; an edge case only when there is one. A change is written into the entry, not chained after it.
 - Entries merged into one keep all their numbers in its heading, so a cite of any of them still finds it. A number is never changed or reused; the text of a removed entry is in git history.
-- A new decision gets the next free number, under the area it belongs to. Next free number: **D225** (D212–D214 left to E2E1's image pipeline).
+- A new decision gets the next free number, under the area it belongs to. Next free number: **D226** (D212–D214 left to E2E1's image pipeline).
 
 Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29–D45, D47–D50, D53, D54, D56, D58–D63, D65–D67, D69, D74, D76–D78, D80, D81, D83, D88–D97, D100, D101, D103, D104, D106, D107, D109, D110, D114, D115, D119, D124, D127, D128, D132, D133, D138–D141, D151, D156, D159, D160, D181.
 
@@ -324,7 +324,7 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Why:** a model's units differ in shape (keyword spotting's depthwise reads 3 × 3 words, its pointwise 8, its conv's bias 32 in a row), so with D169 alone no two of them could share a mover; laid as runs, all five layer types share one set of movers (102 crossbar inputs down to 56). The streamer already takes its spatial strides and channel enables per task, so only the program's strides change.
 - **Where:** `design/streamers.py` (`mover_bounds`, `mover_strides`, `shared_movers`), `lower/c.py`; CONTRACTS, "Recipe" (`share_ports`) and "Accelerator RTL spec"; `recipes/dl/ds_cnn_v1_1`.
 
-### D224 — A port mux gives an idle group's units zeros
+### D225 — A port mux gives an idle group's units zeros
 
 - **Decided:** on a shared reader mover, a user whose group is not selected gets data 0, not the mover's data; its valid was already 0, and the writer side already takes only the selected user's data.
 - **Why:** with the mover's data wired to every user, every unit on a shared mover computed on every group's beats. At gate level keyword spotting's shared model spent about 2.4 µJ of its 8.3 in units that were idle, so sharing the movers cost energy where SNAX-GVSoC, which counts only the units that fire, saved it. The zeros cost one AND a bit of each user's data.

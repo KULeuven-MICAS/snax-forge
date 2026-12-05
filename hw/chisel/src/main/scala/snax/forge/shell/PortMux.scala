@@ -58,7 +58,7 @@ class PortMuxPorts(val set: SetSpec, val selWidth: Int) extends Record {
   *
   * `sel_i`, PORT_MUX_SEL, is the selected group's index in `port_mux.groups`; a user is selected when its group is. Per
   * reader mover: each user's data is the mover's low `num_channel * 64` bits when selected, else 0, so the units of the
-  * groups not selected see no switching inputs (D224); its valid is the mover's valid when selected, else 0; the
+  * groups not selected see no switching inputs at all; its valid is the mover's valid when selected, else 0; the
   * mover's ready is its selected user's ready, 0 when the selected group has no user on it. Per writer mover: its data
   * is the selected user's zero-padded to the mover's width, its valid that user's valid, both 0 with no selected user;
   * each user's ready is the mover's ready when selected, else 0. A valid depends on valids and the select only, never
