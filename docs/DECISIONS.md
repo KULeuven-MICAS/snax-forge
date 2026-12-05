@@ -7,7 +7,7 @@ Rules (D117):
 - An entry is a choice with a real alternative that someone may want to reverse: direction, ownership, the interfaces between components, the order of work. Implementation details live in the module's docstring and its tests.
 - An entry says what was decided, why, and where the detail lives, in a few short bullets; an edge case only when there is one. A change is written into the entry, not chained after it.
 - Entries merged into one keep all their numbers in its heading, so a cite of any of them still finds it. A number is never changed or reused; the text of a removed entry is in git history.
-- A new decision gets the next free number, under the area it belongs to. Next free number: **D225**, then **D229** (D212–D214 left to E2E1's image pipeline; D226–D228 are E2E3's).
+- A new decision gets the next free number, under the area it belongs to. Next free number: **D229** (D212–D214 left to E2E1's image pipeline).
 
 Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29–D45, D47–D50, D53, D54, D56, D58–D63, D65–D67, D69, D74, D76–D78, D80, D81, D83, D88–D97, D100, D101, D103, D104, D106, D107, D109, D110, D114, D115, D119, D124, D127, D128, D132, D133, D138–D141, D151, D156, D159, D160, D181.
 
@@ -158,7 +158,7 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 
 ### D186 — A broadcast input: one lane given to all
 
-- **Decided:** an input of a lane-wise datapath (`SimdLanes`, `Mac`) whose memlet lacks the spatial variable is read as one lane a beat and wired to all W lanes (`ShellWrapper`'s `<unit>_<port>_bcast`, `SnaxGroup` beside `SnaxSlicer`). `bind` derives it from the memlet and refuses it where lanes do not compute alone, or on a linked port (but a held one, D197), seed or output. `accelerator.json` marks `"broadcast": true`; channels and d_in follow from one lane (D180); kept for a row it is also a hold (D190). Priced as wires.
+- **Decided:** an input of a lane-wise datapath (`SimdLanes`, `Mac`) whose memlet lacks the spatial variable is read as one lane a beat and wired to all W lanes (`ShellWrapper`'s `<unit>_<port>_bcast`, `SnaxGroup` beside `SnaxSlicer`). `bind` derives it from the memlet and refuses it where lanes do not compute alone, or on a linked port (but a held one, D197), seed or output. `accelerator.json` marks `"broadcast": true`; channels and d_in follow from one lane (D180); kept for a row it is also a hold (D190, D225). Priced as wires.
 - **Why:** the column form reads y₂[i] once a beat for all lanes; a W-lane stream would cost W times the reads and a copy.
 - **Where:** `sandbox/transforms.py`, `design/streamers.py` (`is_broadcast`); CONTRACTS, "Accelerator RTL spec".
 
@@ -240,9 +240,15 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 
 ### D190 — A held input: read once a row, kept for the row
 
-- **Decided:** a banked unit's input whose memlet uses none of the bank's row loops (bicg's r[i] across s's row) is read once every R firings and kept in a register of its element's width: its streamer skips the row loops, taken on a row's first firing when `row` wraps, so no CSR. `bind` derives it from the memlet, as the broadcast (D186); `accelerator.json` marks `"hold": true`. Only a broadcast input of a banked `Mac` for now; it may come over a link instead of a streamer (D197).
+- **Decided:** a banked unit's input whose memlet uses none of the bank's row loops (bicg's r[i] across s's row) is read once every R firings and kept in a register of its element's width: its streamer skips the row loops, taken on a row's first firing when `row` wraps, so no CSR. `bind` derives it from the memlet, as the broadcast (D186); `accelerator.json` marks `"hold": true`. A broadcast input of a banked `Mac`; it may come over a link instead of a streamer (D197). A lane-wise unit without a bank holds by D225.
 - **Why:** r[i] is the same for the N/W beats of row i; read every beat it costs N/W times the reads and the slicer's pops.
 - **Where:** `design/streamers.py` (`is_held`); CONTRACTS, "Accelerator RTL spec"; snax-gvsoc's `snax/snax_group_rule.py`.
+
+### D225 — A held broadcast on a unit without a bank, for HOLD_BEATS firings
+
+- **Decided:** a broadcast input (D186) of a lane-wise unit without a bank (`SimdLanes`; every port at rate 1) whose memlet uses none of the innermost firing loops is held: its streamer skips those loops (one beat for every H firings), the unit takes the beat on firing d where d mod H = 0 and keeps it in a register of its element's width for the H firings, as D190's bank does with its rows. H is the product of the counts of the innermost firing loops that every held input of the unit skips; all of a unit's held inputs share one H, and the design check `connect.hold` refuses held inputs that would need different H, or a held input of such a unit that comes over a link. H is a per-task CSR, `HOLD_BEATS` (rw, the job counter's width, the unit's last CSR), written by LOWER from the task's loops (`hold`); a bank's held inputs keep D190's rows, so a unit has either a bank or HOLD_BEATS, not both. The unit is not a sink: it gives one result a firing as before; its control counts its firings mod HOLD_BEATS in a register of its own (`<unit>_hold_count`).
+- **Why:** the softmax's row max and its reciprocal are one value a row, read for every beat of the row; read every beat they cost H times the reads and the slicer's pops, and the slicer cannot re-read a slice. Holding them keeps the beats of a row in order, so the exp can feed the row sum over a link (T2). Any per-row value (a layer norm's mean and scale) takes the same path. A CSR costs the counter a job-width register where a bank's row is log₂ R bits; agreed with Ryan on 5 Dec.
+- **Where:** `design/streamers.py` (`is_held`, `hold_loops`, `hold_beats`), `design/check.py` (`connect.hold`), `lower/derive.py`, `lower/c.py`, `gen/accelerator.py`, `gen/rtl.py`, `estimate/cycles.py`; snax-gvsoc's `snax/snax_group_rule.py`, `snax/snax_group.hpp` and its group cases `hold_beats_*`; Chisel's `ctrl.GroupRule` and `ShellWrapper`; CONTRACTS, "Accelerator RTL spec" and "Task list"; `recipes/dl/softmax_exp_int_v1`.
 
 ### D191 — A fold's unfinished outputs stay in a bank inside the unit
 

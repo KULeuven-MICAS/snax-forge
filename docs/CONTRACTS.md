@@ -264,7 +264,7 @@ What `bind` checks:
 
 - The spatial maps just around the spatial map are copies of the unit (D217), any number of levels; every map further out is `temporal`, its firing loops; the lanes param comes from the spatial bound. A `link` or `fork_read` joins units copied alike.
 - The tasklet's code equals the BRM's `function.code` (section 3). A folding output without the spatial variable is one lane (D102); an input without it is a broadcast (D186), on a lane-wise datapath only (`SimdLanes`, `Mac`).
-- A carried fold (D192) needs a `seed` port at `seed` 1. A `Mac`'s `rows` R (D191) takes the innermost firing loops its output uses whose counts multiply to R; an input using none of them is held (D190).
+- A carried fold (D192) needs a `seed` port at `seed` 1. A `Mac`'s `rows` R (D191) takes the innermost firing loops its output uses whose counts multiply to R; an input using none of them is held (D190). A broadcast of a lane-wise unit without a bank whose memlet uses none of the innermost firing loops is held for their H firings (D225).
 - A fused nest binds as one fold (`lane_fold`) or one code; a tasklet that needs `fuse_map` or `split_reduce` first is refused with that fix (D150).
 
 ### The library's recipes
@@ -417,6 +417,7 @@ The `platform` and `graph` stages run independently, `connect` when both passed,
 | `connect.pack` | a port neither wired nor sliced (an input) or packed (an output) (D142 · D174 · D180), below |
 | `connect.pad` | a fold reading through a tail what an accelerator wrote, unless the producer's tasklet on its pad values gives the fold's identity (D144), below |
 | `connect.halo` | a halo whose unit does not read its container on its taps (D211) |
+| `connect.hold` | a unit without a bank whose held inputs would need different H (they skip innermost loops of different counts), or whose held input comes over a link (D225) |
 | `connect.num_ch` | a `num_ch` other than the derived one (W / num_slc, or 1 for a packed output or a sliced input; D142 · D174 · D180); the message lists the values that would fit |
 | `connect.xbar_inputs` | more crossbar inputs than `l1.max_xbar_inputs`, below |
 | `share.shape` | a shared set's user whose spatial bounds neither fit in its mover's first channels nor form a run of words (D169, D222, `design/streamers.py`'s `shared_movers`) |
@@ -501,7 +502,7 @@ A task list is `name` and `steps`, each with an `op`:
 |---|---|
 | `streamer` | `base`, `temporal_bounds`, `temporal_strides`, `spatial_strides`, in bytes and bank words (D142) |
 | `dma` | `direction` (`l2_to_l1`, `l1_to_l2`, `l1_to_l1`); `src` and `dst`, each with bounds and strides, innermost first, the same bounds on both, an L1 side with `base`, an L2 side with `symbol` (its container's `data.h` array); `size`, optional, a burst's bytes (D182). Without it each step moves a wide beat, one `snrt_dma_start_1d` or `_2d`; with it each step of the innermost loop is one burst of `size` bytes, that loop one `snrt_dma_start_2d`'s repeat and every outer loop a C `for` |
-| `accel` | `n`, then each named rate (`T`), then each slot read from a scalar as `{"from": <container>}` (axpy's `k1: {"from": "alpha"}`) or written from the node's literal as `{"value": <int>}` (`csrs`, D228), written to the slot's CSR before START |
+| `accel` | `n`, then each named rate (`T`), `carry` for a carried unit (D192), `hold` for a unit holding without a bank (its H, at least 2, written to HOLD_BEATS, D225), then each slot read from a scalar as `{"from": <container>}` (axpy's `k1: {"from": "alpha"}`) or written from the node's literal as `{"value": <int>}` (`csrs`, D228), written to the slot's CSR before START |
 
 - **A streamer's strides**: the fastest spatial loop runs S_0 / num_slc channels, its stride num_slc × the element stride × the itemsize; every other stride is the element stride × the itemsize; `base` is the layout's base plus the offset's bytes.
 - **An idle mover** (another group's in the same encapsulated set, D148): every temporal bound 0 and every temporal stride a bank word, never 0.
@@ -523,7 +524,7 @@ A task list is `name` and `steps`, each with an `op`:
 `lower/derive.py`, per accelerated node in execution order: `load_<C>` for each input not yet in L1 (or `transpose_<C>`), and before the first write of a container with an L2 home that a later read takes where no earlier write did (a padded buffer whose border stays the input's zeros), a task per streamer, the accelerator task (`n` and each named rate, D102), one `start` of them all, `store_<C>` for each output written for the last time; at the end one `sync` per non-transient output.
 
 - **Encapsulated**: each task also configures the other groups' movers idle, and its `start` launches every mover.
-- **A linked group** is one task `<node>_<group>`: streamers only on the ports on no link, and one accelerator task whose `values` are each unit's, by unit. The program writes JOBS = n_s / T_s of the chain's last unit s (n_u / ∏ T_v over its first unit u and its folds v, but across a held link, D197), each fold's JOB_BEATS, each bank's ROWS (D191), each carried unit's CARRY (D192), and a `JOBS_<SINK>` per chain (D189), a chain with a join one JOBS at its sink (D215). A fork's buffer holds at least the folds' T between the fork and its reader's held input (D196). A join behind a fork is refused when one branch into it holds no beat (every unit before it at latency 0, its links wires, back to the fork) and another from the same fork does: the error says to link the first with a depth of 1 (D215).
+- **A linked group** is one task `<node>_<group>`: streamers only on the ports on no link, and one accelerator task whose `values` are each unit's, by unit. The program writes JOBS = n_s / T_s of the chain's last unit s (n_u / ∏ T_v over its first unit u and its folds v, but across a held link, D197), each fold's JOB_BEATS, each bank's ROWS (D191), each carried unit's CARRY (D192), each holding unit's HOLD_BEATS (D225), and a `JOBS_<SINK>` per chain (D189), a chain with a join one JOBS at its sink (D215). A fork's buffer holds at least the folds' T between the fork and its reader's held input (D196). A join behind a fork is refused when one branch into it holds no beat (every unit before it at latency 0, its links wires, back to the fork) and another from the same fork does: the error says to link the first with a depth of 1 (D215).
 - **In place**: a writer never waits for a reader it starts with, allowed only when the reader is a port of its own unit visiting the same addresses in the same order.
 - **A packed output** (D174): its writer's innermost loop of n pushes at stride s = W · b / 8 bytes becomes $(\lceil n / d_{out} \rceil, d_{out}\thinspace s)$; a sliced input's reader (D180) the same with d_in.
 - **A halo** (D211): its first tap's reader is one loop of its beats, W elements a step (a sliced reader then over d_in as any), or a link gives them; its later taps have no streamer.
@@ -630,14 +631,14 @@ A unit:
 |---|---|
 | `name`, `brm`, `datapath` | the bind's instance, its BRM, a catalogue datapath |
 | `copies` | a copied unit's copy levels, their counts outermost first (D217): the unit is that many datapaths firing in lockstep under the group's one control; absent without copies |
-| `ports` | per BRM port, in its order: `port` (the datapath's), `dir`, `dtype`, `lanes` (one copy's); an outer output that a packer feeds also `d_out`, an outer input that a slicer feeds `d_in` (each absent at 1, D174 · D180); a broadcast input `broadcast` true (absent when false, D186): its lanes stay the unit's, its stream carries one; a held input `hold` true (absent when false, D190): read once a bank row; a carried seed `carry` true (D192): the unit's own output, 0 on its first CARRY jobs; on a copied unit, `beat` `{copies, lane}` (D217): lane l of the copy with indices c_i (outermost first) is element l · `lane` + Σ c_i · `copies[i]` of the port's beat, its spatial bounds fastest first as its streamer's; a level the port shares (an input only), a broadcast and a lane of one have stride 0 |
+| `ports` | per BRM port, in its order: `port` (the datapath's), `dir`, `dtype`, `lanes` (one copy's); an outer output that a packer feeds also `d_out`, an outer input that a slicer feeds `d_in` (each absent at 1, D174 · D180); a broadcast input `broadcast` true (absent when false, D186): its lanes stay the unit's, its stream carries one; a held input `hold` true (absent when false, D190): read once a bank row, or on a unit with HOLD_BEATS once every HOLD_BEATS firings (D225); a carried seed `carry` true (D192): the unit's own output, 0 on its first CARRY jobs; on a copied unit, `beat` `{copies, lane}` (D217): lane l of the copy with indices c_i (outermost first) is element l · `lane` + Σ c_i · `copies[i]` of the port's beat, its spatial bounds fastest first as its streamer's; a level the port shares (an input only), a broadcast and a lane of one have stride 0 |
 | `opType` | a SIMD or `Mac` unit's op type, NumPy's result type of its inputs or of the kernel's casts (D143 · D175) |
 | `params` | only what the ports do not give: `op`, a baked slot (relu's `k`), a `Mac`'s `accumulate` and `regOut` and its bank's `rows` (absent at 1, D191), `T` when fixed at design time (then no JOB_BEATS), `narrowMul` true on a `Mac` and a `SimdLanes` with a product (mul, axpby, an axpbypcz with a k) when the design point's `narrow_mul` is (D207; absent otherwise, the catalogue's default false) |
 | `scalars` | each slot read from a scalar and its type (axpy's `{"k1": "int32"}`), each an R/W CSR with its datapath `pin` |
 | `timing` | `latency`, `ii`, `span` (the cycles a unit reads one input in place; its throughput is one beat per max(ii, span)) |
 | `csrs` | its R/W CSRs |
 
-A CSR is `name`, `access` (`rw`, `ro`), `offset` from the shell's first CSR, `width` (START 1, JOBS, every JOB_BEATS and CARRY `acc_csr.job_width`, ROWS the bits of `rows`, STATUS 2, BUSY_COUNTER `busy_counter_width`), `pin` (a scalar's). A reader checks offsets and widths and never recomputes them.
+A CSR is `name`, `access` (`rw`, `ro`), `offset` from the shell's first CSR, `width` (START 1, JOBS, every JOB_BEATS, CARRY and HOLD_BEATS `acc_csr.job_width`, ROWS the bits of `rows`, STATUS 2, BUSY_COUNTER `busy_counter_width`), `pin` (a scalar's). A reader checks offsets and widths and never recomputes them.
 
 - **`movers`**, with `share_ports`: per mover `{name (reader<k>, writer<k>), role, num_channel, masked, users}`, each user `{group, port, num_channel}`.
 - **`port_mux`**: `{groups (in PORT_MUX_SEL's order), csr}`; PORT_MUX_SEL is the accelerator's last CSR, R/W.
@@ -715,9 +716,9 @@ Each a `GenError`, before anything is written: the entry (`gen.tag`); a unit (`g
 
 ### The CSRs
 
-Per accelerator and per group in order, from offset 0 (D146): START (R/W), JOBS (R/W; a `JOBS_<SINK>` per chain, D189), each unit's R/W CSRs (JOB_BEATS for a fold without `params.T`, ROWS for a bank, CARRY for a carried seed, then its scalars, a 64-bit one as two, low word first), STATUS (R/O), BUSY_COUNTER (R/O). With c_g a group's chains, f_u = 1 for a fold without `params.T`, b_u = 1 for a bank, s_u = 1 for a carried seed and k_u a unit's scalar CSRs:
+Per accelerator and per group in order, from offset 0 (D146): START (R/W), JOBS (R/W; a `JOBS_<SINK>` per chain, D189), each unit's R/W CSRs (JOB_BEATS for a fold without `params.T`, ROWS for a bank, CARRY for a carried seed, then its scalars, a 64-bit one as two, low word first, then HOLD_BEATS for a unit holding without a bank, D225), STATUS (R/O), BUSY_COUNTER (R/O). With c_g a group's chains, f_u = 1 for a fold without `params.T`, b_u = 1 for a bank, s_u = 1 for a carried seed, k_u a unit's scalar CSRs and h_u = 1 for a unit with HOLD_BEATS:
 
-$$rw = \sum_g \Big(1 + c_g + \sum_u (f_u + b_u + s_u + k_u)\Big), \qquad ro = 2G$$
+$$rw = \sum_g \Big(1 + c_g + \sum_u (f_u + b_u + s_u + k_u + h_u)\Big), \qquad ro = 2G$$
 
 All are in `<tag>_csr`, BUSY_COUNTER in `<tag>_peripherals` (D152, D168). Per group:
 
@@ -774,7 +775,7 @@ A group's control unit follows snax-gvsoc's `SnaxGroupRule` (`snax/snax_group.hp
 - **Classes**, at the units owning the outer outputs: stall_out > busy > stall_in > flush.
 - **Span**: a unit reads lane l in place at span S, firing on lane S − 1.
 - **A bank** (D191): R rows of sums, `row` = the beat mod ROWS (ROWS ≤ R); a job of T firings gives ROWS results; a chain's sink only, seeded a beat a row (D194).
-- **A carried seed** (D192) is 0 while the unit's jobs counter is below CARRY; **a held input** (D190) is taken where `row` = 0; a **forked input** (D189) when every head fires.
+- **A carried seed** (D192) is 0 while the unit's jobs counter is below CARRY; **a held input** (D190) is taken where `row` = 0, a unit's without a bank (D225) where its `<unit>_hold_count`, its firings mod HOLD_BEATS, is 0; a **forked input** (D189) when every head fires.
 - **A held link** (D197) into a bank is popped where `row` = 0 (the unit's `take`), so its producer gives a result every ROWS of the bank's firings; **a fork link** (D196) is a ring of D beats in the control unit (`<head>_<to>_fork_occupancy` and its slots), loaded when the fork's units fire and popped by its consumer's firing, the fork held while the ring is full and its consumer does not pop.
 - **A halo** (D211) on a unit of span 1 and no bank: a `HaloLink` (`<tag>_<container>_halo`) between its first tap's slicer, reader or link and the unit's taps, `load` the control's. Its link loads N + H times a run, N the unit's firings: **fill**, the first H loads take the source's beats and the unit does not fire, with no room needed (`<unit>_halo_fill`); **steady**, each later source beat is loaded as the unit fires once, taking every tap in that cycle; **flush**, after the source's last beat (a source counter, the unit's digits, tells) the control loads H zeros (`in` held at 0), the unit firing on each, the source not popped. So the source gives N beats, popped by the loads (a reader's ready, a link's take), and the run takes H cycles more than N. A fill load is busy, one waiting for its reader stall_in.
 - **Counting** (D153): a register only for what a firing changes, counting up; every counter job_width bits, a fixed T a ⌈log₂ T⌉-bit counter. Done is the sink's JOBS-th push.
@@ -801,7 +802,7 @@ These plus the streamers' fill (3, or 2 for a one-input unit) are the expected B
 - `clk_i`, `rst_ni` (active low); `csr_req_addr_i`, `csr_req_data_i` (32 bits), `csr_req_write_i`, `csr_req_valid_i`, `csr_req_ready_o`, `csr_rsp_data_o` (32 bits), `csr_rsp_valid_o`, `csr_rsp_ready_i`.
 - Per input port k, numbered across the sets in set order, `stream2acc_<k>_data_i`, `_valid_i`, `_ready_o`; per output port `acc2stream_<k>_data_o`, `_valid_o`, `_ready_i`, in the order of `inputs` and `outputs`. Data is `num_channel × 64` bits, lane i at bits `[w(i+1)-1 : wi]` (D142).
 - Per group `<group>_busy_o` and `<group>_done_o`.
-- Between port and unit: a `FifoPacker` (`<unit>_<port>_packer`, D174) or `FifoSlicer` (`<unit>_<port>_slicer`, D180) on a one-word port, `<unit>_<port>_bcast` for a broadcast (D186), `<unit>_<port>_hold` for a held input (D190) or a held link's one-lane beat (D197); a shared accelerator's (D169) movers and port mux, selected by PORT_MUX_SEL.
+- Between port and unit: a `FifoPacker` (`<unit>_<port>_packer`, D174) or `FifoSlicer` (`<unit>_<port>_slicer`, D180) on a one-word port, `<unit>_<port>_bcast` for a broadcast (D186), `<unit>_<port>_hold` for a held input (D190, D225) or a held link's one-lane beat (D197); a shared accelerator's (D169) movers and port mux, selected by PORT_MUX_SEL.
 
 ### The shared cases
 
@@ -981,7 +982,7 @@ A group's fields:
 | `counter` | `cycles` + `fill`: the expected BUSY_COUNTER (below) |
 | `bank_bound` | ⌈Σ over its outer ports of beats × num_ch / `l1.n_banks`⌉, the fewest cycles of L1 time its streams take (null without a platform) |
 | `channels`, `words_per_cycle` | the sum of num_ch over its outer ports; the 64-bit words they move per cycle |
-| `bits`, `ctrl_bits` | per unit and buffer link its datapath's register bits (the catalogue's `flops`; a bank's R rows, while the catalogue's `Mac` has no `rows` its flops times R, and a held input's element, D190 · D191; the bank's read muxes and row enables are its lookup's comb, D193), a packed output's `FifoPacker` by `<unit>.<port>` ((d_out − 1) · W · b held, ⌈log₂ d_out⌉ count; D174), a sliced input's `FifoSlicer` by `<unit>.<port>` (64 held, ⌈log₂ d_in⌉ count, 1 full; D180), and its control unit's (`estimate/bits.py`): the cost model's counts (D154) |
+| `bits`, `ctrl_bits` | per unit and buffer link its datapath's register bits (the catalogue's `flops`; a bank's R rows, while the catalogue's `Mac` has no `rows` its flops times R, and a held input's element, D190 · D191 · D225; the bank's read muxes and row enables are its lookup's comb, D193), a packed output's `FifoPacker` by `<unit>.<port>` ((d_out − 1) · W · b held, ⌈log₂ d_out⌉ count; D174), a sliced input's `FifoSlicer` by `<unit>.<port>` (64 held, ⌈log₂ d_in⌉ count, 1 full; D180), and its control unit's (`estimate/bits.py`): the cost model's counts (D154) |
 | `cost` | on a technology, its units', links' and control unit's area and energy, and the totals (section 14) |
 
 ### The expected BUSY_COUNTER
