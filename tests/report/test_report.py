@@ -518,7 +518,8 @@ def test_design_md_costs_each_group_beside_its_cycles(dot1):
     )
     assert (f"Design on nangate45: about {sig3(e.area_um2)} µm² ({sig3(e.area_design_um2)} µm² "
             "without the banks, the DMA and the cluster's core and rest) and "
-            f"{e.energy_nj:.3f} nJ per run.") in text  # fmt: skip
+            f"{e.whole_nj:.3f} nJ per run for the whole cluster at 2.5 ns ({e.energy_nj:.3f} nJ "
+            "the six parts' dynamic energy).") in text  # fmt: skip
     # an area shown to 3 significant figures, an energy to 3 decimals
     assert (
         "| vsum | vsum | TreeAccumulate | measured | 16 | 64 | 1 140 | 339 | 2.635 | 0.042 |"

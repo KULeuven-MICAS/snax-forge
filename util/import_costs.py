@@ -7,7 +7,8 @@ Copies, as they are, the block table ``results/char/<tech>/char.json`` (clock-ga
 ``results/strm/<tech>/``'s ``streamer.csv``, ``xbar.csv`` and ``xbar_kinds.json`` (the crossbar's
 read-only and write-only inputs), ``results/cluster/<tech>/cluster_fixed.json`` (the cluster's
 fixed parts), ``results/snb/<tech>/dma_copy.json`` (the DMA engine's price per burst) and
-``results/cluster/<tech>/model_fit.json`` (the refusal fractions, the idle floor, the transfer beat); then writes ``<tech>/SOURCE`` with the repository, its commit
+``results/cluster/<tech>/model_fit.json`` (the refusal fractions, the idle floor, the transfer beat) and
+``results/cluster/<tech>/clock_scale.json`` (the factors that state energy at a faster clock); then writes ``<tech>/SOURCE`` with the repository, its commit
 and each file's path and sha256 (no date, so a re-run that brings nothing new changes nothing). By default it fetches the latest main of
 snax-forge-experiments (a shallow ``git clone`` into a temporary folder); ``--experiments DIR``
 takes a local checkout instead, which must be clean. Run by hand when the tables change, never
@@ -40,6 +41,7 @@ PATHS = {
     ),
     "dma_copy.json": ("{tech}/dma_copy.json", "results/snb/{tech}/dma_copy.json"),
     "model_fit.json": ("{tech}/model_fit.json", "results/cluster/{tech}/model_fit.json"),
+    "clock_scale.json": ("{tech}/clock_scale.json", "results/cluster/{tech}/clock_scale.json"),
 }
 
 
@@ -53,7 +55,7 @@ def sha256(path: Path) -> str:
 
 
 def copy(src: Path, tech: str, out: Path) -> str:
-    """Copy the seven files of ``tech`` from the checkout ``src`` under ``out`` (``snax_forge/char/``)
+    """Copy the eight files of ``tech`` from the checkout ``src`` under ``out`` (``snax_forge/char/``)
     and write ``<tech>/SOURCE``; returns the commit."""
     if git(src, "status", "--porcelain"):
         sys.exit(f"{src} has uncommitted changes: import from a clean checkout")

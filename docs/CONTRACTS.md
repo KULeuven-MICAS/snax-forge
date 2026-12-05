@@ -315,7 +315,7 @@ The `drawing` is `{nodes, edges, outlines, tasks}`; positions are the page's, ne
 | edge `via` | a fork's other reader's edge (D189): `{node, port}` of the first reader, whose hops to the container a click on it lights too |
 | outline | `id` (`grp:`, `acc:`, `block:`), `kind`, `text`, `sel`, `parent`; a group that took an open block's boxes also `block` (the first), its text naming the others (`group bicg_types · from matvec, matvec_1`) |
 
-- **The cost's bars**: the area in the six parts and the core and the rest (D200); the energy in the six parts, dynamic. A "with leakage" checkbox, off by default, adds the design's leakage as one striped segment (the cost's `leakage`: its power, its energy over the estimate's cycles at 10 ns, the bar's `parts`; D201), for comparison only.
+- **The cost's bars**: the area in the six parts and the core and the rest (D200); the energy in the six parts, dynamic. A "with leakage" checkbox, off by default, adds the design's leakage as one striped segment (the cost's `leakage`: its power, its energy over the estimate's cycles at the platform's clock, the bar's `parts`; D201 · D224); the energy per run shown beside is the whole cluster's.
 - The URL hash holds the whole view: `step=`, `sel=`, `cmp=`, `tech=`, `open=`, `fold=`, `focus=1`, `zoom=` and `zoomc=`.
 - **Bindings** is a tree, `{kind: accelerator | group, name, children}` down to `{kind: entry, index}` into `entries`.
 - **One box per configuration**: every bound group is an outline, lightly tinted, holding its units, links, slicers and packers (D174, D180) and the loops that drive only it; a closed block (D166) is one box inside its firing loops, and inside its group's outline when all its units are in that group. A container on a link has no slicer or packer and is drawn as a link, in its group's outline when its writer is in a closed block. A link's reader loops are drawn on its writer's when they match level by level, or match its outer ones where the writer folds over the rest (a sum read once a row: the reader's map a chip on the row loop).
@@ -333,6 +333,7 @@ The SNAX cluster around the accelerators (D84): a file in `platforms/` that neve
 | `acc_csr` | the widths of the accelerator's CSRs (below) |
 | `l1`, `l2` | the memories (below); `l2` null for an L1-only cluster |
 | `wait_mode` | `poll` or `signal` (the program refuses `signal`, `c.signal`) |
+| `clock_ns` | the cluster's clock, the period every energy is stated at (D201 · D224; 2.5 on both platforms); null: the cost tables' 10 ns |
 | `streamers` | the streamer shell: `default`, then an entry per streamer it changes (below) |
 
 `L1Config` (`design/platform.py`):
@@ -939,10 +940,10 @@ With `--energy` (D177), the flow runs the program again with only the `summary` 
 | `total` | nJ per part over every window |
 | `program` | nJ per part over the program's windows, every one but `boot` and `check` (the default build's one window), the cycles a profile's `total_cycles` counts; `paper/`'s dynamic columns |
 | `static` | the estimate's six parts for one run of the accelerator, with the counts they were priced on |
-| `background` | what a cycle costs whatever the accelerators do (D201): `design_uw` (the six parts' leakage), `core_uw`, `rest_uw`, `idle_pj_cycle` (the core's and the rest's idle floor; the DMA's is in its part, D205), `clock_ns` |
+| `background` | what a cycle costs whatever the accelerators do (D201 · D224): `design_uw` (the six parts' leakage), `core_uw`, `rest_uw`, `idle_pj_cycle` (the core's and the rest's idle floor on the table's prices; the DMA's is in its part, D205), `clock_ns` (the platform's), `k` (the clock's factors, section 14) |
 | `background_total` | nJ per line over every window: `leak_design`, `leak_core`, `leak_rest`, `idle` |
 
-The background stands beside the dynamic energy and never enters `total`; `energy.md` shows it per window in its own table. An `energy.json` written before it reads with none.
+The background stands beside the dynamic energy and never enters `total`; `energy.md` shows it per window in its own table, with "all", the whole cluster: the dynamic energy by $k_{dyn}^{d}$ and every line. `EnergyRun.program_whole` is the same over the program's windows. An `energy.json` written before the background reads with none, one written before the factors with `k` 1.
 
 ## 13. Estimate
 
@@ -964,7 +965,7 @@ The ideal estimate of a bound graph (D155, `estimate/`), with or without a platf
 | `l1_footprint`, `l1_size` | the bytes placed in L1, and the platform's L1 size |
 | `ports` | per outer port `<instance>.<port>`: `container`, its streamer's `loops`, `beats` (a halo's stream one loop, D211), `num_ch` |
 | `splits` | per split map with a tail: `n`, `w`, `lane_use` = n / (⌈n / W⌉ · W) |
-| `cost` | on a technology (section 14): `tech`, `source`, the design's `area`, `area_design`, `energy`, `kernel_energy`, `parts`, `xbar`, `memory`, `missing`, `not_costed`, `extrapolated`, and each accelerator's figures |
+| `cost` | on a technology (section 14): `tech`, `source`, the design's `area`, `area_design`, `energy` (the whole cluster at `clock`, D224), `dynamic` (the six parts'), `idle` (the core's and the rest's floor), `clock_ns` (the platform's), `clock`, `leakage`, `kernel_energy`, `parts`, `xbar`, `memory`, `missing`, `not_costed`, `extrapolated`, and each accelerator's figures |
 | `hw_counts` | per streamer its FIFO depth, loops, channels, words and beats; the crossbar's inputs; the banks' shape; `superbank_banks`, the banks a DMA beat on L1 reads or writes, `l1.wide_bits` / `l1.width_bits` (the DMA's beat over the bank's word, 8 on `snax_forge.json`; null without a platform) (section 14) |
 
 A group's fields:
@@ -1036,7 +1037,7 @@ $$A = \sum_b A_b + \sum_g A_{\mathit{ctrl},g} + \sum_p A_{\mathit{strm}}(D_p, L_
 $$E = \sum_b E_b + \sum_g E_{\mathit{ctrl},g} + \sum_p \frac{W_p}{C_p}\thinspace e_{\mathit{beat}}(D_p, L_p, C_p) + e_{\mathit{acc}}(n_{\mathit{banks}}, n_{\mathit{banks}})\thinspace\big(N_{\mathit{rd}}\thinspace(1 - g_{\mathit{ro}}) + N_{\mathit{wr}}\thinspace(1 - g_{\mathit{wo}})\big) + N_{\mathit{rd}}\thinspace e_{\mathit{rd}} + N_{\mathit{wr}}\thinspace e_{\mathit{wr}}$$
 
 - **The six parts** (`PARTS`, D200): datapath, control, streamers, crossbar, memory, dma. The DMA's area and leakage are the cluster's DMA (`cluster_fixed.json`), its energy the copies' bursts × `e_burst` (D184) and the transfers' beats × `e_l2` (D204). **The fixed parts** (`FIXED`): the core (Snitch and I-cache) and the rest of the cluster, in area and leakage only. The csr is not costed.
-- **Leakage** (D201): each part's beside its area, by the same lookup; a block's $P_{\mathit{comb}} + n_{\mathit{bits}}\thinspace P_{\mathit{flop}}$, a control unit's $2\thinspace n_{\mathit{bits}}^{\mathit{ctrl}}\thinspace P_{\mathit{flop}}$, a bank's from `ram_table.csv`. Over C cycles at the table's clock $T_{clk}$ (10 ns, for illustration: it scales with the period), $E_{\mathit{leak}} = P_{\mathit{leak}}\thinspace C\thinspace T_{clk}$. The estimate's `leakage` lumps the six parts' over `total_cycles`; its `energy` stays dynamic.
+- **Leakage** (D201 · D224): each part's beside its area, by the same lookup; a block's $P_{\mathit{comb}} + n_{\mathit{bits}}\thinspace P_{\mathit{flop}}$, a control unit's $2\thinspace n_{\mathit{bits}}^{\mathit{ctrl}}\thinspace P_{\mathit{flop}}$, a bank's from `ram_table.csv`, the core's and the rest's from `cluster_fixed.json`. The tables are measured at $T_0$ = 10 ns; energy is stated at the platform's clock $T$ (`clock_ns`). Per side $s$ (d: the six parts; f: the core and the rest), $E_{\mathit{leak}}^{s} = k_{\mathit{leak}}^{s}\thinspace P_{\mathit{leak}}^{s}\thinspace C\thinspace T$ over C cycles, and a dynamic energy priced on the tables is stated as $k_{\mathit{dyn}}^{s}\thinspace E$. The factors $k$ are `clock_scale.json`'s `correction.k` at $T$ (snax-forge-experiments X128 · X130: one design synthesized for a faster clock against its 10 ns netlist; at 2.5 ns $k_{\mathit{leak}}$ 1.150 and 1.062, $k_{\mathit{dyn}}$ 1.003 and 1.038), 1 at $T_0$; a clock without factors is stated uncorrected (`Clock.corrected`). The estimate's `leakage` gives both sides over `total_cycles`; its `energy` is the whole cluster: $k_{\mathit{dyn}}^{d} E_{\mathit{dyn}} + k_{\mathit{dyn}}^{f} e_{\mathit{idle}} C + E_{\mathit{leak}}^{d} + E_{\mathit{leak}}^{f}$. For `mvt_padded_w8` (`paper/limits.json`), C = 1883 cycles: 1.0027 × 309.4 + 1.0376 × 19.3 + 17.1 + 13.3 = 360.6 nJ.
 - **A copy** (D184) is one beat read and one written on L1's superbank port per burst, on each of its S banks (`superbank_banks`), with no crossbar access (D204).
 - **The memory plan's transfers** (D204, `Estimate.transfers`): each L1 container with an L2 home in whole DMA beats (the platform's `wide_bits`), loaded if it is read, stored if it is written; a beat costs $e_{l2}$ and a write (load) or a read (store) on each of its superbank's S banks.
 - **The idle floor** (D205): the parts that stay clocked pay a floor every cycle of `total_cycles`, $p_{strm} = k_s\thinspace n_s$ with $n_s$ the streamers plus their channels, $p_{xbar} = a_x + b_x\thinspace n_{in}$, $p_{dma}$ (`model_fit.json`); the datapath, control and banks none.
@@ -1102,7 +1103,7 @@ $$E_{mem}(j) = e_{rd}\thinspace R(j) + e_{wr}\thinspace W(j)$$
 
 $$E_{dma}(j) = c_{rd}(j)\thinspace e_{burst} + \frac{R_{l2}(j) + W_{l2}(j)}{S}\thinspace e_{l2} + p_{dma}\thinspace C(j)$$
 
-The banks' accesses beyond the movers' grants and the copies' beats ($S$ each) are the DMA's L2 ↔ L1 transfers, $R_{l2}$ and $W_{l2}$ (D204); a copy's own accesses add to $E_{mem}$ only (D184 · D204). Beside $E_j$, never in it, each window pays its background (D201): $(P_{\mathit{design}} + P_{\mathit{core}} + P_{\mathit{rest}})\thinspace (\mathit{last} - \mathit{first})\thinspace T_{clk}$ of leakage and $e_{\mathit{idle}}\thinspace(\mathit{last} - \mathit{first})$ of the core's and the rest's idle floor (18.79 pJ a cycle on nangate45; the DMA's is $p_{dma}$, D205).
+The banks' accesses beyond the movers' grants and the copies' beats ($S$ each) are the DMA's L2 ↔ L1 transfers, $R_{l2}$ and $W_{l2}$ (D204); a copy's own accesses add to $E_{mem}$ only (D184 · D204). Beside $E_j$, never in it, each window pays its background (D201 · D224) at the platform's clock T with its factors: $(k_{\mathit{leak}}^{d} P_{\mathit{design}} + k_{\mathit{leak}}^{f} (P_{\mathit{core}} + P_{\mathit{rest}}))\thinspace (\mathit{last} - \mathit{first})\thinspace T$ of leakage and $k_{\mathit{dyn}}^{f} e_{\mathit{idle}}\thinspace(\mathit{last} - \mathit{first})$ of the core's and the rest's idle floor (18.79 pJ a cycle on nangate45; the DMA's is $p_{dma}$, D205).
 
 A refusal costs $r_s$ of a beat and $r_x$ of an access and reaches no bank (D210); a held flop and an idle cycle of the datapath and control cost nothing; the streamers, crossbar and DMA pay their floor every cycle. `graph_counts` puts the graph's counts in this form, so each part equals the static estimate's (`tests/estimate/test_dynamic.py`, to 1e-12).
 

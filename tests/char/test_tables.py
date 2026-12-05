@@ -7,7 +7,10 @@ from __future__ import annotations
 import pytest
 
 from snax_forge.char.tables import (
+    NO_FACTORS,
+    Clock,
     Grid,
+    clock_at,
     load_costs,
     streamer_cost,
     xbar_cost,
@@ -120,3 +123,19 @@ def test_a_readers_refusal(costs):
     bare = replace(costs, streamer=Grid(costs.streamer.axes, {k: v for k, v in costs.streamer.fields.items()
                                                               if k != "r_refused"}))  # fmt: skip
     assert streamer_refusal(bare, 8, 3, 4) == costs.terms.r_strm
+
+
+def test_the_clock_energy_is_stated_at(costs):
+    """The table's 10 ns needs no factor; 2.5 ns takes clock_scale.json's (the 2 ns netlist's);
+    a clock without factors is stated uncorrected."""
+    assert clock_at(costs, None, 10.0) == Clock(10.0, 10.0) and clock_at(costs, 10, 10.0).corrected
+    c = clock_at(costs, 2.5, 10.0)
+    assert c.ns == 2.5 and c.corrected and c.k == costs.clock_k["2.5"]
+    assert 1.0 < c.k["leak_design"] < 1.3 and abs(c.k["dyn_design"] - 1.0) < 0.05
+    u = clock_at(costs, 5.0, 10.0)
+    assert not u.corrected and u.k == NO_FACTORS
+    assert c.leak_nj(1000.0, 400, "design") == pytest.approx(
+        1000.0 * 400 * 2.5e-6 * c.k["leak_design"]
+    )
+    assert c.dyn_nj(10.0, "fixed") == pytest.approx(10.0 * c.k["dyn_fixed"])
+    assert Clock.from_dict(c.to_dict()) == c

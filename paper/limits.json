@@ -3,6 +3,7 @@
   "about": "The cluster's limits at int64, 64 x 64, on mvt: one engine's reads against the layout (mvt_v4), two engines at once in the banks (mvt_v5_3, mvt_v5 at int64); W across the bank bound, 16, 32 and 64 banks with L1 kept at 128 KiB; mvt_v5_3 at W = 32 needs 165 crossbar inputs, past SNAX's 128, so its points raise l1.max_xbar_inputs to 256 (SNAX-GVSoC's most)",
   "platform": "platforms/snax_forge.json",
   "sets": ["design.data=full"],
+  "check": "last",
   "points": [
     {"id": "mvt_contiguous_w4", "kernel": "mvt", "row": "one engine against the layout", "layout": "contiguous", "W": 4, "banks": 32, "schedule": "serial", "recipe": "recipes/mvt/mvt_v4.json", "sets": ["W_x1=4"]},
     {"id": "mvt_contiguous_w8", "kernel": "mvt", "row": "one engine against the layout", "layout": "contiguous", "W": 8, "banks": 32, "schedule": "serial", "recipe": "recipes/mvt/mvt_v4.json", "sets": ["W_x1=8"]},

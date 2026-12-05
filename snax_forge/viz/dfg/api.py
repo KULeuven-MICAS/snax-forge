@@ -968,7 +968,7 @@ def cost_parts(est: Any) -> list[dict[str, Any]]:
     return out
 
 
-LEAKAGE_LABEL = "leakage (the design's parts, lumped)"
+LEAKAGE_LABEL = "leakage (the design's parts, lumped)"  # the core's and the rest's in the note
 
 
 def leakage_summary(est: Any) -> dict[str, Any] | None:
@@ -986,8 +986,9 @@ def leakage_summary(est: Any) -> dict[str, Any] | None:
     return {"power": x["power"], "power_text": power, "energy": x["energy"],
             "energy_text": _nj(x["energy"]), "total_text": _nj(total),
             "note": (f"Leakage: the design's parts leak {power}, {_nj(x['energy'])} over "
-                     f"{x['cycles']} cycles at {x['clock_ns']:g} ns, for illustration (it scales "
-                     f"with the period); beside the dynamic energy, not in it."),
+                     f"{x['cycles']} cycles at {x['clock_ns']:g} ns, the core and the rest "
+                     f"{_nj(x['fixed_energy'])}; the energy per run is the whole cluster's, "
+                     f"{_nj(est.energy)}."),
             "parts": [{"name": k, "label": lbl, "energy": e,
                        "energy_text": "not costed" if e is None else _nj(e),
                        "energy_share": None if e is None or not total else e / total,

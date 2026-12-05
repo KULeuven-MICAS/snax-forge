@@ -7,7 +7,7 @@ Rules (D117):
 - An entry is a choice with a real alternative that someone may want to reverse: direction, ownership, the interfaces between components, the order of work. Implementation details live in the module's docstring and its tests.
 - An entry says what was decided, why, and where the detail lives, in a few short bullets; an edge case only when there is one. A change is written into the entry, not chained after it.
 - Entries merged into one keep all their numbers in its heading, so a cite of any of them still finds it. A number is never changed or reused; the text of a removed entry is in git history.
-- A new decision gets the next free number, under the area it belongs to. Next free number: **D229** (D212–D214 left to E2E1's image pipeline, D225 to LEAK1).
+- A new decision gets the next free number, under the area it belongs to. Next free number: **D225**, then **D229** (D212–D214 left to E2E1's image pipeline; D226–D228 are E2E3's).
 
 Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29–D45, D47–D50, D53, D54, D56, D58–D63, D65–D67, D69, D74, D76–D78, D80, D81, D83, D88–D97, D100, D101, D103, D104, D106, D107, D109, D110, D114, D115, D119, D124, D127, D128, D132, D133, D138–D141, D151, D156, D159, D160, D181.
 
@@ -468,11 +468,11 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Why:** JOIN1 measured `gesummv_v4` over wires: PT put the axpby at 1,936 pJ against 282 pJ behind slicers (173 toggles per input net against 31), 6.8 × its price per firing, while the estimate called wires cheaper than buffers. With the rule the estimate gives 2.26 nJ.
 - **Where:** `estimate/cycles.py` (`_switches`), `estimate/cost.py` (`Block.switches`, `block_cost`); CONTRACTS, "Cost model".
 
-### D201 — Leakage beside the dynamic energy, never in it
+### D201 · D224 — The energy is the whole cluster's, at the platform's clock
 
-- **Decided:** every part's leakage is looked up beside its area (banks from CACTI's itrs-lstp cells, X47 · X100; blocks, streamers and crossbar from their synthesis, X101), and everything placed leaks for the whole run, with no power gating. The estimate's `energy` and the paper's figures stay dynamic; its `leakage` lumps the six parts' over `total_cycles`, shown in the viewer behind a checkbox and in `design.md` with `--leakage`, for comparison. The energy run always reports, per window beside the unchanged dynamic energy, the six parts' leakage, the core's and the rest's, and the core's and the rest's idle floor (18.79 pJ a cycle; the DMA's is in its part since D205). One clock, 10 ns, for illustration: leakage scales with the period.
-- **Why:** at 10 ns leakage outweighs the dynamic energy of small int8 designs and turns two of §C's picks to the pipelined forms (mvt, bicg), so it is shown, not folded in, until the gate-level runs say how far to trust it.
-- **Where:** CONTRACTS, "Cost model" and "The energy run"; `estimate/cost.py` (`leakage_nj`), `flow/energy.py` (`Background`).
+- **Decided:** every part's leakage is looked up beside its area (banks from CACTI's itrs-lstp cells, X47 · X100; blocks, streamers and crossbar from their synthesis, X101), and everything placed leaks for the whole run, with no power gating. The platform carries the cluster's clock (`clock_ns`, 2.5 ns on `snax_forge.json` and `small16.json`); the cost tables keep the 10 ns their prices were measured at. Every energy is stated at the platform's clock and is the whole cluster's: the six parts' dynamic energy, the core's and the rest's idle floor (18.79 pJ a cycle; the DMA's is in its part since D205) and every part's leakage (the six parts', the core's, the rest's), each side (the design's six parts; the core and the rest) by its factors from snax-forge-experiments' `clock_scale.json` (X128 · X130, imported with the tables; 1 at the table's clock, and a clock without factors reported uncorrected). The estimate's `energy` is this total and the DSE's objective, `dynamic` the six parts alone; the energy run reports the same background per window and `program_whole` over the program; `paper/` rows count the quiet build's program windows (`cycles`, the default build's `default_cycles` beside) and carry `total_nj`.
+- **Why:** energy without leakage favours designs that run longer, and the paper compares clusters whose baselines (GeMMX, the Snitch clusters) are priced whole at gate level. At 2.5 ns the 512 array, synthesized for 2 ns, reaches 392 MHz, and the 10 ns netlists corrected by its factors give the same winners (X128 · X130). Quiet windows are what the gate level measures, so Atelier and the netlist compare on the same cycles.
+- **Where:** CONTRACTS, "Platform", "Cost model" and "The energy run"; `char/tables.py` (`Clock`, `clock_at`), `estimate/__init__.py` (`clock`, `leakage`, `energy`), `flow/energy.py` (`Background`), `paper/run.py`.
 
 ### D210 — A refused request costs a fraction of a granted one
 

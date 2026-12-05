@@ -10,12 +10,14 @@ from pathlib import Path
 import pytest
 
 from snax_forge.char import Table, load
+from snax_forge.design import Platform
 from snax_forge.estimate import Estimate, estimate
 from snax_forge.estimate.cost import (
     Block,
     group_cost,
     sig3,
 )
+from tests.estimate.helpers import SNAX_FORGE
 from tests.helpers import steps
 
 from .helpers import estimated
@@ -82,6 +84,26 @@ def test_the_cost_round_trips():
         d = e.to_dict()
         back = Estimate.from_dict(json.loads(json.dumps(d)))
         assert back.to_dict() == d and back.parts == e.parts
+
+
+def test_the_energy_is_the_whole_cluster_at_the_platforms_clock():
+    """The six parts' dynamic energy and the core's and the rest's idle floor, each by its
+    side's factor, and every part's leakage at the platform's 2.5 ns; at 10 ns, no factor."""
+    e = estimated("vecmul_v1", W=8, N=2048)
+    lk, k, n = e.leakage, e.clock.k, e.total_cycles
+    assert e.clock.ns == 2.5 and lk["clock_ns"] == 2.5 and lk["corrected"]
+    assert lk["energy"] == pytest.approx(lk["power"] * n * 2.5e-6 * k["leak_design"])
+    assert lk["fixed_energy"] == pytest.approx(lk["fixed_power"] * n * 2.5e-6 * k["leak_fixed"])
+    whole = (e.dynamic * k["dyn_design"] + e.idle * k["dyn_fixed"] + lk["energy"]
+             + lk["fixed_energy"])  # fmt: skip
+    assert e.energy == pytest.approx(whole) and e.energy > e.dynamic
+    at10 = estimate(steps("vecmul_v1", W=8, N=2048)[-1],
+                    Platform.load(SNAX_FORGE).with_changes([("clock_ns", 10.0)]))  # fmt: skip
+    l10 = at10.leakage
+    assert at10.energy == pytest.approx(
+        at10.dynamic + at10.idle + l10["energy"] + l10["fixed_energy"]
+    )
+    assert l10["energy"] == pytest.approx(lk["energy"] * 4 / k["leak_design"])
 
 
 def test_no_technology_skips_the_cost_and_both_round_trip():
