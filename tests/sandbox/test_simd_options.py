@@ -274,9 +274,9 @@ def test_recip_binds_on_the_pipelined_implementation_only():
     n = accelerated(b)
     inst = instances(b)[n.attrs["instance"]]
     assert (n.attrs["params"], inst.latency) == ({"W": 4, "op": "recip", "streams": 1,
-                                                  "k": 2**23}, 4)  # fmt: skip
+                                                  "k": 2**23}, 8)  # fmt: skip
     f = fill_node("SimdLanes", inst, b, n)
-    assert f.params == {"op": "recip", "k": 2**23, "stages": 4}
+    assert f.params == {"op": "recip", "k": 2**23, "stages": 8}
     c = RNG.integers(1, 2**31 - 1, size=8, dtype=np.int32)
     c[:3] = (1, 686, 21952)
     assert np.array_equal(ran(b, {"c": c}, "f", (8,), "int32"), np.int32(2**23) // c)

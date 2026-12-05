@@ -180,7 +180,7 @@ The first four are shared: designs that differ only in timing, supported values 
 | BRM | Implementation | Datapath | Notes |
 |---|---|---|---|
 | `simd` | `chisel_tiled_spatial` | `SimdLanes` (`lanes` W, `op`) | every op but `recip`, latency 0 |
-| `simd` | `chisel_pipelined` | `SimdLanes` (`lanes` W, `op`, `stages` 4) | `recip` only, pipelined over `stages`, its latency (D227) |
+| `simd` | `chisel_pipelined` | `SimdLanes` (`lanes` W, `op`, `stages` 8) | `recip` only, pipelined over `stages`, its latency (D227) |
 | `accumulate` | `chisel_adder_tree` | `TreeAccumulate` (`a` → `in`) | `seed` 0 or 1 adds the input `seed`, one lane at rate T, read once per job (D163) |
 | `accumulate` | `chisel_serial` | `SerialAccumulate` | one lane a cycle, so `span` = lanes |
 | `mac` | `chisel_mac` | `Mac` (`accumulate` true, `regOut` false) | `out = a * b` folded per lane over T beats (D149); `seed` 0 or 1 adds the input `seed`, W lanes at rate T, read once per job (D187); a `b` bound as one lane is given to every lane (D186); `rows` R > 1 (default 1) keeps R rows of W sums, one a firing in turn, a job giving R results (D191), seeded a seed beat a row on the job's first R firings (D194), and a `b` whose memlet skips the rows' loops is read once a row and held (D190) |
