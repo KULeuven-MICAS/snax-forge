@@ -51,7 +51,10 @@ def _background(run: EnergyRun) -> list[str]:
         f"({_uw(b.core_uw)}) and of the rest of the cluster ({_uw(b.rest_uw)}), and the "
         f"idle floor of the core and the rest ({b.idle_pj_cycle:.2f} pJ a cycle; the DMA's, the "
         "streamers' and the crossbar's are in their parts). "
-        f"Leakage at a {b.clock_ns:g} ns clock, for illustration: it scales with the period."
+        f"Every line at the platform's clock, {b.clock_ns:g} ns, with its correction (leakage "
+        f"{b.k['leak_design']:.3f} on the design's parts, {b.k['leak_fixed']:.3f} on the core and "
+        f'the rest; the idle floor {b.k["dyn_fixed"]:.3f}). "all" is the whole cluster: the '
+        f"dynamic energy by {b.k['dyn_design']:.4f}, then every line."
     )
     out = ["", "## Leakage and the idle floor", "", lead,
            "", _row(heads), _row(["---"] * len(heads))]  # fmt: skip
@@ -59,11 +62,11 @@ def _background(run: EnergyRun) -> list[str]:
         x = run.background_of(w)
         out.append(_row([str(w.index), str(w.cycles), dec3(e.total) or ""]
                         + [dec3(x[k]) or "" for k in BACKGROUND]
-                        + [dec3(e.total + sum(x.values())) or ""]))  # fmt: skip
+                        + [dec3(e.total * b.k["dyn_design"] + sum(x.values())) or ""]))  # fmt: skip
     t, dyn = run.background_total, sum(run.total.values())
     out.append(_row(["all", str(sum(w.cycles for w in run.windows)), dec3(dyn) or ""]
                     + [dec3(t[k]) or "" for k in BACKGROUND]
-                    + [dec3(dyn + sum(t.values())) or ""]))  # fmt: skip
+                    + [dec3(dyn * b.k["dyn_design"] + sum(t.values())) or ""]))  # fmt: skip
     return out
 
 
