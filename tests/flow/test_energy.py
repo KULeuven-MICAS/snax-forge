@@ -25,7 +25,7 @@ from snax_forge.design import Platform
 from snax_forge.estimate import estimate
 from snax_forge.estimate.dynamic import graph_counts
 from snax_forge.flow import run_flow
-from snax_forge.flow.energy import EnergyRun, counts_of, energy_of
+from snax_forge.flow.energy import Background, EnergyRun, counts_of, energy_of
 from snax_forge.report.energy import render_energy
 from snax_forge.run import cluster_from, load_cluster, parse_line
 from tests.estimate.helpers import SNAX_FORGE
@@ -167,21 +167,31 @@ def test_the_program_leaves_out_boot_and_the_result_check():
 
 def test_every_window_pays_the_leakage_and_the_idle_floor_beside_its_dynamic_energy():
     """The background over a window: the design's six parts' leakage (the estimate's), the core's
-    and the rest's, each over its cycles at 10 ns, and the fixed parts' idle floor; the dynamic
-    energy stays as it was. An energy.json written before the background reads with none."""
+    and the rest's, each over its cycles at the platform's 2.5 ns by its side's factor, and the
+    fixed parts' idle floor by the fixed side's dynamic factor; the dynamic energy stays
+    as it was. An energy.json written before the background reads with none."""
     e = run()
     est = estimate(steps("vecadd_v1")[-1], Platform.load(SNAX_FORGE))
     b, fixed = e.background, est.costs.fixed
-    assert b.design_uw == pytest.approx(est.leakage["power"]) and b.clock_ns == 10.0
+    k = est.clock.k
+    assert b.design_uw == pytest.approx(est.leakage["power"]) and b.clock_ns == 2.5
+    assert b.k == k and k["leak_design"] > 1.0
     assert (b.core_uw, b.rest_uw) == (fixed["core"].leak_uw, fixed["rest"].leak_uw)
     assert b.idle_pj_cycle == pytest.approx(
         fixed["core"].idle_pj_cycle + fixed["rest"].idle_pj_cycle
     )
     w = e.windows[2]
     x = e.background_of(w)
-    assert x["leak_design"] == pytest.approx(b.design_uw * w.cycles * 10e-6)
-    assert x["idle"] == pytest.approx(b.idle_pj_cycle * w.cycles / 1000)
-    assert e.background_total["leak_core"] == pytest.approx(b.core_uw * 140 * 10e-6)
+    assert x["leak_design"] == pytest.approx(b.design_uw * w.cycles * 2.5e-6 * k["leak_design"])
+    assert x["idle"] == pytest.approx(b.idle_pj_cycle * w.cycles / 1000 * k["dyn_fixed"])
+    assert e.background_total["leak_core"] == pytest.approx(
+        b.core_uw * 140 * 2.5e-6 * k["leak_fixed"]
+    )
+    # the program: its windows' cycles, the background over them, the whole cluster
+    assert e.program_cycles == sum(v.cycles for v in e.windows if v.kind not in ("boot", "check"))
+    whole = sum(e.program.values()) * k["dyn_design"] + sum(e.program_background.values())
+    assert e.program_whole == pytest.approx(whole)
+    assert Background.from_dict(b.to_dict()) == b
     d = e.to_dict()
     del d["background"], d["background_total"]
     for v in d["windows"]:

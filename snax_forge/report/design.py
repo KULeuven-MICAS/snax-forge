@@ -225,6 +225,8 @@ class EstimateTable(Record):
     parts: list[PartRow] = field(default_factory=list)  # the cost by part, the fixed ones last
     area_design_um2: float | None = None  # the area without the banks, DMA and fixed parts
     leakage: dict[str, float] | None = None  # with --leakage: power, cycles, clock_ns, energy
+    whole_nj: float | None = None  # the whole cluster at the platform's clock
+    clock_ns: float | None = None  # the clock energy is stated at
     streamer_cost: list[StreamerCostRow] = field(default_factory=list)
     xbar: dict[str, Any] | None = None  # its inputs, banks, accesses, area and energy
     memory: dict[str, Any] | None = None  # its banks, shape, reads, writes, area and energy
@@ -507,7 +509,7 @@ def estimate_table(point: Any, tech: str | None = DEFAULT_TECH,
     parts = [PartRow(k, got[k].area_um2, got[k].energy_nj, *share[k])
              for k in (*PARTS, *FIXED) if k in got]  # fmt: skip
     return EstimateTable(rows, e.accelerator_cycles, e.not_mapped, e.l1_footprint, e.l1_size,
-                         e.tech, dict(e.char_source or {}), e.area, e.energy, e.missing, cost,
+                         e.tech, dict(e.char_source or {}), e.area, e.dynamic, e.missing, cost,
                          notes, unmapped_cycles=e.unmapped_cycles,
                          unmapped_iterations=e.unmapped_iterations,
                          total_cycles=e.total_cycles, schedule=e.schedule,
@@ -518,6 +520,7 @@ def estimate_table(point: Any, tech: str | None = DEFAULT_TECH,
                          streamers=e.streamers, csrs=e.csrs, parts=parts,
                          area_design_um2=e.area_design,
                          leakage=e.leakage if leakage else None,
+                         whole_nj=e.energy, clock_ns=None if e.clock is None else e.clock.ns,
                          streamer_cost=[StreamerCostRow(
                              c.counts.accelerator, c.counts.name,
                              "write" if c.counts.write else "read", c.counts.depth,
@@ -782,10 +785,13 @@ def render_cost(e: EstimateTable) -> list[str]:
             {1, 2, 3, 4})]  # fmt: skip
     if e.leakage is not None:
         lk = e.leakage
-        out += ["", (f"Leakage, apart from the energy above: the six parts leak "
-                     f"{sig3(lk['power'], ' µW')}, {dec3(lk['energy'], ' nJ')} over "
-                     f"{lk['cycles']} cycles at {lk['clock_ns']:g} ns; with it "
-                     f"{dec3((e.energy_nj or 0.0) + lk['energy'], ' nJ')}.")]  # fmt: skip
+        out += ["", (f"Leakage over {lk['cycles']} cycles at {lk['clock_ns']:g} ns: the six parts "
+                     f"leak {sig3(lk['power'], ' µW')}, {dec3(lk['energy'], ' nJ')}, the core and "
+                     f"the rest {sig3(lk['fixed_power'], ' µW')}, "
+                     f"{dec3(lk['fixed_energy'], ' nJ')}"
+                     + ("" if lk.get("corrected", True) else
+                        "; no correction for this clock in the tables (the 10 ns cells)")
+                     + ".")]  # fmt: skip
     x, m = e.xbar, e.memory
     if x is not None and m is not None:
         out += ["", (f"The crossbar: {x['inputs']} inputs on {x['banks']} banks, "
@@ -798,7 +804,10 @@ def render_cost(e: EstimateTable) -> list[str]:
     out += ["", (f"Design on {e.tech}: about {sig3(e.area_um2, ' µm²')} "
                  f"({sig3(e.area_design_um2, ' µm²')} without the banks, the DMA and the "
                  "cluster's core and rest) and "
-                 f"{dec3(e.energy_nj, ' nJ')} per run.")]  # fmt: skip
+                 + (f"{dec3(e.whole_nj, ' nJ')} per run for the whole cluster at "
+                    f"{e.clock_ns:g} ns ({dec3(e.energy_nj, ' nJ')} the six parts' dynamic energy)."
+                    if e.whole_nj is not None and e.clock_ns is not None
+                    else f"{dec3(e.energy_nj, ' nJ')} per run."))]  # fmt: skip
     if e.missing:
         out += ["", (f"Not characterized on {e.tech} (comb counted as 0, flops counted): "
                      f"{', '.join(e.missing)}; see the notes.")]  # fmt: skip

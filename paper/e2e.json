@@ -3,6 +3,7 @@
  "about": "The int8 MLP at 256-256-128-16, batch 1: its three sets of accelerators (M1 shared, M2 per layer, M3 chained); and the image pipeline at 128 x 128: I1 per stage and I2 chained (I1 at W = 1 is I3); each at W = 1 to 32",
  "platform": "platforms/snax_forge.json",
  "sets": ["design.data=full"],
+ "check": "last",
  "points": [
   {"id": "mlp_shared_w1", "kernel": "mlp_int", "branch": "M1 shared", "label": "W = 1", "recipe": "recipes/dl/mlp_int_v1.json", "sets": ["D0=256", "D1=256", "D2=128", "D3=16", "W=1"]},
   {"id": "mlp_shared_w2", "kernel": "mlp_int", "branch": "M1 shared", "label": "W = 2", "recipe": "recipes/dl/mlp_int_v1.json", "sets": ["D0=256", "D1=256", "D2=128", "D3=16", "W=2"]},

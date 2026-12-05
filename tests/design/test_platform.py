@@ -27,10 +27,21 @@ def test_missing_keys_take_defaults_and_every_field_is_written():
     assert p.l2 is None and p.default == StreamerOptions() and p.wait_mode == "poll"
     d = p.to_dict()
     assert list(d) == ["name", "base", "changes", "hjson", "accelerator_slot", "acc_csr", "l1",
-                       "l2", "wait_mode", "streamers"]  # fmt: skip
-    assert (d["hjson"], d["accelerator_slot"]) == (None, None)
+                       "l2", "wait_mode", "clock_ns", "streamers"]  # fmt: skip
+    assert (d["hjson"], d["accelerator_slot"], d["clock_ns"]) == (None, None, None)
     assert d["acc_csr"] == {"job_width": 32, "busy_counter_width": None} and p.acc_csr.counter == 32
     assert d["l2"] is None and d["streamers"] == {"default": StreamerOptions().to_dict()}
+
+
+def test_the_clock_is_a_period_above_zero_or_null():
+    assert Platform.from_dict({"name": "c", "clock_ns": 2.5}).clock_ns == 2.5
+    assert Platform.from_dict({"name": "c"}).with_changes([("clock_ns", 10)]).clock_ns == 10
+    for bad in (0, -1, "fast", True):
+        with pytest.raises(DesignError) as e:
+            Platform.from_dict({"name": "c", "clock_ns": bad})
+        assert "clock_ns" in str(e.value)
+        with pytest.raises(DesignError):
+            Platform.from_dict({"name": "c"}).with_changes([("clock_ns", bad)])
 
 
 def test_streamer_entries_round_trip_as_written():

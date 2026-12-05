@@ -6,9 +6,10 @@ What a mapping buys before any run, on ideal streams (no bank conflicts, no stre
 DMA cycles, no core control): per group its cycles, their split and its register bits (cycles.py,
 bits.py), per accelerator its streamer set and CSRs (accelerators.py), the data side (data.py)
 and, on a technology, the cost (cost.py; ``tech=None`` leaves it out): the dynamic energy in
-``PARTS``, the cluster's ``FIXED`` parts in area, every part's leakage (``leakage``, apart from
-the energy), the memory plan's L2 ↔ L1 transfers in beats and the idle floor over ``total_cycles``
-in the energy. The work no unit runs is
+``PARTS`` (``dynamic``), the cluster's ``FIXED`` parts in area, every part's leakage
+(``leakage``), the memory plan's L2 ↔ L1 transfers in beats and the idle floor over
+``total_cycles``; ``energy`` is the whole cluster's, the six parts' dynamic energy, the core's
+and the rest's idle floor and every part's leakage, at the platform's clock (``clock``). The work no unit runs is
 ``unmapped_iterations`` at ``UNMAPPED_CYCLES_PER_ITERATION`` cycles each, an assumption held in
 this one constant so a measured value can replace it; a copy (data_transpose's) at the DMA's
 measured rate (copies.py); ``total_cycles`` adds both to the accelerator's. Under a pipelined
@@ -24,7 +25,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
 from snax_forge.char import DEFAULT_TECH, load
-from snax_forge.char.tables import Costs, load_costs
+from snax_forge.char.tables import Clock, Costs, clock_at, load_costs
 from snax_forge.common import JsonFile
 from snax_forge.design.check import IN_SERIES
 from snax_forge.design.streamers import accelerator_of, instances, resolve, shared_movers
@@ -46,7 +47,6 @@ from .cost import (
     XbarCost,
     group_cost,
     l1_cost,
-    leakage_nj,
     memory_cost,
     streamer_cost,
     xbar_cost,
@@ -97,6 +97,7 @@ class Estimate(JsonFile):
     # The memory plan's L2 -> L1 and L1 -> L2 transfers in DMA beats: every L1 container
     # with an L2 home loaded if it is read, stored if it is written
     transfers: tuple[int, int] = (0, 0)
+    clock_ns: float | None = None  # the platform's clock; None: the table's
 
     @property
     def streamers(self) -> int:
@@ -259,17 +260,28 @@ class Estimate(JsonFile):
         return self.area - sum(x.area_um2 or 0.0 for x in shared)
 
     @property
-    def leakage(self) -> dict[str, float] | None:
-        """The parts' leakage over ``total_cycles`` at the table's clock: ``power`` (µW,
-        the six parts'), ``cycles``, ``clock_ns``, ``energy`` (nJ); apart from ``energy``, which
-        stays dynamic. None when not costed."""
-        p = self.parts
-        if p is None or self.costs is None:
+    def clock(self) -> Clock | None:
+        """The clock every energy is stated at: the platform's, else the table's; None
+        with no technology."""
+        if self.tech is None:
+            return None
+        return clock_at(self.costs, self.clock_ns, load(self.tech).clock_ns)
+
+    @property
+    def leakage(self) -> dict[str, float | int | bool] | None:
+        """Every part's leakage over ``total_cycles`` at ``clock``: ``power`` (µW, the six
+        parts') and ``fixed_power`` (the core's and the rest's), ``cycles``, ``clock_ns``,
+        ``corrected``, ``energy`` and ``fixed_energy`` (nJ, each side by its factor).
+        None when not costed."""
+        p, c, clock = self.parts, self.costs, self.clock
+        if p is None or c is None or clock is None:
             return None
         power = sum(x.leak_uw or 0.0 for x in p.values())
-        clock = load(self.tech or DEFAULT_TECH).clock_ns
-        return {"power": power, "cycles": self.total_cycles, "clock_ns": clock,
-                "energy": leakage_nj(power, self.total_cycles, clock)}  # fmt: skip
+        fixed = sum(c.fixed[k].leak_uw for k in FIXED)
+        n = self.total_cycles
+        return {"power": power, "fixed_power": fixed, "cycles": n, "clock_ns": clock.ns,
+                "corrected": clock.corrected, "energy": clock.leak_nj(power, n, "design"),
+                "fixed_energy": clock.leak_nj(fixed, n, "fixed")}  # fmt: skip
 
     @property
     def kernel_energy(self) -> float | None:
@@ -278,10 +290,36 @@ class Estimate(JsonFile):
         return None if self.tech is None else sum(g.cost.energy for g in self.groups if g.cost)
 
     @property
-    def energy(self) -> float | None:
-        """nJ per run: every part costed added up; None with no technology."""
+    def dynamic(self) -> float | None:
+        """nJ per run: the six parts' dynamic energy, every part costed added up, on the table's
+        prices; None with no technology."""
         p = self.parts
         return None if p is None else sum(x.energy_nj or 0.0 for x in p.values())
+
+    @property
+    def idle(self) -> float | None:
+        """nJ: the core's and the rest's idle floor over ``total_cycles`` (the DMA's is in its
+        part), on the table's prices; None without the tables."""
+        c = self.costs
+        if c is None or self.tech is None:
+            return None
+        return sum(c.fixed[k].idle_pj_cycle for k in FIXED) * self.total_cycles / 1000
+
+    @property
+    def energy(self) -> float | None:
+        """nJ per run, the whole cluster at ``clock``: the six parts' dynamic energy and
+        the core's and the rest's idle floor, each by its side's factor, and every part's
+        leakage; the six parts' dynamic energy alone without the tables; None with no
+        technology."""
+        dyn, idle, leak, clock = self.dynamic, self.idle, self.leakage, self.clock
+        if dyn is None or idle is None or leak is None or clock is None:
+            return dyn
+        return (
+            clock.dyn_nj(dyn, "design")
+            + clock.dyn_nj(idle, "fixed")
+            + float(leak["energy"])
+            + float(leak["fixed_energy"])
+        )
 
     @property
     def missing(self) -> list[str]:
@@ -381,7 +419,9 @@ class Estimate(JsonFile):
                 for a in self.accelerators],
             "cost": None if self.tech is None else {
                 "tech": self.tech, "source": dict(self.char_source or {}), "area": self.area,
-                "area_design": self.area_design, "energy": self.energy,
+                "area_design": self.area_design, "energy": self.energy, "dynamic": self.dynamic,
+                "idle": self.idle, "clock_ns": self.clock_ns,
+                "clock": None if self.clock is None else self.clock.to_dict(),
                 "kernel_energy": self.kernel_energy, "missing": self.missing,
                 "parts": {k: v.to_dict() for k, v in (self.parts or {}).items()},
                 "fixed": {k: v.to_dict() for k, v in (self.fixed or {}).items()},
@@ -421,6 +461,7 @@ class Estimate(JsonFile):
             [CopyEstimate.from_dict(x) for x in d.get("copies", [])],
             hw.get("superbank_banks"),
             (hw.get("transfers", {}).get("loads", 0), hw.get("transfers", {}).get("stores", 0)),
+            (d.get("cost") or {}).get("clock_ns"),
         )  # fmt: skip
 
 
@@ -467,7 +508,8 @@ def estimate(graph: Graph, platform: Platform | None = None,
                     not_mapped(graph, spatial=True), l1_words,
                     accelerators(graph, platform), counts, xin, shape, schedule, run_list,
                     copies(graph), None if l1 is None else l1.wide_bits // l1.width_bits,
-                    (0, 0) if l1 is None else transfers(graph, data, l1.wide_bits // 8))  # fmt: skip
+                    (0, 0) if l1 is None else transfers(graph, data, l1.wide_bits // 8),
+                    None if platform is None else platform.clock_ns)  # fmt: skip
 
 
 def transfers(graph: Graph, data: dict[str, ContainerData], beat_bytes: int) -> tuple[int, int]:
