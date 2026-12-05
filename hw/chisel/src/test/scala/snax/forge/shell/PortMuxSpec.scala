@@ -54,7 +54,7 @@ class PortMuxSpec extends AnyFlatSpec with ForgeTester {
             val n = PortMux.user(u)
             Seq(
               s"${n}_data_o"  -> (if (on(sel, u)) in(s"${m.name}_data_i") & LaneBits.mask(u.numChannel * 64)
-                                  else BigInt(0)),
+                                 else BigInt(0)),
               s"${n}_valid_o" -> b(in(s"${m.name}_valid_i") == 1 && on(sel, u))
             )
           }
