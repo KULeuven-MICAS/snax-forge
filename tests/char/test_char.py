@@ -192,3 +192,97 @@ def test_a_halo_link_is_wires_priced_by_its_flops():
     assert got.flops_um2 == pytest.approx(bits * table.flop_um2)
     assert got.e_fire_pj == pytest.approx(bits * table.e_load_pj)
     assert got.leak_uw == pytest.approx(bits * table.flop_leak_uw)
+
+
+def test_the_encoders_forms_are_found_at_w8():
+    """Each unit of the encoder's softmax and tails, its params as gen fills them from the bound
+    programs (tests/sandbox/simd_programs.py: rowmax, iexp, recip on chisel_pipelined, qmul,
+    rqadd with d from a CSR, requant with d and lo from CSRs), the sum of E and the E V Mac, is
+    priced from nangate45's table at W = 8, none ``char.missing``."""
+    simd = {"opType": "int32", "streams": 1}
+    units = [
+        ("TreeAccumulate", {"inType": "int8", "outType": "int8", "op": "max", "seed": False}),
+        ("SerialAccumulate", {"inType": "int8", "outType": "int8", "op": "max", "seed": False}),
+        (
+            "SimdLanes",
+            {
+                **simd,
+                "inTypes": ["int8", "int8"],
+                "outType": "int16",
+                "op": "iexp",
+                "streams": 2,
+                "k1": 11,
+                "k2": 21,
+                "k3": 245,
+            },
+        ),
+        (
+            "SimdLanes",
+            {
+                **simd,
+                "inTypes": ["int32"],
+                "outType": "int32",
+                "op": "recip",
+                "k": 2**23,
+                "stages": 8,
+            },
+        ),
+        (
+            "SimdLanes",
+            {
+                **simd,
+                "inTypes": ["int32", "int32"],
+                "outType": "int8",
+                "op": "qmul",
+                "streams": 2,
+                "d": 2**23,
+                "lo": -128,
+                "hi": 127,
+            },
+        ),
+        (
+            "SimdLanes",
+            {
+                **simd,
+                "inTypes": ["int32", "int8"],
+                "outType": "int8",
+                "op": "rqadd",
+                "streams": 2,
+                "lo": -128,
+                "hi": 127,
+                "dCsr": True,
+            },
+        ),
+        (
+            "SimdLanes",
+            {
+                **simd,
+                "inTypes": ["int32"],
+                "outType": "int8",
+                "op": "requant",
+                "hi": 127,
+                "dCsr": True,
+                "loCsr": True,
+            },
+        ),
+        ("TreeAccumulate", {"inType": "int16", "outType": "int32", "op": "add", "seed": False}),
+        (
+            "Mac",
+            {
+                "inTypes": ["int16", "int8"],
+                "opType": "int32",
+                "outType": "int32",
+                "accumulate": True,
+                "regOut": False,
+                "seed": False,
+                "rows": 1,
+            },
+        ),
+    ]
+    table = load("nangate45")
+    for dp, params in units:
+        got = lookup(table, dp, {**params, "lanes": 8}, 8)
+        assert got is not None and got.comb_um2 > 0 and got.e_comb_pj > 0, (dp, params)
+        assert got.found in ("measured", "copy", "slope"), (dp, params, got.found)
+    # recip at another depth than the implementation's was not exported
+    assert lookup(table, "SimdLanes", {**units[3][1], "stages": 4, "lanes": 8}, 8) is None
