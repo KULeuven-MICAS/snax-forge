@@ -129,13 +129,13 @@ def test_keyword_spotting_takes_the_sum_of_its_layers():
     cycles are its layers' (the conv, 4 depthwise and 4 pointwise, the pool and the classifier,
     in turn), separate and on one accelerator sharing its movers."""
     rows = {pid: paper.row_of(*point("kws", pid), run=False)
-            for pid in ("conv_column", "dw_taps", "pw_inner_512", "ds_cnn_separate")}  # fmt: skip
+            for pid in ("conv_column", "dw_taps", "pw_inner_512", "kws_separate")}  # fmt: skip
     assert all(r["status"] == "ok" for r in rows.values())
     assert {pid: r["est_cycles"] for pid, r in rows.items()} == {
-        "conv_column": 5002, "dw_taps": 1001, "pw_inner_512": 1025, "ds_cnn_separate": 16509}  # fmt: skip
-    assert rows["ds_cnn_separate"]["xbar_inputs"] == 102
-    assert rows["ds_cnn_separate"]["area_design_um2"] == pytest.approx(997.1e3, rel=1e-3)
-    shared = paper.row_of(*point("kws", "ds_cnn_shared_ports"), run=False)
+        "conv_column": 5002, "dw_taps": 1001, "pw_inner_512": 1025, "kws_separate": 16509}  # fmt: skip
+    assert rows["kws_separate"]["xbar_inputs"] == 102
+    assert rows["kws_separate"]["area_design_um2"] == pytest.approx(997.1e3, rel=1e-3)
+    shared = paper.row_of(*point("kws", "kws_shared"), run=False)
     assert (shared["est_cycles"], shared["xbar_inputs"]) == (16509, 56)
     assert shared["area_design_um2"] == pytest.approx(661.0e3, rel=1e-3)
 

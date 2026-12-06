@@ -10,7 +10,7 @@
   {"id": "dw_taps", "kernel": "dwconv2d_int", "branch": "depthwise", "label": "9 lanes × 8 copies", "W": 72, "recipe": "recipes/dl/dwconv2d_int_v1.json", "sets": ["H=25", "W=5", "C=64", "C_u=8"]},
   {"id": "pw_inner_512", "kernel": "pwconv2d_int", "branch": "pointwise", "label": "inner array 8 × 8 × 8", "W": 512, "recipe": "recipes/dl/pwconv2d_int_v2.json", "sets": ["P=125", "CI=64", "CO=64", "M_u=8"]},
   {"id": "pw_inner_256", "kernel": "pwconv2d_int", "branch": "pointwise", "label": "inner array 4 × 8 × 8", "W": 256, "recipe": "recipes/dl/pwconv2d_int_v2.json", "sets": ["P=125", "CI=64", "CO=64", "M_u=4"]},
-  {"id": "ds_cnn_separate", "kernel": "ds_cnn", "branch": "model", "label": "a unit per layer type, separate accelerators", "W": 472, "recipe": "recipes/dl/ds_cnn_v1.json", "sets": ["H=25", "W=5", "C=64", "N=12"]},
-  {"id": "ds_cnn_shared_ports", "kernel": "ds_cnn", "branch": "model", "label": "a unit per layer type, one accelerator sharing its movers", "W": 472, "recipe": "recipes/dl/ds_cnn_v1_1.json", "sets": ["H=25", "W=5", "C=64", "N=12"]}
+  {"id": "kws_separate", "kernel": "ds_cnn", "branch": "model", "label": "a unit per layer type, separate accelerators", "W": 472, "recipe": "recipes/dl/ds_cnn_v1.json", "sets": ["H=25", "W=5", "C=64", "N=12"]},
+  {"id": "kws_shared", "kernel": "ds_cnn", "branch": "model", "label": "a unit per layer type, one accelerator sharing its movers", "W": 472, "recipe": "recipes/dl/ds_cnn_v1_1.json", "sets": ["H=25", "W=5", "C=64", "N=12"]}
  ]
 }
