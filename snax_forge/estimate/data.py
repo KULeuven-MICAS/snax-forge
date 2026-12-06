@@ -8,7 +8,7 @@ tailed split.
 ``outer_ports`` gives the bound ports on no link. A port's beats come from the firing loops its
 streamer runs over (design/streamers.py's ``port_loops``), its num_slc as the DFG viewer's
 ``packing``; a packed output's or a sliced input's beats are its words (its innermost loop
-over d_out or d_in), a halo's stream one loop of them. A link's and a local value's traffic is not
+over d_out or d_in), a halo's stream one loop of them, a held seed's beat its parts. A link's and a local value's traffic is not
 L1 traffic.
 """
 
@@ -25,6 +25,8 @@ from snax_forge.design.streamers import (
     copy_loops,
     firing_loops,
     halo_of,
+    held_seed,
+    hold_parts,
     instance_of,
     links,
     no_streamer,
@@ -118,7 +120,9 @@ def outer_ports(graph: Graph) -> list[tuple[Node, str, PortData]]:
             if f"{n.attrs['instance']}.{p.name}" in linked:
                 continue
             m = (n.inputs | n.outputs)[p.name]
-            mine = port_loops(inst, p.name, m, loops, p.name in carried_ports(n), seed_fold(n))
+            hold = held_seed(n) if p.name == "seed" else 0
+            mine = port_loops(inst, p.name, m, loops, p.name in carried_ports(n), seed_fold(n),
+                              hold > 0)  # fmt: skip
             counts = [lp.count for lp in mine]
             lanes = stream_lanes(graph, n, inst, p.name)  # one for a broadcast
             dtype = graph.containers[m.data].dtype
@@ -128,6 +132,9 @@ def outer_ports(graph: Graph) -> list[tuple[Node, str, PortData]]:
                 shape = port_shape(graph, n, p.name, [lanes])
                 d_out, d_in, num_ch = port_words(dtype, shape, p.name in n.outputs, WORD_BITS)
                 d = max(d_out, d_in)
+            if hold:  # a held seed: its beat in parts of a narrower streamer
+                num_ch, parts = hold_parts(num_ch, hold)
+                counts.append(parts)
             if halo_of(graph, f"{n.attrs['instance']}.{p.name}") is not None:  # one loop of beats
                 beats = -(-prod(counts) // d)
             else:

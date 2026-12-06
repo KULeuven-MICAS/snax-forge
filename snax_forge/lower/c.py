@@ -408,11 +408,11 @@ class _Program:
         lines += [f"csrw_ss({m('T_BOUND')}_{i}, {x});" for i, x in enumerate(bounds)]
         lines += [f"csrw_ss({m('T_STRIDE')}_{i}, {x});" for i, x in enumerate(strides)]
         if shared is not None and shared.masked and any(tb):
-            # its user's first channels on (ENABLED_CHANNEL): (1 << num_ch) - 1, by word
-            mask = (1 << shared.user(s.component).num_ch) - 1
-            for i in range((shared.num_ch + 31) // 32):
+            # its user's first channels on (ENABLED_CHANNEL)
+            words = enable_words(shared.user(s.component).num_ch, shared.num_ch)
+            for i, word in enumerate(words):
                 at = m("ENABLED_CHANNEL") + (f" + {i}" if i else "")
-                lines.append(f"csrw_ss({at}, {_hex((mask >> (32 * i)) & 0xFFFFFFFF)});")
+                lines.append(f"csrw_ss({at}, {_hex(word)});")
         return lines
 
     def start(self, s: Start, where: str) -> None:
@@ -709,6 +709,15 @@ class _Program:
             "}",
         ]
         return "\n".join(out) + "\n"
+
+
+def enable_words(on: int, num_ch: int) -> list[int]:
+    """ENABLED_CHANNEL's CSRs, first to last, for a mover of ``num_ch`` channels with its first
+    ``on`` channels on: (1 << on) - 1 cut into 32-bit words."""
+    # NB (D222): the first CSR holds the highest word, as snax_cluster's streamer concatenates
+    # them (ReaderWriterIO, first CSR most significant) and its own apps write them
+    mask, n = (1 << on) - 1, (num_ch + 31) // 32
+    return [(mask >> (32 * (n - 1 - i))) & 0xFFFFFFFF for i in range(n)]
 
 
 def _hex(v: int, digits: int = 8) -> str:

@@ -35,7 +35,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from snax_forge.design import DesignError, DesignPoint, load, run_checks
-from snax_forge.design.check import xbar_inputs
+from snax_forge.design.check import xbar_by_accelerator, xbar_inputs
 from snax_forge.dfg import DfgError
 from snax_forge.dfg.import_sdfg import import_kernel
 from snax_forge.estimate import estimate
@@ -50,6 +50,7 @@ OUT = ROOT / "out" / "paper"
 LABELS = ("set", "id", "kernel", "branch", "label", "row", "layout", "W", "banks", "schedule",
           "recipe", "sets")  # fmt: skip
 STATIC = ("est_cycles", "est_accelerator_cycles", "est_copy_cycles", "est_bank_bound", "xbar_inputs",
+          "xbar_groups",
           *(f"static_{p}_nj" for p in PARTS), "static_nj", "clock_ns", "k_dyn_design",
           *(f"area_{p}_um2" for p in (*PARTS, *FIXED)), "area_um2", "area_design_um2",
           "leak_uw", *(f"leak_{p}_uw" for p in (*PARTS, *FIXED)), "static_leak_nj",
@@ -102,6 +103,7 @@ def static_row(point: Point, platform: Path) -> dict[str, Any]:
             raise DesignError(problems, f"{point.id}: design check")
         dp = DesignPoint.of(design, recipe.name)
         counted = xbar_inputs(design)
+        per = xbar_by_accelerator(design) or {}
     found = estimate(dp.graph, dp.platform, schedule=dp.schedule)
     est, cost = found.to_dict(), found.to_dict()["cost"]
     clock = cost["clock"]
@@ -115,6 +117,7 @@ def static_row(point: Point, platform: Path) -> dict[str, Any]:
            "area_um2": cost["area"], "area_design_um2": cost["area_design"],
            "leak_uw": cost["leakage"]["power"], "static_leak_nj": cost["leakage"]["energy"],
            "xbar_inputs": sum(counted) if counted else 0,
+           "xbar_groups": " ".join(f"{a}:{n}" for a, n in per.items()),
            "_background": background_of(found)}  # fmt: skip
     for p in PARTS:
         row[f"static_{p}_nj"] = cost["parts"][p]["energy"]
@@ -220,6 +223,8 @@ def main(argv: list[str] | None = None) -> int:
             o = was.get(r["id"])
             if o and (o["recipe"], o["sets"]) == (r["recipe"], r["sets"]) and r["status"] == "ok":
                 r |= {k: o[k] for k in RUN if o.get(k, "") != ""}
+                if o["status"].startswith("flow failed"):  # the run's failure stays too
+                    r["status"] = o["status"]
     if args.only and old:  # the other points' rows stay as they were
         new = {r["id"]: r for r in rows}
         rows = [new.pop(r["id"], r) for r in old] + list(new.values())

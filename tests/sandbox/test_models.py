@@ -23,13 +23,14 @@ from snax_forge.design.streamers import (
 )
 from snax_forge.dfg.reference import kernel_spec, reference_check
 from snax_forge.lower import task_list
+from snax_forge.lower.derive import LowerError
 from snax_forge.lower.tasks import Configure
 from snax_forge.sandbox.transforms import _accelerated
 from snax_forge.viz.dfg.api import Entry, graph_view
 from tests.design.helpers import SNAX_FORGE
 from tests.viz.test_drawing import problems
 
-from .helpers import MODELS, recipe_graphs
+from .helpers import HELD_MODELS, MODELS, recipe_graphs
 from .test_sites import _refusals_match
 
 GROUPS = ("conv", "dw1", "pw1", "pool", "fc")
@@ -105,3 +106,20 @@ def test_every_site_refuses_as_its_transform_on_the_last_graph(name):
 def test_the_last_graph_draws_well_formed(name):
     view = graph_view(Entry(name, Path(f"{name}.snaxdfg"), last(name), None))
     assert problems(view["drawing"]) == []
+
+
+@pytest.mark.parametrize("held, plain, fewer", [
+    pytest.param(h, p, k, marks=pytest.mark.xdist_group(f"recipe-{h}"))
+    for (h, p), k in zip(zip(HELD_MODELS, MODELS, strict=True), (4, 0), strict=True)])  # fmt: skip
+def test_a_held_bias_takes_fewer_crossbar_inputs_and_lower_waits_for_the_model(held, plain, fewer):
+    """ds_cnn_v1_2 and _v1_3: the conv's 16 int32 bias (8 words) held, read in parts of 4
+    words, so the separate conv takes 4 inputs fewer; on the shared movers its 8 words rode
+    the depthwise's 9-channel reader already at this size (at KWS's, 32 words raised it to 33);
+    LOWER refuses a held seed, with the fix."""
+    d, e = (Design(Platform.load(SNAX_FORGE), last(n)) for n in (held, plain))
+    assert run_checks(d) == [] and run_checks(e) == []
+    found = set_channels(d.graph, resolve(d.platform, d.graph, instances(d.graph)))
+    before = set_channels(e.graph, resolve(e.platform, e.graph, instances(e.graph)))
+    assert sum(found.values()) == sum(before.values()) - fewer
+    with pytest.raises(LowerError, match="unhold_seed"):
+        task_list(DesignPoint.of(d, held))

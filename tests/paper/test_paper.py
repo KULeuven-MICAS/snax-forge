@@ -26,7 +26,14 @@ def point(name: str, pid: str):
 
 
 def test_the_sets_load_with_unique_ids_and_full_range_data():
-    for name, n in (("forms", 22), ("limits", 36), ("e2e", 30), ("gemm", 16), ("kws", 7)):
+    for name, n in (
+        ("forms", 22),
+        ("limits", 36),
+        ("e2e", 30),
+        ("gemm", 16),
+        ("kws", 15),
+        ("kws_grid", 48),
+    ):
         _, points = paper.load_set(name)
         assert len(points) == n
         assert all("design.data=full" in p.sets for p in points)
@@ -108,6 +115,10 @@ def test_the_estimate_alone_keeps_the_run_columns(tmp_path, monkeypatch):
     assert paper.main(["forms", "--only", "mvt_column"]) == 0
     row = next(csv.DictReader(path.open()))
     assert (row["cycles"], row["passed"], row["est_cycles"]) == ("1578", "True", "1028")
+    paper.write_csv(path, [row | {"passed": "False", "status": "flow failed: check FAILED"}])
+    assert paper.main(["forms", "--only", "mvt_column"]) == 0
+    row = next(csv.DictReader(path.open()))
+    assert (row["passed"], row["status"]) == ("False", "flow failed: check FAILED")
 
 
 @pytest.mark.slow  # the inner arrays' reference checks at 64³ take about a minute each
@@ -129,14 +140,16 @@ def test_keyword_spotting_takes_the_sum_of_its_layers():
     cycles are its layers' (the conv, 4 depthwise and 4 pointwise, the pool and the classifier,
     in turn), separate and on one accelerator sharing its movers."""
     rows = {pid: paper.row_of(*point("kws", pid), run=False)
-            for pid in ("conv_column", "dw_taps", "pw_inner_512", "ds_cnn_separate")}  # fmt: skip
+            for pid in ("conv_column", "dw_taps", "pw_inner_512", "kws_separate")}  # fmt: skip
     assert all(r["status"] == "ok" for r in rows.values())
     assert {pid: r["est_cycles"] for pid, r in rows.items()} == {
-        "conv_column": 5002, "dw_taps": 1001, "pw_inner_512": 1025, "ds_cnn_separate": 16509}  # fmt: skip
-    assert rows["ds_cnn_separate"]["xbar_inputs"] == 102
-    assert rows["ds_cnn_separate"]["area_design_um2"] == pytest.approx(997.1e3, rel=1e-3)
-    shared = paper.row_of(*point("kws", "ds_cnn_shared_ports"), run=False)
+        "conv_column": 5002, "dw_taps": 1001, "pw_inner_512": 1025, "kws_separate": 16509}  # fmt: skip
+    assert rows["kws_separate"]["xbar_inputs"] == 102
+    assert rows["kws_separate"]["xbar_groups"] == "conv:49 dw1:23 pw1:22 pool:2 fc:4"
+    assert rows["kws_separate"]["area_design_um2"] == pytest.approx(997.1e3, rel=1e-3)
+    shared = paper.row_of(*point("kws", "kws_shared"), run=False)
     assert (shared["est_cycles"], shared["xbar_inputs"]) == (16509, 56)
+    assert shared["xbar_groups"] == "kws:54"  # four movers: 33, 9, 4 and 8 channels
     assert shared["area_design_um2"] == pytest.approx(661.0e3, rel=1e-3)
 
 

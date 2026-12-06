@@ -53,7 +53,8 @@ class PortMuxSpec extends AnyFlatSpec with ForgeTester {
           val users = m.users.flatMap { u =>
             val n = PortMux.user(u)
             Seq(
-              s"${n}_data_o"  -> (in(s"${m.name}_data_i") & LaneBits.mask(u.numChannel * 64)),
+              s"${n}_data_o"  -> (if (on(sel, u)) in(s"${m.name}_data_i") & LaneBits.mask(u.numChannel * 64)
+                                 else BigInt(0)),
               s"${n}_valid_o" -> b(in(s"${m.name}_valid_i") == 1 && on(sel, u))
             )
           }
@@ -139,10 +140,14 @@ class PortMuxSpec extends AnyFlatSpec with ForgeTester {
   private def agu(bounds: Seq[Int], strides: Seq[Long], c: Int): Long =
     bounds.indices.map { j => strides(j) * ((c / bounds.take(j).product) % bounds(j)) }.sum
 
-  /** ENABLED_CHANNEL's 32-bit CSRs for a mover of `channels` with its first `n` on, and channel `c`'s bit. */
-  private def enables(channels: Int, n: Int): Seq[Long] =
-    Seq.tabulate((channels + 31) / 32)(i => ((BigInt(1) << n) - 1 >> (32 * i) & LaneBits.mask(32)).toLong)
-  private def on(csrs: Seq[Long], c: Int): Boolean = ((csrs(c / 32) >> (c % 32)) & 1) == 1
+  /** ENABLED_CHANNEL's 32-bit CSRs for a mover of `channels` with its first `n` on, the first CSR the highest word as
+    * snax_cluster's streamer concatenates them (ReaderWriterIO), and channel `c`'s bit.
+    */
+  private def enables(channels: Int, n: Int): Seq[Long] = {
+    val k = (channels + 31) / 32
+    Seq.tabulate(k)(i => ((BigInt(1) << n) - 1 >> (32 * (k - 1 - i)) & LaneBits.mask(32)).toLong)
+  }
+  private def on(csrs: Seq[Long], c: Int): Boolean = ((csrs(csrs.size - 1 - c / 32) >> (c % 32)) & 1) == 1
 
   for {
     k <- Seq(3, 11)

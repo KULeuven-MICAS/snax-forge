@@ -6,7 +6,9 @@ shell) and "Memory plan and design point" (the design point's ``streamers``) def
 port on a link has none, an outer port narrower than a word is packed (an output, ``packed``)
 or sliced (an input, ``sliced``), one rule (``per_word``); ``stream_lanes`` gives the
 lanes a streamer moves, one for a broadcast input (``is_broadcast``); a banked unit's
-input that skips the bank's rows is read once a row and held (``is_held``).
+input that skips the bank's rows is read once a row and held (``is_held``); a held seed
+(``held_seed``) is read once per value of the loops its memlet uses, its beat in
+``hold_parts`` parts of a narrower streamer.
 ``instances``, ``groups`` and ``accelerators`` read the instances off the graph and put them
 into groups and accelerators; ``links``, ``linked_ports``, ``unplaced`` and ``slot_containers``
 read the links, the containers with no L1 space and those read only through a slot connector;
@@ -767,12 +769,19 @@ def port_per_word(
 
 
 def port_loops(inst: Instance, port: str, memlet: Memlet, loops: list[Loop],
-               carried: bool = False, fold: Memlet | None = None) -> list[Loop]:  # fmt: skip
+               carried: bool = False, fold: Memlet | None = None,
+               hold: bool = False) -> list[Loop]:  # fmt: skip
     """The firing loops a port's streamer runs over: all of them at rate 1 but a held input's
     bank loops; for a named rate, which moves one beat per T firings, the loops its
     memlet uses, and a seed's or a ``carried`` port's the loops that revisit it too. A seed
     folds the loops its fold's output ``fold`` (``seed_fold``) folds, its own memlet's when
-    None."""
+    None; a ``hold`` seed (``held_seed``) is read again only down to the innermost loop of
+    more than one pass its memlet uses."""
+    if hold and port == SEED:  # a loop of one pass never reloads it
+        k = len(loops)
+        while k and (loops[k - 1].var not in memlet.names or loops[k - 1].count == 1):
+            k -= 1
+        return loops[:k]
     if is_held(inst, port, memlet, loops):
         rows = bank_loops(inst, loops)
         return [lp for lp in loops if lp not in rows]
@@ -799,6 +808,40 @@ def seed_fold(node: Node) -> Memlet | None:
     if SEED not in node.inputs or len(node.outputs) != 1:
         return None
     return next(iter(node.outputs.values()))
+
+
+HOLD_SEED = "hw.hold_seed"
+
+
+def held_seed(node: Node) -> int:
+    """The words a held seed's streamer moves a beat (``hold_seed``), 0 when its seed is
+    read for every fold."""
+    return int(node.attrs.get(HOLD_SEED, 0))
+
+
+def hold_parts(words: int, hold: int) -> tuple[int, int]:
+    """(num_ch, parts) of a held seed whose beat is ``words`` words, read ``hold`` words at a
+    time: at most its own words, in as many parts as it takes."""
+    k = min(words, hold)
+    return k, -(-words // k)
+
+
+def seed_load(graph: Graph, node: Node, inst: Instance) -> tuple[int, int, int]:
+    """A held seed's (words, parts, loads): its beat's words, the parts a load takes and the
+    loads a run makes, one per value of the loops it is read under; (0, 0, 0) unheld."""
+    hold = held_seed(node)
+    if not hold:
+        return 0, 0, 0
+    m = node.inputs[SEED]
+    dtype = graph.containers[m.data].dtype
+    lanes = stream_lanes(graph, node, inst, SEED)
+    if copy_loops(graph, node):
+        words = port_words(dtype, port_shape(graph, node, SEED, [lanes]), False, 64)[2]
+    else:
+        words = -(-lanes // slices_per_word(dtype, 64))
+    _, parts = hold_parts(words, hold)
+    mine = port_loops(inst, SEED, m, firing_loops(graph, node), False, seed_fold(node), True)
+    return words, parts, prod(lp.count for lp in mine)
 
 
 def bank_loops(inst: Instance, loops: list[Loop]) -> list[Loop]:
@@ -894,10 +937,12 @@ def resolve(platform: Platform, graph: Graph, insts: dict[str, Instance]) -> dic
                         loops[n.id],
                         p.name in carried_ports(n),
                         seed_fold(n),
+                        held_seed(n) > 0,
                     )
                 )
                 for n in mine
             ]
+            hold = held_seed(mine[0]) if mine and p.name == SEED else 0
             dtype = port_dtype(graph, mine, p.name)
             num_slc = slices_per_word(dtype, platform.l1.width_bits)
             num_ch = platform.num_ch(s)
@@ -905,11 +950,17 @@ def resolve(platform: Platform, graph: Graph, insts: dict[str, Instance]) -> dic
             if mine and copy_loops(graph, mine[0]):  # copies x lanes, by memory stride
                 sb = port_shape(graph, mine[0], p.name, list(sb))
                 d_out, d_in, words = port_words(dtype, sb, write, platform.l1.width_bits)
+                if hold:  # NB (D226): a held seed moves its beat in parts, a loop more
+                    words, _ = hold_parts(words, hold)
+                    sb, dims = [words * num_slc], [d + 1 for d in dims]
                 out[s] = Streamer(
                     s, name, p.name, write, tuple(sb), max([1, *dims]), platform.options(s),
                     dtype, num_slc, num_ch if num_ch is not None else words, d_out, d_in,
                 )  # fmt: skip
                 continue
+            if hold and prod(sb) % num_slc == 0:  # NB (D226): its beat in parts, a loop more
+                k, _ = hold_parts(prod(sb) // num_slc, hold)
+                sb, dims = [k * num_slc], [d + 1 for d in dims]
             d_out = packed(dtype, prod(sb), write, platform.l1.width_bits)
             d_in = sliced(dtype, prod(sb), write, platform.l1.width_bits)
             if num_ch is None and max(d_out, d_in) > 1:

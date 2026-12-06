@@ -1,7 +1,7 @@
 """A recipe to everything snax_cluster needs, in one command.
 
     python -m snax_forge.flow.forge RECIPE [--platform P] [--set NAME=VALUE ...]
-                                    [--trace LEVEL[:SOURCES]]          (pixi forge)
+                                    [--trace LEVEL[:SOURCES]] [--check step|last]  (pixi forge)
 
 ``forge`` runs three steps, each the tool of that name called as its command line would be:
 ``flow`` (out/flow/<name>/), ``bundle`` on the flow's design point with the flow's expected lines
@@ -121,9 +121,9 @@ def _setting(text: str) -> tuple[str, tuple[str, str, Any]]:
 
 
 def forge(recipe: Path, platform: Path, sets: list[tuple[str, tuple[str, str, Any]]],
-          trace: str) -> int:  # fmt: skip
+          trace: str, check: str = "step") -> int:  # fmt: skip
     """Run the three steps and print what they wrote; see the module doc. ``sets`` are
-    ``_setting``'s."""
+    ``_setting``'s; ``check`` is the flow's ``--check``."""
     by_head = flow_run.split_sets([reading for _, reading in sets])
     recipe_sets = dict(by_head["recipe"])
     level, _ = parse_trace(trace)
@@ -138,7 +138,8 @@ def forge(recipe: Path, platform: Path, sets: list[tuple[str, tuple[str, str, An
     print(f"forge {name}: {cwd_relative(recipe)} on {cwd_relative(platform)}; every step's "
           f"output in {cwd_relative(log_path)}", flush=True)  # fmt: skip
     flow_argv = [str(recipe), "--platform", str(platform),
-                 *(a for text, _ in sets for a in ("--set", text)), "--trace", trace]  # fmt: skip
+                 *(a for text, _ in sets for a in ("--set", text)), "--trace", trace,
+                 *(("--check", check) if check != "step" else ())]  # fmt: skip
     with log_path.open("w", buffering=1) as log:
         try:
             _step(log, "flow", flow_argv, flow_cli.main)
@@ -205,6 +206,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="passed to the flow")  # fmt: skip
     ap.add_argument("--trace", default="off", metavar="LEVEL[:SOURCES]",
                     help="passed to the flow")  # fmt: skip
+    ap.add_argument("--check", choices=("step", "last"), default="step",
+                    help="passed to the flow: last for sizes where a step's check takes minutes")  # fmt: skip
     args = ap.parse_args(argv)
     try:
         parse_trace(args.trace)
@@ -213,7 +216,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.recipe.suffix == flow_cli.BOUND:
         ap.error(f"{args.recipe}: forge takes a recipe (a bound graph goes to pixi run flow)")
     try:
-        return forge(args.recipe, args.platform, args.set, args.trace)
+        return forge(args.recipe, args.platform, args.set, args.trace, args.check)
     except (SandboxError, OSError) as e:
         print(f"FAILED {args.recipe}: {e}", file=sys.stderr)
         return 1

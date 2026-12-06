@@ -1,0 +1,2207 @@
+{
+ "name": "ds_cnn_v1_2",
+ "id": "ds_cnn_col_tap_inner_seed_shared_rqlink_heldbias_i8_o32",
+ "description": "`ds_cnn_v1` with the conv's bias held (`hold_seed`): its 64 int32, the same for every pixel, read once into a register in parts of B_w words, so its streamer takes B_w crossbar inputs instead of 32. The conv's lane tiles (C_d > 1) run outermost, so the held bias loads once a tile.",
+ "kernel": "ds_cnn",
+ "symbols": {
+  "H": "H",
+  "W": "W",
+  "C": "C",
+  "N": "N"
+ },
+ "params": {
+  "H": 3,
+  "W": 2,
+  "C": 16,
+  "N": 12,
+  "C_u": 8,
+  "N_u": 8,
+  "K_u": 8,
+  "W_p": 8,
+  "W_f": 8,
+  "C_d": 1,
+  "B_w": 4
+ },
+ "steps": [
+  {
+   "transform": "fuse_seed",
+   "params": {
+    "first": "sum_map",
+    "second": "add_map"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_35",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_35_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_35_3",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_35_4",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_35_5",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_35_2",
+    "factor": "C // C_d"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_35_2_s",
+    "with": "kernel_ds_cnn_ds_cnn_35_3"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_35_2_s",
+    "with": "kernel_ds_cnn_ds_cnn_35_4"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_35_2_s",
+    "with": "kernel_ds_cnn_ds_cnn_35_5"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_3",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_4",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_5",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_2",
+    "factor": "C // C_d"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_2_s",
+    "with": "sum_map_3"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_2_s",
+    "with": "sum_map_4"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_2_s",
+    "with": "sum_map_5"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_35_1",
+    "with": "kernel_ds_cnn_ds_cnn_35_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_35",
+    "with": "kernel_ds_cnn_ds_cnn_35_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_1",
+    "with": "sum_map_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map",
+    "with": "sum_map_2"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "kernel_ds_cnn_ds_cnn_35_2",
+    "second": "sum_map_2"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "kernel_ds_cnn_ds_cnn_35_2_s",
+    "brm": "mac",
+    "implementation": "chisel_mac",
+    "instance": "mac"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "floordiv_map_2",
+    "factor": "C // C_d"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "floordiv_map_1",
+    "with": "floordiv_map_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "floordiv_map",
+    "with": "floordiv_map_2"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "numpy_maximum_map_2",
+    "factor": "C // C_d"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "numpy_maximum_map_1",
+    "with": "numpy_maximum_map_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "numpy_maximum_map",
+    "with": "numpy_maximum_map_2"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "numpy_minimum_map_2",
+    "factor": "C // C_d"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "numpy_minimum_map_1",
+    "with": "numpy_minimum_map_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "numpy_minimum_map",
+    "with": "numpy_minimum_map_2"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "convert_to_int8_map_2",
+    "factor": "C // C_d"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "convert_to_int8_map_1",
+    "with": "convert_to_int8_map_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "convert_to_int8_map",
+    "with": "convert_to_int8_map_2"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_2",
+    "second": "numpy_maximum_map_2"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_2",
+    "second": "numpy_minimum_map_2"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_2",
+    "second": "convert_to_int8_map_2"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "floordiv_map_2_s",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "requant0"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "z0",
+    "depth": 0,
+    "group": "conv"
+   }
+  },
+  {
+   "transform": "fuse_seed",
+   "params": {
+    "first": "sum_map_6",
+    "second": "add_map_3"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_48",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_48_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_48_2",
+    "factor": "C_u"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_48_3",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_48_4",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "kernel_ds_cnn_ds_cnn_49",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "dwmul1",
+    "lane_maps": 2
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_6",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_7",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_8",
+    "factor": "C_u"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_9",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_10",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum_1",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "dwsum1",
+    "lane_maps": 2
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "prod1",
+    "depth": 0,
+    "group": "dw1"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_3",
+    "second": "numpy_maximum_map_3"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_3",
+    "second": "numpy_minimum_map_3"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_3",
+    "second": "convert_to_int8_map_3"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_5",
+    "factor": "C_u"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_5_inner",
+    "factor": 1
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_3",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_4",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_5",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_5_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_5_inner_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "floordiv_map_5_inner_inner",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "dwrq1"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "z1",
+    "depth": 0,
+    "group": "dw1"
+   }
+  },
+  {
+   "transform": "fuse_seed",
+   "params": {
+    "first": "sum_map_11",
+    "second": "add_map_6"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_57",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_57_1",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_57_2",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_57_3",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_57_1",
+    "with": "kernel_ds_cnn_ds_cnn_57_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_57_2_s",
+    "with": "kernel_ds_cnn_ds_cnn_57_3"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_57_1",
+    "with": "kernel_ds_cnn_ds_cnn_57_3"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "kernel_ds_cnn_ds_cnn_58",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "pwmul1"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_11",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_12",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_13",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_14",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_12",
+    "with": "sum_map_13"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_13_s",
+    "with": "sum_map_14"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_12",
+    "with": "sum_map_14"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum_2",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "pwsum1"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "prod2",
+    "depth": 0,
+    "group": "pw1"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_6",
+    "second": "numpy_maximum_map_6"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_6",
+    "second": "numpy_minimum_map_6"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_6",
+    "second": "convert_to_int8_map_6"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_8",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_8_inner",
+    "factor": 1
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_6",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_7",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_8",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_8_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_8_inner_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "floordiv_map_7",
+    "with": "floordiv_map_8"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "floordiv_map_8_inner_inner",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "pwrq1"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "z2",
+    "depth": 0,
+    "group": "pw1"
+   }
+  },
+  {
+   "transform": "fuse_seed",
+   "params": {
+    "first": "sum_map_15",
+    "second": "add_map_9"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_69",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_69_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_69_2",
+    "factor": "C_u"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_69_3",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_69_4",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "kernel_ds_cnn_ds_cnn_70",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "dwmul2",
+    "lane_maps": 2
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_15",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_16",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_17",
+    "factor": "C_u"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_18",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_19",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum_3",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "dwsum2",
+    "lane_maps": 2
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "prod3",
+    "depth": 0,
+    "group": "dw2"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_9",
+    "second": "numpy_maximum_map_9"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_9",
+    "second": "numpy_minimum_map_9"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_9",
+    "second": "convert_to_int8_map_9"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_11",
+    "factor": "C_u"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_11_inner",
+    "factor": 1
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_9",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_10",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_11",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_11_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_11_inner_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "floordiv_map_11_inner_inner",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "dwrq2"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "z3",
+    "depth": 0,
+    "group": "dw2"
+   }
+  },
+  {
+   "transform": "fuse_seed",
+   "params": {
+    "first": "sum_map_20",
+    "second": "add_map_12"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_78",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_78_1",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_78_2",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_78_3",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_78_1",
+    "with": "kernel_ds_cnn_ds_cnn_78_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_78_2_s",
+    "with": "kernel_ds_cnn_ds_cnn_78_3"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_78_1",
+    "with": "kernel_ds_cnn_ds_cnn_78_3"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "kernel_ds_cnn_ds_cnn_79",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "pwmul2"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_20",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_21",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_22",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_23",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_21",
+    "with": "sum_map_22"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_22_s",
+    "with": "sum_map_23"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_21",
+    "with": "sum_map_23"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum_4",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "pwsum2"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "prod4",
+    "depth": 0,
+    "group": "pw2"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_12",
+    "second": "numpy_maximum_map_12"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_12",
+    "second": "numpy_minimum_map_12"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_12",
+    "second": "convert_to_int8_map_12"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_14",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_14_inner",
+    "factor": 1
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_12",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_13",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_14",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_14_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_14_inner_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "floordiv_map_13",
+    "with": "floordiv_map_14"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "floordiv_map_14_inner_inner",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "pwrq2"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "z4",
+    "depth": 0,
+    "group": "pw2"
+   }
+  },
+  {
+   "transform": "fuse_seed",
+   "params": {
+    "first": "sum_map_24",
+    "second": "add_map_15"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_90",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_90_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_90_2",
+    "factor": "C_u"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_90_3",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_90_4",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "kernel_ds_cnn_ds_cnn_91",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "dwmul3",
+    "lane_maps": 2
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_24",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_25",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_26",
+    "factor": "C_u"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_27",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_28",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum_5",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "dwsum3",
+    "lane_maps": 2
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "prod5",
+    "depth": 0,
+    "group": "dw3"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_15",
+    "second": "numpy_maximum_map_15"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_15",
+    "second": "numpy_minimum_map_15"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_15",
+    "second": "convert_to_int8_map_15"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_17",
+    "factor": "C_u"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_17_inner",
+    "factor": 1
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_15",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_16",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_17",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_17_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_17_inner_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "floordiv_map_17_inner_inner",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "dwrq3"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "z5",
+    "depth": 0,
+    "group": "dw3"
+   }
+  },
+  {
+   "transform": "fuse_seed",
+   "params": {
+    "first": "sum_map_29",
+    "second": "add_map_18"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_99",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_99_1",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_99_2",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_99_3",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_99_1",
+    "with": "kernel_ds_cnn_ds_cnn_99_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_99_2_s",
+    "with": "kernel_ds_cnn_ds_cnn_99_3"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_99_1",
+    "with": "kernel_ds_cnn_ds_cnn_99_3"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "kernel_ds_cnn_ds_cnn_100",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "pwmul3"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_29",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_30",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_31",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_32",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_30",
+    "with": "sum_map_31"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_31_s",
+    "with": "sum_map_32"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_30",
+    "with": "sum_map_32"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum_6",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "pwsum3"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "prod6",
+    "depth": 0,
+    "group": "pw3"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_18",
+    "second": "numpy_maximum_map_18"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_18",
+    "second": "numpy_minimum_map_18"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_18",
+    "second": "convert_to_int8_map_18"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_20",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_20_inner",
+    "factor": 1
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_18",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_19",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_20",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_20_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_20_inner_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "floordiv_map_19",
+    "with": "floordiv_map_20"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "floordiv_map_20_inner_inner",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "pwrq3"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "z6",
+    "depth": 0,
+    "group": "pw3"
+   }
+  },
+  {
+   "transform": "fuse_seed",
+   "params": {
+    "first": "sum_map_33",
+    "second": "add_map_21"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_111",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_111_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_111_2",
+    "factor": "C_u"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_111_3",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_111_4",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "kernel_ds_cnn_ds_cnn_112",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "dwmul4",
+    "lane_maps": 2
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_33",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_34",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_35",
+    "factor": "C_u"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_36",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_37",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum_7",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "dwsum4",
+    "lane_maps": 2
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "prod7",
+    "depth": 0,
+    "group": "dw4"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_21",
+    "second": "numpy_maximum_map_21"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_21",
+    "second": "numpy_minimum_map_21"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_21",
+    "second": "convert_to_int8_map_21"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_23",
+    "factor": "C_u"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_23_inner",
+    "factor": 1
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_21",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_22",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_23",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_23_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_23_inner_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "floordiv_map_23_inner_inner",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "dwrq4"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "z7",
+    "depth": 0,
+    "group": "dw4"
+   }
+  },
+  {
+   "transform": "fuse_seed",
+   "params": {
+    "first": "sum_map_38",
+    "second": "add_map_24"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_120",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_120_1",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_120_2",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_120_3",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_120_1",
+    "with": "kernel_ds_cnn_ds_cnn_120_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_120_2_s",
+    "with": "kernel_ds_cnn_ds_cnn_120_3"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_120_1",
+    "with": "kernel_ds_cnn_ds_cnn_120_3"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "kernel_ds_cnn_ds_cnn_121",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "pwmul4"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_38",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_39",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_40",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_41",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_39",
+    "with": "sum_map_40"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_40_s",
+    "with": "sum_map_41"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_39",
+    "with": "sum_map_41"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum_8",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "pwsum4"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "prod8",
+    "depth": 0,
+    "group": "pw4"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_24",
+    "second": "numpy_maximum_map_24"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_24",
+    "second": "numpy_minimum_map_24"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_24",
+    "second": "convert_to_int8_map_24"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_26",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_26_inner",
+    "factor": 1
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_24",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_25",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_26",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_26_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_26_inner_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "floordiv_map_25",
+    "with": "floordiv_map_26"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "floordiv_map_26_inner_inner",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "pwrq4"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "z8",
+    "depth": 0,
+    "group": "pw4"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_42",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_43",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_44",
+    "factor": "W_p"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_43",
+    "with": "sum_map_44"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_42",
+    "with": "sum_map_44"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum_map_44_s",
+    "brm": "lane_accumulate",
+    "implementation": "chisel_lane_accumulate",
+    "instance": "pool"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_27",
+    "second": "numpy_maximum_map_27"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_27",
+    "second": "numpy_minimum_map_27"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_27",
+    "second": "convert_to_int8_map_27"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "floordiv_map_27",
+    "factor": "W_p"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "floordiv_map_27_s",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "poolrq"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "s",
+    "depth": 0,
+    "group": "pool"
+   }
+  },
+  {
+   "transform": "fuse_seed",
+   "params": {
+    "first": "sum_map_45",
+    "second": "add_map_27"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "tmp81_mult_map",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "tmp81_mult_map_1",
+    "factor": "W_f"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "tmp81_mult",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "fcmul"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_45",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_46",
+    "factor": "W_f"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum_10",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "fcsum"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "tmp81_prod",
+    "depth": 0,
+    "group": "fc"
+   }
+  },
+  {
+   "transform": "share",
+   "params": {
+    "group": "dw2",
+    "with": "dw1"
+   }
+  },
+  {
+   "transform": "share",
+   "params": {
+    "group": "dw3",
+    "with": "dw1"
+   }
+  },
+  {
+   "transform": "share",
+   "params": {
+    "group": "dw4",
+    "with": "dw1"
+   }
+  },
+  {
+   "transform": "share",
+   "params": {
+    "group": "pw2",
+    "with": "pw1"
+   }
+  },
+  {
+   "transform": "share",
+   "params": {
+    "group": "pw3",
+    "with": "pw1"
+   }
+  },
+  {
+   "transform": "share",
+   "params": {
+    "group": "pw4",
+    "with": "pw1"
+   }
+  },
+  {
+   "transform": "hold_seed",
+   "params": {
+    "unit": "mac",
+    "words": "B_w"
+   }
+  }
+ ]
+}
