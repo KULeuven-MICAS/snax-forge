@@ -1041,20 +1041,34 @@ def crossbar_inputs(platform: Platform, graph: Graph,
     platform's hjson and one for AXI; as (channels, others). None when the streamers do not
     resolve (another connect check names why) or there are none. The one place the inputs are
     counted: the check below and HWCOST's crossbar cost (estimate) read it."""
+    per = accelerator_channels(platform, graph, insts)
     try:
-        found = resolve(platform, graph, insts)
-        channels = sum(set_channels(graph, found).values())
         cores = runtime_cores(platform)
     except (ValueError, DesignError):
         return None
-    if channels == 0:
+    if not per or sum(per.values()) == 0:
         return None
-    return channels, (cores or 0) + 1
+    return sum(per.values()), (cores or 0) + 1
+
+
+def accelerator_channels(platform: Platform, graph: Graph,
+                         insts: dict[str, Instance]) -> dict[str, int] | None:  # fmt: skip
+    """Each accelerator's streamer channels, the crossbar inputs ``crossbar_inputs`` sums, by
+    accelerator in the graph's order; None when the streamers do not resolve."""
+    try:
+        return set_channels(graph, resolve(platform, graph, insts))
+    except (ValueError, DesignError):
+        return None
 
 
 def xbar_inputs(design: Design) -> tuple[int, int] | None:
     """``crossbar_inputs`` of a design."""
     return crossbar_inputs(design.platform, design.graph, design.instances)
+
+
+def xbar_by_accelerator(design: Design) -> dict[str, int] | None:
+    """``accelerator_channels`` of a design."""
+    return accelerator_channels(design.platform, design.graph, design.instances)
 
 
 def _connect_xbar_inputs(design: Design) -> Iterable[Problem]:

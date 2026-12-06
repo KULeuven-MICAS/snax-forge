@@ -108,6 +108,10 @@ def test_the_estimate_alone_keeps_the_run_columns(tmp_path, monkeypatch):
     assert paper.main(["forms", "--only", "mvt_column"]) == 0
     row = next(csv.DictReader(path.open()))
     assert (row["cycles"], row["passed"], row["est_cycles"]) == ("1578", "True", "1028")
+    paper.write_csv(path, [row | {"passed": "False", "status": "flow failed: check FAILED"}])
+    assert paper.main(["forms", "--only", "mvt_column"]) == 0
+    row = next(csv.DictReader(path.open()))
+    assert (row["passed"], row["status"]) == ("False", "flow failed: check FAILED")
 
 
 @pytest.mark.slow  # the inner arrays' reference checks at 64³ take about a minute each
@@ -134,9 +138,11 @@ def test_keyword_spotting_takes_the_sum_of_its_layers():
     assert {pid: r["est_cycles"] for pid, r in rows.items()} == {
         "conv_column": 5002, "dw_taps": 1001, "pw_inner_512": 1025, "kws_separate": 16509}  # fmt: skip
     assert rows["kws_separate"]["xbar_inputs"] == 102
+    assert rows["kws_separate"]["xbar_groups"] == "conv:49 dw1:23 pw1:22 pool:2 fc:4"
     assert rows["kws_separate"]["area_design_um2"] == pytest.approx(997.1e3, rel=1e-3)
     shared = paper.row_of(*point("kws", "kws_shared"), run=False)
     assert (shared["est_cycles"], shared["xbar_inputs"]) == (16509, 56)
+    assert shared["xbar_groups"] == "kws:54"  # four movers: 33, 9, 4 and 8 channels
     assert shared["area_design_um2"] == pytest.approx(661.0e3, rel=1e-3)
 
 
