@@ -1,7 +1,7 @@
 {
  "name": "ds_cnn_v1",
  "id": "ds_cnn_col_tap_inner_seed_shared_rqlink_i8_o32",
- "description": "KWS's whole model on a unit per layer type: the conv in the `col` form (a `Mac` of C lanes), the four depthwise layers on one `tap` unit and the four pointwise on one inner array copied over a row's W pixels and N_u output channels (`shared`, D165), the pool a `lane_accumulate` of W_p lanes, the classifier a `dot3` of W_f lanes. Every fold but the pool's starts from its bias (D221) and has its requant linked behind it. Each group is its own accelerator, the activations going through L1 into the next depthwise's padded buffer.",
+ "description": "KWS's whole model on a unit per layer type: the conv in the `col` form (a `Mac` of C / C_d lanes, all C at C_d = 1), the four depthwise layers on one `tap` unit and the four pointwise on one inner array copied over a row's W pixels and N_u output channels (`shared`, D165), the pool a `lane_accumulate` of W_p lanes, the classifier a `dot3` of W_f lanes. Every fold but the pool's starts from its bias (D221) and has its requant linked behind it. Each group is its own accelerator, the activations going through L1 into the next depthwise's padded buffer.",
  "kernel": "ds_cnn",
  "symbols": {
   "H": "H",
@@ -18,7 +18,8 @@
   "N_u": 8,
   "K_u": 8,
   "W_p": 8,
-  "W_f": 8
+  "W_f": 8,
+  "C_d": 1
  },
  "steps": [
   {
@@ -67,7 +68,7 @@
    "transform": "split_map",
    "params": {
     "map": "kernel_ds_cnn_ds_cnn_35_2",
-    "factor": "C"
+    "factor": "C // C_d"
    }
   },
   {
@@ -130,7 +131,7 @@
    "transform": "split_map",
    "params": {
     "map": "sum_map_2",
-    "factor": "C"
+    "factor": "C // C_d"
    }
   },
   {
@@ -209,7 +210,7 @@
    "transform": "split_map",
    "params": {
     "map": "floordiv_map_2",
-    "factor": "C"
+    "factor": "C // C_d"
    }
   },
   {

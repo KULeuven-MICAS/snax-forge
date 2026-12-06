@@ -1,6 +1,6 @@
 {
  "name": "kws",
- "about": "Keyword spotting (DS-CNN, MLPerf Tiny) at its own sizes: each layer's units alone (the conv in its column and row forms, the depthwise's taps, the pointwise's inner array at 512 and 256 multiply-adds a cycle) and the whole model with one unit per layer type (the four depthwise layers on one, the four pointwise on one), as separate accelerators and as one accelerator whose movers the five share; every recipe is checked step by step at its defaults by the tests, so the points check only the last graph against the kernel",
+ "about": "Keyword spotting (DS-CNN, MLPerf Tiny) at its own sizes: each layer's units alone (the conv in its column and row forms, the depthwise's taps, the pointwise's inner array at 512 and 256 multiply-adds a cycle) and the whole model with one unit per layer type (the four depthwise layers on one, the four pointwise on one), as separate accelerators and as one accelerator whose movers the five share, each also with the conv at 32 and 16 lanes (C_d = 2, 4) and with 16 channels a beat in the other units (C_u, N_u, W_p, W_f); every recipe is checked step by step at its defaults by the tests, so the points check only the last graph against the kernel",
  "platform": "platforms/snax_forge.json",
  "sets": ["design.data=full", "memory.passes.layout=padded_rows"],
  "check": "last",
@@ -11,6 +11,12 @@
   {"id": "pw_inner_512", "kernel": "pwconv2d_int", "branch": "pointwise", "label": "inner array 8 × 8 × 8", "W": 512, "recipe": "recipes/dl/pwconv2d_int_v2.json", "sets": ["P=125", "CI=64", "CO=64", "M_u=8"]},
   {"id": "pw_inner_256", "kernel": "pwconv2d_int", "branch": "pointwise", "label": "inner array 4 × 8 × 8", "W": 256, "recipe": "recipes/dl/pwconv2d_int_v2.json", "sets": ["P=125", "CI=64", "CO=64", "M_u=4"]},
   {"id": "kws_separate", "kernel": "ds_cnn", "branch": "model", "label": "a unit per layer type, separate accelerators", "W": 472, "recipe": "recipes/dl/ds_cnn_v1.json", "sets": ["H=25", "W=5", "C=64", "N=12"]},
-  {"id": "kws_shared", "kernel": "ds_cnn", "branch": "model", "label": "a unit per layer type, one accelerator sharing its movers", "W": 472, "recipe": "recipes/dl/ds_cnn_v1_1.json", "sets": ["H=25", "W=5", "C=64", "N=12"]}
+  {"id": "kws_shared", "kernel": "ds_cnn", "branch": "model", "label": "a unit per layer type, one accelerator sharing its movers", "W": 472, "recipe": "recipes/dl/ds_cnn_v1_1.json", "sets": ["H=25", "W=5", "C=64", "N=12"]},
+  {"id": "kws_separate_conv32", "kernel": "ds_cnn", "branch": "model", "label": "separate accelerators, the conv at 32 lanes", "W": 440, "recipe": "recipes/dl/ds_cnn_v1.json", "sets": ["H=25", "W=5", "C=64", "N=12", "C_d=2"]},
+  {"id": "kws_separate_conv16", "kernel": "ds_cnn", "branch": "model", "label": "separate accelerators, the conv at 16 lanes", "W": 424, "recipe": "recipes/dl/ds_cnn_v1.json", "sets": ["H=25", "W=5", "C=64", "N=12", "C_d=4"]},
+  {"id": "kws_separate_w16", "kernel": "ds_cnn", "branch": "model", "label": "separate accelerators, 16 channels a beat", "W": 880, "recipe": "recipes/dl/ds_cnn_v1.json", "sets": ["H=25", "W=5", "C=64", "N=12", "C_u=16", "N_u=16", "W_p=16", "W_f=16"]},
+  {"id": "kws_shared_conv32", "kernel": "ds_cnn", "branch": "model", "label": "one accelerator sharing its movers, the conv at 32 lanes", "W": 440, "recipe": "recipes/dl/ds_cnn_v1_1.json", "sets": ["H=25", "W=5", "C=64", "N=12", "C_d=2"]},
+  {"id": "kws_shared_conv16", "kernel": "ds_cnn", "branch": "model", "label": "one accelerator sharing its movers, the conv at 16 lanes", "W": 424, "recipe": "recipes/dl/ds_cnn_v1_1.json", "sets": ["H=25", "W=5", "C=64", "N=12", "C_d=4"]},
+  {"id": "kws_shared_w16", "kernel": "ds_cnn", "branch": "model", "label": "one accelerator sharing its movers, 16 channels a beat", "W": 880, "recipe": "recipes/dl/ds_cnn_v1_1.json", "sets": ["H=25", "W=5", "C=64", "N=12", "C_u=16", "N_u=16", "W_p=16", "W_f=16"]}
  ]
 }
