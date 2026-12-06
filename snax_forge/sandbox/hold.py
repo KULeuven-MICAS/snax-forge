@@ -21,12 +21,13 @@ from .recipe import SandboxError
 from .transforms import _copy, _result, register_transform
 
 
-def _unit(g: Graph, selected: str) -> str:
-    """A unit's name, or the instance of the bound node ``selected``."""
+def _unit(g: Graph, selected: str, transform: str) -> str:
+    """A unit's name, or the instance of the bound node ``selected``; refused as ``transform``
+    refuses a name that is no bound unit."""
     for n, _ in g.walk():
         if n.kind == "accelerated" and selected in (n.id, n.attrs["instance"]):
             return n.attrs["instance"]
-    raise SandboxError(f"no bound unit or node {selected!r} (bind it first)")
+    raise SandboxError(f"{transform} {selected!r}: no bound unit {selected!r}")
 
 
 def _check(g: Graph, unit: str, what: str, held: bool) -> list[Node]:
@@ -55,7 +56,9 @@ def _check(g: Graph, unit: str, what: str, held: bool) -> list[Node]:
 
 
 def hold_seed(g: Graph, unit: str, words: int) -> Graph:
-    """``unit``'s seed held, read ``words`` words a beat (the module doc)."""
+    """``unit``'s seed held, read ``words`` words a beat (the module doc); ``unit`` may name a
+    bound node, which holds its unit's seed."""
+    unit = _unit(g, unit, "hold_seed")
     what = f"hold_seed {unit!r}"
     if type(words) is not int or words < 1:
         raise SandboxError(f"{what}: words {words!r} must be a positive int")
@@ -68,6 +71,7 @@ def hold_seed(g: Graph, unit: str, words: int) -> Graph:
 
 def unhold_seed(g: Graph, unit: str) -> Graph:
     """The inverse of hold_seed: the seed read for every fold again."""
+    unit = _unit(g, unit, "unhold_seed")
     what = f"unhold_seed {unit!r}"
     _check(g, unit, what, True)
     g = _copy(g)
@@ -77,13 +81,13 @@ def unhold_seed(g: Graph, unit: str) -> Graph:
 
 
 def _site(g: Graph, selected: str) -> dict[str, Any]:
-    unit = _unit(g, selected)
+    unit = _unit(g, selected, "hold_seed")
     _check(g, unit, f"hold_seed {unit!r}", False)
     return {"unit": unit, "words": 1}
 
 
 def _unsite(g: Graph, selected: str) -> dict[str, Any]:
-    unit = _unit(g, selected)
+    unit = _unit(g, selected, "unhold_seed")
     _check(g, unit, f"unhold_seed {unit!r}", True)
     return {"unit": unit}
 
