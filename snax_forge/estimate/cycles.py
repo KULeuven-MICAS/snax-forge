@@ -41,6 +41,7 @@ from snax_forge.design.streamers import (
     port_copies,
     port_dtype,
     port_per_word,
+    seed_load,
     stream_lanes,
 )
 from snax_forge.design.streamers import groups as graph_groups
@@ -282,6 +283,7 @@ def _datapath_blocks(graph: Graph, insts: dict[str, Any], members: list[str],
     for u, unit in filled.items():
         if bank_rows(insts[u]) > 1:
             bits[u] = _bank_bits(graph, insts[u], nodes[u], unit, bits[u])
+        bits[u] += seed_load(graph, nodes[u], insts[u])[0] * 64  # a held seed's register
     for k, frm, _ in ends:
         unit, port = frm.split(".", 1)
         if unit not in filled:
@@ -494,6 +496,12 @@ def group_blocks(graph: Graph, job_width: int = 32,
         ramp = sum(insts[u].latency + insts[u].span - 1 for u in members)
         ramp += sum(k.attrs["depth"] >= 1 for k, _, _ in ends) + len(fork_links) + held
         ramp *= len(tasks)  # each run fills the group's pipeline again
+        loads = 0  # a held seed's parts, each load before the firings it seeds
+        for task in tasks:
+            for u, n in task.items():
+                _, parts, count = seed_load(graph, n, insts[u])
+                loads += parts * count
+        cycles, ramp = cycles + loads, ramp + loads
         inputs = sum(u["inputs"] for u in rule_units)
         units, bufs, bits = _datapath_blocks(graph, insts, members, ends, firings, gives, branches,
                                              cut, len(tasks))  # fmt: skip

@@ -41,6 +41,7 @@ from snax_forge.design.streamers import (
     firing_loops,
     group_runs,
     halo_of,
+    held_seed,
     instances,
     no_streamer,
     port_loops,
@@ -191,6 +192,11 @@ def addresses(values: dict[str, Any], spatial_bounds: list[int]) -> np.ndarray:
 def task_list(point: DesignPoint) -> TaskList:
     """The task list of a design point under its schedule; see the module doc. Raises
     LowerError."""
+    held = sorted({n.attrs["instance"] for n, _ in point.graph.walk()
+                   if n.kind == "accelerated" and held_seed(n)})  # fmt: skip
+    if held:  # the estimate prices a held seed; SNAX-GVSoC and the RTL do not take one yet
+        raise LowerError(f"{', '.join(held)}: a held seed (hold_seed) is priced by the estimate "
+                         "but not yet built in SNAX-GVSoC or the RTL; unhold_seed to run it")  # fmt: skip
     tasks = _Derivation(point).run()
     if point.schedule == "serial":
         return serial_syncs(tasks, point)

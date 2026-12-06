@@ -17,7 +17,7 @@ from snax_forge.sandbox import Recipe, SandboxError, apply_recipe
 from snax_forge.sandbox.recipe import find_recipe
 from snax_forge.viz.dfg.api import Entry, graph_view
 from tests.helpers import REPO, imported, recipe_path
-from tests.sandbox.helpers import MODELS
+from tests.sandbox.helpers import LARGE
 
 
 @cache
@@ -69,7 +69,7 @@ def test_every_recipes_every_step_is_well_formed():
     purpose); a whole model's last graph is tests/sandbox/test_models.py's."""
     bad = {}
     for path in sorted((REPO / "recipes").glob("*/*.json")):
-        if path.stem in MODELS:
+        if path.stem in LARGE:
             continue
         try:
             gs = graphs(path.stem) if find_recipe(path.stem) == path else ()

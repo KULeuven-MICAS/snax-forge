@@ -47,6 +47,7 @@ from .streamers import (
     firing_loops,
     halo_taps,
     halos,
+    held_seed,
     instance_nodes,
     instance_of,
     linked_ports,
@@ -646,7 +647,7 @@ def _ports_pack(design: Design, layout: bool) -> Iterable[Problem]:
                 continue
             if per_word(dtype, lanes, pf.l1.width_bits) > 1:
                 mine = port_loops(instance_of(n), conn, m, firing_loops(g, n),
-                                  conn in carried_ports(n), seed_fold(n))  # fmt: skip
+                                  conn in carried_ports(n), seed_fold(n), held_seed(n) > 0)  # fmt: skip
                 yield from _packed(f"node {n.id}.{conn}", m.data, dtype, num_slc, walk,
                                    {lp.var for lp in mine}, out)  # fmt: skip
                 continue
@@ -663,7 +664,7 @@ def _copied(where: str, c: str, dtype: str, num_slc: int, out: bool, walk: _Walk
     if per_word(dtype, lanes, width_bits) > 1 and not any(st == 1 for _, _, st in walk.copies):
         mine = port_loops(instance_of(n), conn, (n.inputs | n.outputs)[conn],
                           firing_loops(design.graph, n), conn in carried_ports(n),
-                          seed_fold(n))  # fmt: skip
+                          seed_fold(n), held_seed(n) > 0)  # fmt: skip
         yield from _packed(where, c, dtype, num_slc, replace(walk, copies=[]),
                            {lp.var for lp in mine}, out)  # fmt: skip
         for v, _, st in walk.copies:

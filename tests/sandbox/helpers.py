@@ -50,7 +50,11 @@ RECIPES = sorted(recipe_paths())  # every recipe's name, from every folder (find
 # refusals on one of ds_cnn's unbound graphs take more than a minute): they apply and check as
 # every recipe does, and test_models.py checks their last graph.
 MODELS = ("ds_cnn_v1", "ds_cnn_v1_1")
-STEPPED = [r for r in RECIPES if r not in MODELS]  # the per-step sweeps' recipes
+# The models with the conv's bias held, which the estimate prices and LOWER refuses until the
+# model and the RTL take a held seed: test_models.py checks their last graph's design alone.
+HELD_MODELS = ("ds_cnn_v1_2", "ds_cnn_v1_3")
+LARGE = (*MODELS, *HELD_MODELS)
+STEPPED = [r for r in RECIPES if r not in LARGE]  # the per-step sweeps' recipes
 START = {"vecadd_v1_4": "vecadd_v1"}  # starts from that recipe's last graph
 
 # The param a transform's site fills from the selected node or container
