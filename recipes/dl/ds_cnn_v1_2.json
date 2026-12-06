@@ -1,7 +1,7 @@
 {
  "name": "ds_cnn_v1_2",
  "id": "ds_cnn_col_tap_inner_seed_shared_rqlink_heldbias_i8_o32",
- "description": "`ds_cnn_v1` with the conv's bias held (`hold_seed`): its 64 int32, the same for every pixel, read once into a register in parts of B_w words, so its streamer takes B_w crossbar inputs instead of 32.",
+ "description": "`ds_cnn_v1` with the conv's bias held (`hold_seed`): its 64 int32, the same for every pixel, read once into a register in parts of B_w words, so its streamer takes B_w crossbar inputs instead of 32. The conv's lane tiles (C_d > 1) run outermost, so the held bias loads once a tile.",
  "kernel": "ds_cnn",
  "symbols": {
   "H": "H",
@@ -157,10 +157,38 @@
    }
   },
   {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_35_1",
+    "with": "kernel_ds_cnn_ds_cnn_35_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_ds_cnn_ds_cnn_35",
+    "with": "kernel_ds_cnn_ds_cnn_35_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_1",
+    "with": "sum_map_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map",
+    "with": "sum_map_2"
+   }
+  },
+  {
    "transform": "fuse_map",
    "params": {
-    "first": "kernel_ds_cnn_ds_cnn_35",
-    "second": "sum_map"
+    "first": "kernel_ds_cnn_ds_cnn_35_2",
+    "second": "sum_map_2"
    }
   },
   {
@@ -173,24 +201,108 @@
    }
   },
   {
-   "transform": "fuse_map",
+   "transform": "split_map",
    "params": {
-    "first": "floordiv_map",
-    "second": "numpy_maximum_map"
+    "map": "floordiv_map_2",
+    "factor": "C // C_d"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "floordiv_map_1",
+    "with": "floordiv_map_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "floordiv_map",
+    "with": "floordiv_map_2"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "numpy_maximum_map_2",
+    "factor": "C // C_d"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "numpy_maximum_map_1",
+    "with": "numpy_maximum_map_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "numpy_maximum_map",
+    "with": "numpy_maximum_map_2"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "numpy_minimum_map_2",
+    "factor": "C // C_d"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "numpy_minimum_map_1",
+    "with": "numpy_minimum_map_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "numpy_minimum_map",
+    "with": "numpy_minimum_map_2"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "convert_to_int8_map_2",
+    "factor": "C // C_d"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "convert_to_int8_map_1",
+    "with": "convert_to_int8_map_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "convert_to_int8_map",
+    "with": "convert_to_int8_map_2"
    }
   },
   {
    "transform": "fuse_map",
    "params": {
-    "first": "floordiv_map",
-    "second": "numpy_minimum_map"
+    "first": "floordiv_map_2",
+    "second": "numpy_maximum_map_2"
    }
   },
   {
    "transform": "fuse_map",
    "params": {
-    "first": "floordiv_map",
-    "second": "convert_to_int8_map"
+    "first": "floordiv_map_2",
+    "second": "numpy_minimum_map_2"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_2",
+    "second": "convert_to_int8_map_2"
    }
   },
   {
@@ -205,13 +317,6 @@
    "params": {
     "map": "floordiv_map_1",
     "kind": "temporal"
-   }
-  },
-  {
-   "transform": "split_map",
-   "params": {
-    "map": "floordiv_map_2",
-    "factor": "C // C_d"
    }
   },
   {
