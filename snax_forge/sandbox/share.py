@@ -9,6 +9,12 @@ nest, the generator makes one link per pair of ports, and the estimate counts th
 (streamers.py's ``group_runs``). No memlet changes, so the reference check is unchanged. Each
 renamed node and link keeps what it was in ``sandbox.shared``, which ``unshare`` puts back.
 
+A group may also run on a prefix of another's chain: its units and links match the first
+units of one of ``with``'s chains, every unit after them has an identity by its CSRs
+(``IDENTITY``: a requant with d, lo and hi by CSR). The last renamed node keeps the units its
+output runs on through in ``sandbox.tail``, with their identity literals, for LOWER and the
+generator (streamers.py's ``tail_nodes``); ``unshare`` drops it.
+
 ``bind``'s "share with" (``share_choices``) does the same for one node as it is bound; ``share``
 is the step for a group built and linked first.
 """
@@ -17,13 +23,25 @@ from __future__ import annotations
 
 from typing import Any
 
-from snax_forge.design.streamers import group_links, groups
+import numpy as np
+
+from snax_forge.design.streamers import TAIL, group_chains, group_links, groups
 from snax_forge.dfg import DfgError, Graph, Node
 
 from .recipe import SandboxError
 from .transforms import _copy, _result, register_transform
 
 SHARED = "sandbox.shared"
+
+
+def _requant_identity(op_type: str) -> dict[str, int]:
+    info = np.iinfo(op_type)
+    return {"d": 1, "lo": int(info.min), "hi": int(info.max)}
+
+
+# A unit's identity by its CSRs, by (BRM, op): the slots it needs in CSRs and their values at the
+# unit's op type; a unit past a shared prefix runs at it for the prefix group's tasks
+IDENTITY = {("simd", "requant"): (("d", "lo", "hi"), _requant_identity)}
 
 
 def _nodes(g: Graph, unit: str) -> list[Node]:
@@ -41,7 +59,8 @@ def _shape(g: Graph, members: list[str]) -> tuple[list[tuple[Any, ...]], set[tup
     links = set()
     for k, frm, to in group_links(g, members):
         (fu, fp), (tu, tp) = frm.split(".", 1), to.split(".", 1)
-        links.add((at[fu], fp, at[tu], tp, k.attrs["depth"]))
+        if fu in at and tu in at:  # a prefix's links among its units
+            links.add((at[fu], fp, at[tu], tp, k.attrs["depth"]))
     return units, links
 
 
@@ -79,8 +98,18 @@ def _check(g: Graph, group: str, other: str) -> tuple[list[str], list[str]]:
     if any(len(_nodes(g, u)) > 1 for u in mine):
         raise SandboxError(f"{what}: {group} runs several nests already (share the other group "
                            f"with {group})")  # fmt: skip
+    if len(mine) < len(theirs):  # a prefix of a chain of theirs
+        return _prefix(g, group, other, mine, theirs)
     if len(mine) != len(theirs):
         raise SandboxError(f"{what}: {group} has {len(mine)} units, {other} {len(theirs)}")
+    _same(g, what, group, other, mine, theirs)
+    return mine, theirs, None
+
+
+def _same(g: Graph, what: str, group: str, other: str, mine: list[str],
+          theirs: list[str]) -> None:  # fmt: skip
+    """``mine`` and ``theirs`` unit by unit of one BRM, implementation and params, with the
+    same links."""
     (ua, la), (ub, lb) = _shape(g, mine), _shape(g, theirs)
     for k, (a, b) in enumerate(zip(ua, ub, strict=True)):
         if a != b:
@@ -90,7 +119,60 @@ def _check(g: Graph, group: str, other: str) -> tuple[list[str], list[str]]:
             raise SandboxError(f"{what}: {mine[k]} and {theirs[k]} differ: {', '.join(differ)}")
     if la != lb:
         raise SandboxError(f"{what}: {group}'s links are not {other}'s (ports or depths)")
-    return mine, theirs
+
+
+def _prefix(g: Graph, group: str, other: str, mine: list[str],
+            theirs: list[str]) -> tuple[list[str], list[str], dict[str, Any]]:  # fmt: skip
+    """``group`` on the first units of one of ``other``'s chains: its units, those
+    units, and the tail its last node's output runs on through (``sandbox.tail``)."""
+    what = f"share {group!r}"
+    (own,) = group_chains(g, mine) if len(mine) > 1 else [mine]
+    k = len(own)
+    why = f"{group} has {k} units, {other} {len(theirs)}, and none of {other}'s chains starts with them"
+    for chain in group_chains(g, theirs):
+        if len(chain) <= k:
+            continue
+        try:
+            _same(g, what, group, other, own, chain[:k])
+        except SandboxError as e:
+            why = str(e).split(": ", 1)[-1]
+            continue
+        return own, chain[:k], _tail(g, what, other, chain, k)
+    raise SandboxError(f"{what}: {why}")
+
+
+def _tail(g: Graph, what: str, other: str, chain: list[str], k: int) -> dict[str, Any]:
+    """The units of ``chain`` after its first ``k``, each at its identity: ``{port, units}``,
+    ``port`` the output of the prefix's last unit that feeds them, each unit's
+    ``{unit, input, output, csrs}``."""
+    ends = {frm.split(".")[0]: (frm.split(".", 1)[1], to)
+            for _, frm, to in group_links(g, chain)}  # fmt: skip
+    port = ends[chain[k - 1]][0]
+    units = []
+    for u in chain[k:]:
+        a = _nodes(g, u)[0].attrs
+        key = (a["brm"], (a.get("params") or {}).get("op"))
+        if key not in IDENTITY:
+            raise SandboxError(f"{what}: {u}, after the shared units in {other}'s chain, has no "
+                               "identity setting (a requant has one: d, lo and hi by CSR)")  # fmt: skip
+        slots, values = IDENTITY[key]
+        missing = [x for x in slots if x not in a.get("csrs", {})]
+        if missing:
+            raise SandboxError(f"{what}: {u}, after the shared units in {other}'s chain, takes "
+                               f"{', '.join(missing)} baked, so it cannot run at identity: bind "
+                               f"it with csr: {list(slots)}")  # fmt: skip
+        fed = next(to for _, to in ends.values() if to.startswith(f"{u}."))
+        out = ends[u][0] if u in ends else next(p for p in _out_ports(g, u))
+        op_type = (
+            a.get("opType") or g.containers[_nodes(g, u)[0].inputs[fed.split(".", 1)[1]].data].dtype
+        )
+        units.append({"unit": u, "input": fed.split(".", 1)[1], "output": out,
+                      "csrs": values(op_type)})  # fmt: skip
+    return {"port": port, "units": units}
+
+
+def _out_ports(g: Graph, unit: str) -> list[str]:
+    return list(_nodes(g, unit)[0].outputs)
 
 
 def _group(g: Graph, selected: str) -> tuple[str, list[str]]:
@@ -103,9 +185,12 @@ def _group(g: Graph, selected: str) -> tuple[str, list[str]]:
         if n is None:
             raise SandboxError(f"share {selected!r}: neither a group nor a bound unit")
         group = n.attrs.get("group", n.attrs["instance"])
-    ok = [c["value"] for c in share_choices(g, group) if c["ok"]]
+    choices = share_choices(g, group)
+    ok = [c["value"] for c in choices if c["ok"]]
     if not ok:
-        raise SandboxError(f"share {selected!r}: no group of its shape to share with")
+        why = "; ".join(f"{c['value']}: {c['message']}" for c in choices)
+        raise SandboxError(f"share {selected!r}: no group of its shape to share with"
+                           + (f" ({why})" if why else ""))  # fmt: skip
     return group, ok
 
 
@@ -123,15 +208,19 @@ def share(g: Graph, group: str, **partner: str) -> Graph:
                            f"{sorted(['group', *partner])}")  # fmt: skip
     other = partner["with"]
     group, _ = _group(g, group)
-    mine, theirs = _check(g, group, other)
+    mine, theirs, tail = _check(g, group, other)
     rename = dict(zip(mine, theirs, strict=True))
     linked = len(theirs) > 1
     g = _copy(g)
     for n, _ in g.walk():
         if n.kind == "accelerated" and n.attrs["instance"] in rename:
             n.attrs[SHARED] = {"group": group, "instance": n.attrs["instance"]}
+            if "group" not in n.attrs:
+                n.attrs[SHARED]["grouped"] = False
+            if tail is not None and n.attrs["instance"] == mine[-1]:
+                n.attrs[TAIL] = tail  # NB (D232): its output runs on through the chain's tail
             n.attrs["instance"] = rename[n.attrs["instance"]]
-            if linked:
+            if linked or tail is not None:
                 n.attrs["group"] = other
         elif n.kind == "link" and n.attrs["from"] in rename:
             n.attrs[SHARED] = {"group": group, "from": n.attrs["from"], "to": n.attrs["to"]}
@@ -175,8 +264,11 @@ def unshare(g: Graph, group: str) -> Graph:
             n.attrs["from"], n.attrs["to"] = rec["from"], rec["to"]
         else:
             n.attrs["instance"] = rec["instance"]
-            if "group" in n.attrs:
+            if not rec.get("grouped", True):
+                n.attrs.pop("group", None)
+            elif "group" in n.attrs:
                 n.attrs["group"] = group
+            n.attrs.pop(TAIL, None)
         del n.attrs[SHARED]
     return _result(g)
 

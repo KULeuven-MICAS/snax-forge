@@ -43,10 +43,11 @@ from snax_forge.dfg import (
     parse_dim,
 )
 from snax_forge.dfg.graph import SCALAR, TRANSPOSE
+from snax_forge.dfg.kinds import CSRS
 from snax_forge.dfg.subset import dim_names, format_dim, map_range
 from snax_forge.expr import ExprError
 
-from .patterns import fused_tree, match
+from .patterns import fused_tree, match, reduce_ops
 from .recipe import SandboxError
 
 Transform = Callable[..., Graph]
@@ -370,11 +371,12 @@ def bind(
     instance: str,
     params: Mapping[str, Any] | None = None,
     lane_maps: int = 1,
+    csr: Sequence[str] | None = None,
 ) -> Graph:
     g = _copy(g)
     what = f"bind {node!r}"
     site = _bind_site(g, node, what, lane_maps)
-    bound = _bind_check(g, site, brm, implementation, params, what)
+    bound = _bind_check(g, site, brm, implementation, params, what, csr or ())
     return _bind_rewrite(g, site, bound, brm, implementation, instance, what)
 
 
@@ -425,6 +427,7 @@ class _Bound:
     op_type: str | None = None  # the op's type set by the kernel's casts, when not its inputs'
     broadcasts: frozenset[str] = frozenset()  # inputs read as one lane for all
     lane_ends: tuple[tuple[str, int], ...] = ()  # (variable, bound) of each lane map, outer first
+    csrs: dict[str, int] | None = None  # slot -> a literal written into its CSR per task
 
 
 def _bind_site(g: Graph, node: str, what: str, lane_maps: int = 1) -> _Site:
@@ -524,7 +527,8 @@ def _lane_fold_map(m: Node) -> bool:
 
 
 def _bind_check(g: Graph, site: _Site, brm: str, implementation: str,
-                params: Mapping[str, Any] | None, what: str) -> _Bound:  # fmt: skip
+                params: Mapping[str, Any] | None, what: str,
+                csr: Sequence[str] = ()) -> _Bound:  # fmt: skip
     """The check: the BRM's ports match the tasklet's, their dtypes are accepted, it computes
     what the tasklet computes, and its lanes are the spatial bound (the design params: the
     lanes param from that bound, the rest given or default)."""
@@ -545,6 +549,7 @@ def _bind_check(g: Graph, site: _Site, brm: str, implementation: str,
     scalars = _scalar_inputs(g, site, what)
     ports = match(site.pattern, b, conn_dtypes, frozenset(scalars))
     _check_port_dtypes(b, ports, conn_dtypes, what, tasklet)
+    _bind_fold_op(b, site, given, what)
     if seeds:
         given[SEED] = 1  # the seed's port, on the seed's element (_bind_rewrite)
     names = _scalar_names(b, scalars)
@@ -557,8 +562,9 @@ def _bind_check(g: Graph, site: _Site, brm: str, implementation: str,
     lane_ends, end, memlets, folds, broadcasts = _bind_lanes(
         g, site, b, ports, given, _lanewise(b, implementation), what
     )
+    csrs = _bind_csrs(csr, entry.code, slots, given, from_scalar, what)
     try:
-        inst = b.resolve(implementation, given, from_scalar)
+        inst = b.resolve(implementation, given, [*from_scalar, *csrs])
         function_of(inst)  # the params its kind refuses (simd's d not a power of two)
     except BrmError as e:
         raise SandboxError(f"{what}: {e}") from None
@@ -580,7 +586,46 @@ def _bind_check(g: Graph, site: _Site, brm: str, implementation: str,
             )
     kept = cast_op_type if cast_op_type != op_type else None
     return _Bound(b, ports, inst, lane_ends[-1][0], end, memlets, folds, entry.code, from_scalar,
-                  kept, frozenset(broadcasts), lane_ends)  # fmt: skip
+                  kept, frozenset(broadcasts), lane_ends, csrs or None)  # fmt: skip
+
+
+def _bind_csrs(
+    csr: Sequence[str],
+    code: str,
+    slots: Mapping[str, Any],
+    given: dict[str, Any],
+    from_scalar: Mapping[str, Memlet],
+    what: str,
+) -> dict[str, int]:
+    """The slots ``csr`` names, taken out of ``given``: each a literal of the matched entry's
+    code, written into its CSR per task, so binds that differ only there share one
+    unit. d stays a power of two: the unit shifts by it."""
+    out: dict[str, int] = {}
+    for k in csr:
+        if k in from_scalar:
+            raise SandboxError(f"{what}: csr names {k}, which the tasklet reads from the scalar "
+                               f"{from_scalar[k].data}: a CSR already")  # fmt: skip
+        if type(slots.get(k)) is not int:
+            raise SandboxError(f"{what}: csr names {k}, no literal slot of the code {code!r}")
+        v = given.pop(k)
+        if k == "d" and (v <= 0 or v & (v - 1)):
+            raise SandboxError(f"{what}: d = {v} is not a power of two: the unit divides by "
+                               "shifting")  # fmt: skip
+        out[k] = v
+    return out
+
+
+def _bind_fold_op(b: Any, site: _Site, given: dict[str, Any], what: str) -> None:
+    """A reduce BRM whose pattern takes several ops (accumulate's add or max) gets its ``op``
+    param from the fold the tasklet does; one given that differs is refused."""
+    if b.pattern.family != "reduce" or len(reduce_ops(b.pattern.attrs)) < 2:
+        return
+    (m,) = site.tasklet.outputs.values()
+    op = m.reduce.op
+    if given.get("op", op) != op:
+        raise SandboxError(f"{what}: op = {given['op']!r} given, but the tasklet folds with "
+                           f"{op!r}")  # fmt: skip
+    given["op"] = op
 
 
 def _lanewise(b: Any, implementation: str) -> bool:
@@ -989,6 +1034,8 @@ def _bind_rewrite(g: Graph, site: _Site, bound: _Bound, brm: str, implementation
                                                                           f"{what}.seed")])  # fmt: skip
     for slot, m in bound.scalars.items():  # a slot read from a scalar: a connector of its name
         new_in[slot] = Memlet(m.data, list(m.subset))
+    for m in (*new_in.values(), *new_out.values()):
+        m.map_dims(_symbol_coefficients(g, what))
     acc = Node(
         tasklet.id,
         "accelerated",
@@ -1006,6 +1053,8 @@ def _bind_rewrite(g: Graph, site: _Site, bound: _Bound, brm: str, implementation
     )
     if bound.op_type is not None:  # the kernel's casts set the op's type
         acc.attrs["opType"] = bound.op_type
+    if bound.csrs:  # literals written into their CSRs per task
+        acc.attrs[CSRS] = dict(bound.csrs)
     if _carried(site):  # the seed is its own output, the first visit the identity
         acc.attrs["carry"] = True
     marks = tasklet.attrs.get(TRANSPOSE, {})  # mark_transpose's, onto the port (transpose.py)
@@ -1042,6 +1091,33 @@ def _length(m: Node) -> str:
     if step != 1:
         raise SandboxError(f"map {m.id!r}: a temporal map with a step is not bound yet")
     return end if begin == 0 else f"({end}) - ({begin})"
+
+
+def _symbol_coefficients(g: Graph, what: str) -> Callable[[Any], Any]:
+    """A dimension whose loop variable is multiplied by symbols (a head's columns,
+    ``i * (D // 4)``) at the recipe's sizes, so its firing loops' strides are ints
+    (connect.temporal, LOWER); any other dimension as it is."""
+    symbols = g.bound_symbols
+
+    def fold(d: Any) -> Any:
+        parts = parse_dim(d, what)
+        variables = sorted(set().union(*(expr.names(str(p)) for p in parts)) - set(g.symbols))
+        try:
+            for p in parts[:2]:
+                expr.linear(p, variables)
+        except expr.ExprError:
+            return format_dim(tuple(_affine(expr.substitute(p, symbols), variables)
+                                    for p in parts))  # fmt: skip
+        return d
+
+    return fold
+
+
+def _affine(v: Any, variables: Sequence[str]) -> Any:
+    """``v`` written as its constant plus each variable times its int coefficient."""
+    const, co = expr.linear(v, variables)
+    terms = [f"{k} * {x}" for x, k in co.items() if k] + ([str(const)] if const != 0 else [])
+    return expr.canonical(" + ".join(terms) or "0")
 
 
 def _one_lane(d: Any, what: str) -> Any:

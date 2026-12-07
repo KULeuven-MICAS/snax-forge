@@ -13,20 +13,26 @@ object SnaxGroupCases {
   val Env = "SNAX_GVSOC_GROUP_CASES"
 
   /** A unit line; `seed`, its last outer input a fold's seed, one beat per job (`seed 1`); `rows`, a bank's rows (`rows
-    * R`, 1 without); `hold`, its outer inputs read once every `rows` firings and kept (`hold J`).
+    * R`, 1 without); `holdBeats`, a unit without a bank that holds, its H (`hold_beats H`); `hold`, its outer inputs
+    * read once every `rows` (or H) firings and kept (`hold J`).
     */
   case class UnitLine(
-    name:     String,
-    datapath: String,
-    latency:  Int,
-    ii:       Int,
-    span:     Int,
-    t:        Int,
-    inputs:   Int,
-    seed:     Boolean  = false,
-    rows:     Int      = 1,
-    hold:     Seq[Int] = Nil
-  )
+    name:      String,
+    datapath:  String,
+    latency:   Int,
+    ii:        Int,
+    span:      Int,
+    t:         Int,
+    inputs:    Int,
+    seed:      Boolean     = false,
+    rows:      Int         = 1,
+    hold:      Seq[Int]    = Nil,
+    holdBeats: Option[Int] = None
+  ) {
+
+    /** The firings a held beat is kept: its bank's rows, or its H. */
+    def period: Int = holdBeats.getOrElse(rows)
+  }
 
   /** A cycle line: the outer inputs' valids (unit by unit; a sliced input's its reader's; a forked input's once, at its
     * first unit's place), each output's ready (`readies`, `ready` the first's); per unit fire and give; per buffer its
@@ -72,15 +78,28 @@ object SnaxGroupCases {
 
   /** A copy case's copies (the folder README's `copies`, `lanes`, `beat`, `feed` and `result` lines): the group's
     * levels, per unit its `Types`, per outer port (unit, outer input index; `None` the output) its beat map (strides,
-    * lane), per outer input the beats it moves and per unit its pushes, element by element.
+    * lane), per outer input the beats it moves and per unit its pushes, element by element. A port of several types
+    * (`dtypes`, `tbeat`, `task`): its types widest first, its beat map at each type but the first, by type index, and
+    * the run's type, its feed or result beats of that type.
     */
   case class Copied(
     levels:  Seq[Int],
     types:   Map[String, Types],
     beats:   Map[(String, Option[Int]), (Seq[Int], Int)],
     feeds:   Map[(String, Int), Seq[BigInt]],
-    results: Map[String, Seq[BigInt]]
-  )
+    results: Map[String, Seq[BigInt]],
+    dtypes:  Map[(String, Option[Int]), Seq[String]]               = Map.empty,
+    tbeats:  Map[(String, Option[Int]), Map[Int, (Seq[Int], Int)]] = Map.empty,
+    tasks:   Map[(String, Option[Int]), Int]                       = Map.empty
+  ) {
+
+    /** A port's beat maps at every type, the first its `beat`'s (one without `dtypes`). */
+    def maps(port: (String, Option[Int])): Seq[(Seq[Int], Int)] =
+      beats(port) +: dtypes.getOrElse(port, Nil).indices.tail.map(tbeats(port))
+
+    /** A port's run type (0 without `dtypes`). */
+    def task(port: (String, Option[Int])): Int = tasks.getOrElse(port, 0)
+  }
 
   /** A case; `forks`, each fork's (unit, outer input) pairs, its first the reader's place (`fork U.I ...`), and
     * `forkBufs` its buffered branches (`forkbuf F TO depth D`, their occupancy after the links'); `outputs`, the sinks
@@ -128,20 +147,24 @@ object SnaxGroupCases {
     def columns: Int = place.flatten.distinct.size
   }
 
-  /** A unit line's options after its inputs, `[seed 0|1] [rows R] [hold J]...`, or None. */
-  private case class Options(seed: Boolean = false, rows: Int = 1, hold: Seq[Int] = Nil)
+  /** A unit line's options after its inputs, `[seed 0|1] [rows R] [hold_beats H] [hold J]...`, or None. */
+  private case class Options(seed: Boolean = false, rows: Int = 1, hold: Seq[Int] = Nil, beats: Option[Int] = None)
   private def options(rest: List[String]): Option[Options] = {
-    val (seed, more)  = rest match {
+    val (seed, more)   = rest match {
       case "seed" :: x :: m if x == "0" || x == "1" => (x == "1", m)
       case m                                        => (false, m)
     }
-    val (rows, holds) = more match {
+    val (rows, rest2)  = more match {
       case "rows" :: r :: m if r.forall(_.isDigit) => (r.toInt, m)
       case m                                       => (1, m)
     }
-    val pairs         = holds.grouped(2).toList
+    val (beats, holds) = rest2 match {
+      case "hold_beats" :: h :: m if h.forall(_.isDigit) => (Some(h.toInt), m)
+      case m                                             => (None, m)
+    }
+    val pairs          = holds.grouped(2).toList
     Option.when(pairs.forall(p => p.size == 2 && p.head == "hold" && p(1).forall(_.isDigit)))(
-      Options(seed, rows, pairs.map(_(1).toInt))
+      Options(seed, rows, pairs.map(_(1).toInt), beats)
     )
   }
 
@@ -166,6 +189,11 @@ object SnaxGroupCases {
     var beatMaps       = Map.empty[(String, Option[Int]), (Seq[Int], Int)]
     var feeds          = Map.empty[(String, Int), Seq[BigInt]]
     var results        = Map.empty[String, Seq[BigInt]]
+    var dtypes         = Map.empty[(String, Option[Int]), Seq[String]]
+    var tbeats         = Map.empty[(String, Option[Int]), Map[Int, (Seq[Int], Int)]]
+    var tasks          = Map.empty[(String, Option[Int]), Int]
+    def tbeat(port: (String, Option[Int]), k: String, rest: List[String]): Unit =
+      tbeats += port -> (tbeats.getOrElse(port, Map.empty) + (k.toInt -> beatMap(rest)))
     def beatMap(rest: List[String]): (Seq[Int], Int) = {
       val (strides, lane) = rest.span(_ != "lane")
       require(lane.size == 2 && strides.size == levels.size, s"$path: a beat map `${rest.mkString(" ")}`")
@@ -183,11 +211,17 @@ object SnaxGroupCases {
       case "beat" :: u :: "in" :: j :: rest                     => beatMaps += (u, Some(j.toInt)) -> beatMap(rest)
       case "beat" :: u :: "out" :: rest                         => beatMaps += (u, None) -> beatMap(rest)
       case "feed" :: u :: j :: vs                               => feeds += (u, j.toInt) -> vs.map(CaseFile.number)
+      case "dtypes" :: u :: "in" :: j :: ts if ts.size > 1      => dtypes += (u, Some(j.toInt)) -> ts
+      case "dtypes" :: u :: "out" :: ts if ts.size > 1          => dtypes += (u, None) -> ts
+      case "tbeat" :: u :: "in" :: j :: k :: rest               => tbeat((u, Some(j.toInt)), k, rest)
+      case "tbeat" :: u :: "out" :: k :: rest                   => tbeat((u, None), k, rest)
+      case "task" :: u :: "in" :: j :: k :: Nil                 => tasks += (u, Some(j.toInt)) -> k.toInt
+      case "task" :: u :: "out" :: k :: Nil                     => tasks += (u, None) -> k.toInt
       case "result" :: u :: vs                                  => results += u -> vs.map(CaseFile.number)
       case "unit" :: n :: d :: "latency" :: l :: "ii" :: ii :: "span" :: s :: "t" :: t :: "inputs" :: i :: rest
           if options(rest).nonEmpty =>
         val o = options(rest).get
-        units :+= UnitLine(n, d, l.toInt, ii.toInt, s.toInt, t.toInt, i.toInt, o.seed, o.rows, o.hold)
+        units :+= UnitLine(n, d, l.toInt, ii.toInt, s.toInt, t.toInt, i.toInt, o.seed, o.rows, o.hold, o.beats)
       case "link" :: f :: t :: "depth" :: d :: Nil              => links :+= LinkLine(f, t, d.toInt)
       case "link" :: f :: t :: "depth" :: d :: "hold" :: Nil    => links :+= LinkLine(f, t, d.toInt, hold = true)
       case "forkbuf" :: f :: t :: "depth" :: d :: Nil           => forkBufs :+= ForkBufLine(f.toInt, t, d.toInt)
@@ -258,7 +292,7 @@ object SnaxGroupCases {
       outputs,
       forkBufs,
       halos,
-      Option.when(levels.nonEmpty)(Copied(levels, types, beatMaps, feeds, results))
+      Option.when(levels.nonEmpty)(Copied(levels, types, beatMaps, feeds, results, dtypes, tbeats, tasks))
     )
   }
 

@@ -107,6 +107,26 @@
      },
      "required": ["copies", "lane"],
      "additionalProperties": false
+    },
+    "dtypes": {
+     "description": "A port of several element types over its tasks: every type, widest first (dtype the widest), all signed or all unsigned.",
+     "type": "array",
+     "minItems": 2,
+     "items": {"type": "string", "pattern": "^u?int(8|16|32|64)$"}
+    },
+    "beats": {
+     "description": "On a copied unit's port with dtypes: one beat map per type, in dtypes' order, the first the beat's.",
+     "type": "array",
+     "minItems": 2,
+     "items": {
+      "type": "object",
+      "properties": {
+       "copies": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 0}},
+       "lane": {"type": "integer", "minimum": 0}
+      },
+      "required": ["copies", "lane"],
+      "additionalProperties": false
+     }
     }
    },
    "required": ["port", "dir", "dtype", "lanes"],

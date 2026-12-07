@@ -10,6 +10,10 @@ input to its last step (``vecadd_v1_4`` from vecadd's last, as README.md runs
 it), ``SELECTED``, the param each transform's site fills from the selection,
 and ``default_calls``, a transform's params with the user's ones at defaults.
 
+``bound_simd(prog, w)``, a program of ``simd_programs.py`` imported, fused into one nest, its
+outer maps temporal and its innermost split by ``w``, bound to ``simd`` (instance ``acc``): row
+order, each row's beats one after another.
+
 ``split`` and ``split_map`` name a split differently: ``tagged_names`` gives the map from
 the first's names to the second's on the same graph, and ``renamed`` a graph's text under it.
 """
@@ -23,9 +27,19 @@ from typing import Any
 
 from snax_forge.brm import LIBRARY, Brm, library_names, load_brm
 from snax_forge.dfg import Graph
-from snax_forge.sandbox import TRANSFORMS, Recipe, SandboxError, apply_recipe, split, split_map
+from snax_forge.sandbox import (
+    TRANSFORMS,
+    Recipe,
+    SandboxError,
+    apply_recipe,
+    bind,
+    fuse_map,
+    split,
+    split_map,
+)
+from snax_forge.sandbox.compose import fuse_pairs
 from snax_forge.sandbox.recipe import recipe_paths
-from snax_forge.sandbox.transforms import _locate
+from snax_forge.sandbox.transforms import _locate, tag_map
 from tests.helpers import FIXTURES, recipe_path
 
 RECIPE = recipe_path("vecadd_v1")
@@ -49,7 +63,9 @@ RECIPES = sorted(recipe_paths())  # every recipe's name, from every folder (find
 # Whole models, whose graphs are too large for the sweeps over every step's graph (the sites'
 # refusals on one of ds_cnn's unbound graphs take more than a minute): they apply and check as
 # every recipe does, and test_models.py checks their last graph.
-MODELS = ("ds_cnn_v1", "ds_cnn_v1_1")
+KWS = ("ds_cnn_v1", "ds_cnn_v1_1")  # keyword spotting, tests/sandbox/test_models.py
+LAYERS = ("encoder_int_v1", "encoder_int_v2")  # a transformer layer, test_encoder.py
+MODELS = KWS + LAYERS  # whole models, tested on their last graph only
 # The models with the conv's bias held, which the estimate prices and LOWER refuses until the
 # model and the RTL take a held seed: test_models.py checks their last graph's design alone.
 HELD_MODELS = ("ds_cnn_v1_2", "ds_cnn_v1_3")
@@ -79,7 +95,10 @@ DEFAULTS = {"factor": 4, "kind": "temporal", "depth": 1, "group": "g", "accelera
 
 @cache
 def recipe_graphs(name: str) -> tuple[Recipe, tuple[Graph, ...]]:
-    """The recipe and its graphs: the input (symbols bound), then one per step."""
+    """The recipe and its graphs: the input (symbols bound), then one per step, each checked
+    against the reference but a whole model's (``LARGE``), whose last graph alone is: their
+    transforms are checked step by step in the smaller recipes, and every step's check of a
+    whole model took minutes a test."""
     from snax_forge.dfg.import_sdfg import import_kernel
 
     r = Recipe.load(recipe_path(name))
@@ -88,7 +107,8 @@ def recipe_graphs(name: str) -> tuple[Recipe, tuple[Graph, ...]]:
         if name in START
         else import_kernel(r.kernel, r.dtypes, r.types)
     )
-    return r, tuple(res.graph for res in apply_recipe(r, start))
+    check = "last" if name in LARGE else True
+    return r, tuple(res.graph for res in apply_recipe(r, start, check=check))
 
 
 def selections(g: Graph) -> list[str]:
@@ -156,3 +176,22 @@ def renamed(g: Graph, names: dict[str, str]) -> str:
     parts = re.split(r'("loop\.split": \{[^}]*\})', g.to_json())
     return "".join(p if p.startswith('"loop.split"') else rx.sub(lambda m: names[m[1]], p)
                    for p in parts)  # fmt: skip
+
+
+def bound_simd(prog: Any, w: int = 4, **symbols: int) -> Graph:
+    """``prog`` (a ``simd_programs`` program) imported at ``symbols``, fused into one nest by
+    ``fuse_map``, the maps around the innermost tagged temporal, the innermost split by ``w``
+    and its tasklet bound to ``simd`` (``chisel_tiled_spatial``, instance ``acc``)."""
+    from snax_forge.dfg.import_sdfg import import_sdfg
+
+    g = import_sdfg(prog.to_sdfg(simplify=True), prog.name.rsplit("_programs_", 1)[1])
+    g.symbols.update(symbols)
+    while pairs := fuse_pairs(g):
+        g = fuse_map(g, *pairs[0])
+    inner = g.body[0]
+    while inner.body[0].kind == "map":
+        g = tag_map(g, inner.id, "temporal")
+        inner = inner.body[0]
+    g = split_map(g, inner.id, w)
+    (t,) = g.node(f"{inner.id}_s").body
+    return bind(g, node=t.id, brm="simd", implementation="chisel_tiled_spatial", instance="acc")

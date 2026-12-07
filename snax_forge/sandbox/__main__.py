@@ -44,6 +44,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--set", type=setting, action="append", default=[], metavar="NAME=VALUE")
     ap.add_argument("--out", type=Path, help="output directory (default out/sandbox/<name>)")
     ap.add_argument("--seed", type=int, default=0, help="seed of the reference-check inputs")
+    ap.add_argument("--check", choices=("step", "last"), default="step",
+                    help="check every step against the reference (step), or only the last graph "
+                    "(last: for sizes or models where every step's check takes minutes)")  # fmt: skip
     args = ap.parse_args(argv)
 
     try:
@@ -54,14 +57,16 @@ def main(argv: list[str] | None = None) -> int:
             from snax_forge.dfg.import_sdfg import import_kernel
 
             graph = import_kernel(recipe.kernel, recipe.dtypes, recipe.types)
-        results = apply_recipe(recipe, graph, seed=args.seed)
+        results = apply_recipe(recipe, graph, seed=args.seed,
+                               check=True if args.check == "step" else "last")  # fmt: skip
     except (SandboxError, DfgError, OSError) as e:
         print(f"FAILED {args.recipe}: {e}", file=sys.stderr)
         return 1
     out = args.out or OUT / recipe.name
     for path in write_steps(recipe, results, out):
         print(path)
-    print(f"{len(results) - 1} steps, each equal to the input graph on the reference check")
+    which = "each" if args.check == "step" else "the last"
+    print(f"{len(results) - 1} steps, {which} equal to the input graph on the reference check")
     return 0
 
 

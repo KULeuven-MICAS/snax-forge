@@ -29,7 +29,7 @@ def test_the_sets_load_with_unique_ids_and_full_range_data():
     for name, n in (
         ("forms", 22),
         ("limits", 36),
-        ("e2e", 30),
+        ("e2e", 36),
         ("gemm", 16),
         ("kws", 15),
         ("kws_grid", 48),

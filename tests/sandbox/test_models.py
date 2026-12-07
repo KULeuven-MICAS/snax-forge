@@ -1,4 +1,4 @@
-"""Whole models (``helpers.MODELS``), on their last graph only: keyword spotting's ``ds_cnn_v1``
+"""Keyword spotting's whole models (``helpers.KWS``), on their last graph only: ``ds_cnn_v1``
 and ``ds_cnn_v1_1`` at their small default (3 × 2 output pixels, 16 channels). The four
 depthwise layers run on one group and the four pointwise on another (``share``), so LOWER runs
 each group once per layer, in the model's order; ``ds_cnn_v1_1`` puts the five groups on one
@@ -30,12 +30,12 @@ from snax_forge.viz.dfg.api import Entry, graph_view
 from tests.design.helpers import SNAX_FORGE
 from tests.viz.test_drawing import problems
 
-from .helpers import HELD_MODELS, MODELS, recipe_graphs
+from .helpers import HELD_MODELS, KWS, recipe_graphs
 from .test_sites import _refusals_match
 
 GROUPS = ("conv", "dw1", "pw1", "pool", "fc")
 # each case on its recipe's xdist group, where recipe_graphs is cached with its sweeps
-BY_MODEL = [pytest.param(m, marks=pytest.mark.xdist_group(f"recipe-{m}")) for m in MODELS]
+BY_MODEL = [pytest.param(m, marks=pytest.mark.xdist_group(f"recipe-{m}")) for m in KWS]
 
 
 def last(name: str) -> object:
@@ -110,7 +110,7 @@ def test_the_last_graph_draws_well_formed(name):
 
 @pytest.mark.parametrize("held, plain, fewer", [
     pytest.param(h, p, k, marks=pytest.mark.xdist_group(f"recipe-{h}"))
-    for (h, p), k in zip(zip(HELD_MODELS, MODELS, strict=True), (4, 0), strict=True)])  # fmt: skip
+    for (h, p), k in zip(zip(HELD_MODELS, KWS, strict=True), (4, 0), strict=True)])  # fmt: skip
 def test_a_held_bias_takes_fewer_crossbar_inputs_and_lower_waits_for_the_model(held, plain, fewer):
     """ds_cnn_v1_2 and _v1_3: the conv's 16 int32 bias (8 words) held, read in parts of 4
     words, so the separate conv takes 4 inputs fewer; on the shared movers its 8 words rode

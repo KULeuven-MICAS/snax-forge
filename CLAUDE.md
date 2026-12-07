@@ -40,7 +40,7 @@ The whole list is `docs/TOOL.md`; the ones used most:
 - Python 3.11, type hints on all public functions, dataclasses for artefacts.
 - One package per component under `snax_forge/` (ARCHITECTURE section 5 lists them). Recipes live in `recipes/<category>/` (the editor's Save writes `recipes/custom/`), platforms in `platforms/`, BRMs in `snax_forge/brm/library/`.
 - Generated files (`.snaxdfg`, design points, runs) go under `out/`, not in git; test fixtures are the exception (`tests/dfg/fixtures/`, in the form `Graph.to_json` writes).
-- Value expressions (BRM fields, SNAX-DFG subsets, ranges, shapes) are one grammar in `snax_forge/expr.py`: ints, names, `+ - * //`, parsed with `ast`, stored canonical.
+- Value expressions (BRM fields, SNAX-DFG subsets, ranges, shapes) are one grammar in `snax_forge/expr.py`: ints, names, `+ - * // >>`, parsed with `ast`, stored canonical.
 - Every new artefact type gets a `to_dict` / `from_dict` and a round-trip test. The generator's hjson files have schemas (`snax_forge/gen/schema/`); versioned schemas for the contracts come with M6, not before.
 - Shared test helpers live in `tests/<package>/helpers.py`, not copied per file.
 - Every Chisel module gets a seeded random spec against a Scala model written from its documented behaviour (`hw/chisel/README.md`, Tests).

@@ -403,7 +403,8 @@ def _run_tasklet(node: Node, ctx: Context) -> None:
 
 def _accel(node: Node, what: str, ctx: Context) -> tuple[Any, Any, list[str]]:
     """The node's instance and function, each slot read from a scalar (an input connector that
-    is no BRM port, named after the slot) at its element's value; and those slots."""
+    is no BRM port, named after the slot) at its element's value, and each slot written per task
+    (``csrs``) at its literal; and the scalars' slots."""
     from snax_forge.brm import BrmError, function_of, load_brm, port_dtypes
 
     a = node.attrs
@@ -421,6 +422,7 @@ def _accel(node: Node, what: str, ctx: Context) -> tuple[Any, Any, list[str]]:
             m = node.inputs[c]
             idx = tuple(_int(d, ctx.symbols, f"{what}.inputs.{c}") for d in m.subset)
             values[c] = int(ctx.data[m.data][idx])
+        values |= a.get("csrs", {})  # literals written per task
         instance = brm.resolve(a["implementation"], a["params"] | values)
         fn = function_of(instance, port_dtypes(ctx.graph, node), a.get("opType"))
         return instance, fn, slots
@@ -506,7 +508,9 @@ def _run_accelerated(node: Node, ctx: Context) -> None:
         p.name: ctx.graph.containers[(node.inputs | node.outputs)[p.name].data].dtype
         for p in cfg.ports
     }
-    if refused := check_dtypes(instance.brm, dtypes, node.attrs["code"], node.attrs["params"]):
+    if refused := check_dtypes(
+        instance.brm, dtypes, node.attrs["code"], node.attrs["params"] | node.attrs.get("csrs", {})
+    ):
         raise ExecutionError(
             f"{what}: {'; '.join(refused)}; accepted output dtypes for these inputs: "
             f"{accepted(instance.brm, dtypes)}"

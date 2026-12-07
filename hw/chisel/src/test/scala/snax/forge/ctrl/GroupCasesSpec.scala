@@ -50,34 +50,38 @@ class PackedGroupCtrl(desc: GroupDesc, dOut: Int, dIn: Seq[(Int, Int)] = Seq.emp
   pk.word             := packer.io.out.bits.asUInt
 }
 
-/** `GroupCtrl` alone (no datapath, as UnitCasesSpec drives shapes it has none for) through snax-gvsoc's 90 group cases
+/** `GroupCtrl` alone (no datapath, as UnitCasesSpec drives shapes it has none for) through snax-gvsoc's 102 group cases
   * (`SnaxGroupCases`: dot 2-6 at T 2 and 4, J 1 and 2, dot 5 and 6 at W 1, backpressure, an input gap, JOBS 0, the
   * fold's seed: two folds unseeded, the first or both seeded, a late seed on one fold, on a SerialAccumulate and on a
   * Mac; the output packer, `pack_*`; the input slicer, `slice_*`, among them a seeded Mac's broadcast input sliced 8
   * from a word (wires after the slicer, which the rule does not see); and bicg's one pass, `fork_*`, two chains on a
   * forked input, a JOBS and a ready per chain's output; the bank, `bank_*`, a Mac's rows with its r held, ROWS on its
-  * wire the case's rows, alone and in bicg's two strips; atax's one group, `atax_*`, its t over a held link into the
-  * bank and A forked through a fork buffer (also into a chain of its own, which the buffer joins), the buffer's
-  * occupancy after the links'; gesummv's one group, `join_*`, both dot rows into the axpby over wires or buffers (a
-  * join), with x, B or the writer late and with x read twice; the halo, `halo_*`, the row blur's taps from its reader
-  * (H 1 and 2, a gap, a slicer, backpressure) or from gray's link (a wire, a buffer), each halo's load and zero
-  * compared, a halo's source ready its pop; their data is checked by `tb.cpp`, and dot5_w1_j2's through the wrapper by
-  * ShellEndToEndSpec), cycle for cycle: per cycle the outer valids (a forked input's on each of its units' handshakes,
-  * as the wrapper wires it) and each output's ready poked; each input's ready (its unit's firing, the per-unit join of
-  * CONTRACTS, "Accelerator RTL spec"; a seed's that firing on its job's first beat, the unit's firings counted mod its
-  * T), each unit's fire and give, each buffer's occupancy after the cycle and busy compared; at the run's end its line
-  * from `cls` per busy cycle and the head's firings. Each case runs twice (the rule does not tell the two apart, the
-  * control unit's counters do): with every unit's T fixed (`params.T`), JOBS on its wire; and with every unit of T != 1
-  * open, its T a JOB_BEATS read live from its wire, so dot 2's and dot 3's mul counts against or borrows from a sum
-  * whose T is the csr's. A `pack_*` case (`dout`) runs through `PackedGroupCtrl`: the case's ready is the writer's, the
-  * owner's n-th push in a run is -(n + 1) at the lane's width, and per busy cycle `sent` is the packer's word going
-  * out; at the end the words sent are the case's `words`. A `slice_*` case (`din`) runs through it too, its sliced
-  * inputs through slicers: their valids are the readers', and their ready, the word taken, is compared with the case's
-  * `took`. A copy case (`copy_*`: the inner array's dot at 2 × 2 copies, three levels of an add, the outer array's bank
-  * with its broadcast held and sliced per channel, a buffer per copy) runs through `CopiedGroup`, the control unit
-  * beside the real `<tag>_datapath` (`copiedSpec`, each unit a `Copies` module): each outer input its case's beats (a
-  * sliced one's reader words, a slicer a channel), each sink's push compared with its copies' results, beat by beat.
-  * Without `SNAX_GVSOC_GROUP_CASES` the spec cancels.
+  * wire the case's rows, alone and in bicg's two strips; a unit holding without a bank, `hold_beats_*`, its b held for
+  * H firings (HOLD_BEATS on its wire, the case's H), at L 0 and 4; atax's one group, `atax_*`, its t over a held link
+  * into the bank and A forked through a fork buffer (also into a chain of its own, which the buffer joins), the
+  * buffer's occupancy after the links'; gesummv's one group, `join_*`, both dot rows into the axpby over wires or
+  * buffers (a join), with x, B or the writer late and with x read twice; the halo, `halo_*`, the row blur's taps from
+  * its reader (H 1 and 2, a gap, a slicer, backpressure) or from gray's link (a wire, a buffer), each halo's load and
+  * zero compared, a halo's source ready its pop; their data is checked by `tb.cpp`, and dot5_w1_j2's through the
+  * wrapper by ShellEndToEndSpec), cycle for cycle: per cycle the outer valids (a forked input's on each of its units'
+  * handshakes, as the wrapper wires it) and each output's ready poked; each input's ready (its unit's firing, the
+  * per-unit join of CONTRACTS, "Accelerator RTL spec"; a seed's that firing on its job's first beat, the unit's firings
+  * counted mod its T), each unit's fire and give, each buffer's occupancy after the cycle and busy compared; at the
+  * run's end its line from `cls` per busy cycle and the head's firings. Each case runs twice (the rule does not tell
+  * the two apart, the control unit's counters do): with every unit's T fixed (`params.T`), JOBS on its wire; and with
+  * every unit of T != 1 open, its T a JOB_BEATS read live from its wire, so dot 2's and dot 3's mul counts against or
+  * borrows from a sum whose T is the csr's. A `pack_*` case (`dout`) runs through `PackedGroupCtrl`: the case's ready
+  * is the writer's, the owner's n-th push in a run is -(n + 1) at the lane's width, and per busy cycle `sent` is the
+  * packer's word going out; at the end the words sent are the case's `words`. A `slice_*` case (`din`) runs through it
+  * too, its sliced inputs through slicers: their valids are the readers', and their ready, the word taken, is compared
+  * with the case's `took`. A copy case (`copy_*`: the inner array's dot at 2 × 2 copies, three levels of an add, the
+  * outer array's bank with its broadcast held and sliced per channel, a buffer per copy) runs through `CopiedGroup`,
+  * the control unit beside the real `<tag>_datapath` (`copiedSpec`, each unit a `Copies` module): each outer input its
+  * case's beats (a sliced one's reader words, a slicer a channel), each sink's push compared with its copies' results,
+  * beat by beat. A typed copy case (`copy_types_*`: the inner array's mul into sum with a at int16 or int8 and out at
+  * int32 or int8, a uint16 add with a at uint8, an int32 mul with a at int32 or int8 whose products show a's sign
+  * extension) runs the same way, each port of several dtypes through the wrapper's retyper at its case's `task` type,
+  * its feed and result beats at that type. Without `SNAX_GVSOC_GROUP_CASES` the spec cancels.
   */
 class GroupCasesSpec extends AnyFlatSpec with ForgeTester {
   import GroupCasesSpec._
@@ -86,7 +90,9 @@ class GroupCasesSpec extends AnyFlatSpec with ForgeTester {
   case class Pk(value: UInt, sent: Bool, word: UInt)
 
   /** A copy case's data, beat by beat: each outer input its next `feed` beat (a sliced one its reader's next words, a
-    * channel's word its slices of d_in pops), moved on its handshake; each sink's push its next `result`.
+    * channel's word its slices of d_in pops), moved on its handshake; each sink's push its next `result`. A port of
+    * several dtypes moves its beats at its `task` type, its map's elements at that type's width: an output's whole beat
+    * compared, the words past the type's 0.
     */
   private class CopyData(c: SnaxGroupCases.Case, spec: AcceleratorSpec, dut: CopiedGroup) {
     private val cp     = c.copied.get
@@ -101,11 +107,18 @@ class GroupCasesSpec extends AnyFlatSpec with ForgeTester {
       cp.feeds((u, o))
     }
 
+    /** A port's beat at its run's type: its elements and their width. */
+    private def shape(u: AcceleratorSpec.UnitSpec, p: AcceleratorSpec.PortSpec, key: (String, Option[Int])) =
+      if (!p.typed) (p.elements(u.copies), IntType(p.dtype).width)
+      else {
+        val t = cp.task(key)
+        (p.positionsOf(t, u.copies).max + 1, IntType(p.dtypes(t)).width)
+      }
+
     def poke(): Unit =
       for (k <- spec.inputs.indices) {
         val (u, p) = port(k)
-        val w      = IntType(p.dtype).width
-        val n      = p.elements(u.copies)
+        val (n, w) = shape(u, p, (u.name, Some(spec.inputs.take(k).count(_._1 == u.name))))
         val value  =
           if (p.dIn == 1) beat(feed(k), moved(k), n, w)
           else { // word `moved` of each channel: its slices of pops moved · d_in ...
@@ -123,10 +136,10 @@ class GroupCasesSpec extends AnyFlatSpec with ForgeTester {
     def check(io: GroupCtrlIO, d: GroupDesc, clue: String): Unit = {
       for (k           <- spec.inputs.indices if high(io.in(k).valid) && high(io.in(k).ready)) moved(k) += 1
       for (((u, b), o) <- spec.outputs.zipWithIndex if high(io.units(spec.units.indexWhere(_.name == u)).give)) {
-        val p    = spec.unit(u).port(b)
-        val n    = p.elements(spec.unit(u).copies)
-        val want = beat(cp.results(u), pushed(o), n, IntType(p.dtype).width)
-        val got  = dut.data.out(o).peek().litValue & LaneBits.mask(n * IntType(p.dtype).width)
+        val p      = spec.unit(u).port(b)
+        val (n, w) = shape(spec.unit(u), p, (u, None))
+        val want   = beat(cp.results(u), pushed(o), n, w)
+        val got    = dut.data.out(o).peek().litValue & LaneBits.mask(if (p.typed) dut.data.out(o).getWidth else n * w)
         assert(got == want, s"$clue: $u's push ${pushed(o)} is ${got.toString(16)}, its copies' ${want.toString(16)}")
         pushed(o) += 1
       }
@@ -134,7 +147,7 @@ class GroupCasesSpec extends AnyFlatSpec with ForgeTester {
 
     def done(): Unit =
       for (((u, b), o) <- spec.outputs.zipWithIndex) {
-        val n = spec.unit(u).port(b).elements(spec.unit(u).copies)
+        val n = shape(spec.unit(u), spec.unit(u).port(b), (u, None))._1
         assert(pushed(o) * n == cp.results(u).size, s"${c.name}: $u pushed ${pushed(o)} beats")
       }
   }
@@ -144,6 +157,13 @@ class GroupCasesSpec extends AnyFlatSpec with ForgeTester {
     if (c.copied.nonEmpty) {
       val spec = copiedSpec(c)
       test(new CopiedGroup(spec, d)) { dut =>
+        for {
+          types       <- dut.types
+          ((u, b), i) <- dut.typed.zipWithIndex
+        } { // NB (D231): the port's type, its <PORT>_TYPE, constant through the run
+          val o = if (spec.unit(u).port(b).dir == "out") None else Some(spec.inputs.filter(_._1 == u).indexOf(u -> b))
+          types(i).poke(c.copied.get.task((u, o)).U)
+        }
         val data = new CopyData(c, spec, dut)
         cycles(c, open, d, dut.io, dut.clock, None, Some(data))
         data.done()
@@ -185,6 +205,7 @@ class GroupCasesSpec extends AnyFlatSpec with ForgeTester {
       } p.poke(j.U)
       io.settings.beats.zip(beats).foreach { case (p, t) => p.poke(t.U) }
       for (rows <- io.settings.rows) d.banks.zip(rows).foreach { case (k, p) => p.poke(d.units(k).rows.U) }
+      for (hold <- io.settings.hold) d.holders.zip(hold).foreach { case (k, p) => p.poke(c.units(k).period.U) }
       if (offer) {
         val got = if (!high(io.start.ready)) "refused" else if (c.jobsAll.contains(0)) "ignored" else "taken"
         assert(got == c.start._2, s"$clue: start $got")
@@ -215,9 +236,9 @@ class GroupCasesSpec extends AnyFlatSpec with ForgeTester {
               // row's first
               val halo = c.halos.indexWhere(h => h.unit == u.name && h.input.contains(j))
               val want =
-                if (halo      >= 0) cyc.loads(halo) && loads(halo) < haloN(halo)
+                if (halo >= 0) cyc.loads(halo) && loads(halo) < haloN(halo)
                 else
-                  cyc.fire(k) && (!seed || fired(k)  % u.t < u.rows) && (!u.hold.contains(j) || fired(k) % u.rows == 0)
+                  cyc.fire(k) && (!seed || fired(k) % u.t < u.rows) && (!u.hold.contains(j) || fired(k) % u.period == 0)
               assert(high(io.in(at).ready) == want, s"$clue: input $at's ready, ${u.name}'s firing")
             case s  => // a sliced input: its reader's word taken
               val took = high(io.in(at).ready) && cyc.valids(place(at))
@@ -257,7 +278,7 @@ class GroupCasesSpec extends AnyFlatSpec with ForgeTester {
       it should "give every group case's cycles and runs" in
         cancel(s"${SnaxGroupCases.Env} is not set (snax-gvsoc's tests/snax/group/cases)")
     case Some(all) =>
-      it should "find the 90 group cases" in assert(all.size == 90, s"${all.size} cases")
+      it should "find the 102 group cases" in assert(all.size == 102, s"${all.size} cases")
       for (c <- all) {
         it should s"give ${c.name}'s cycles and runs" in run(c, open = false)
         it should s"give ${c.name}'s cycles and runs with its T from JOB_BEATS" in run(c, open = true)
@@ -282,7 +303,19 @@ object GroupCasesSpec {
       c.units.map { u =>
         val fed = bufs(u.name) + c.links.count(_.to == u.name)
         val t   = if (open && u.t != 1) None else Some(u.t)
-        UnitDesc(u.name, u.latency, u.ii, u.span, u.inputs, t, u.inputs until u.inputs + fed, u.seed, u.rows, u.hold)
+        UnitDesc(
+          u.name,
+          u.latency,
+          u.ii,
+          u.span,
+          u.inputs,
+          t,
+          u.inputs until u.inputs + fed,
+          u.seed,
+          u.rows,
+          u.hold,
+          holdBeats = u.holdBeats.nonEmpty
+        )
       },
       c.links.zipWithIndex.map { case (l, i) =>
         val to = c.units(at(l.to)).inputs + bufs(l.to) + c.links.take(i).count(_.to == l.to)
@@ -312,7 +345,8 @@ object GroupCasesSpec {
   }
 
   /** A copy case's group as `accelerator.json` would give it: its units, each port its beat map (copy-major on a link),
-    * its links, its outer inputs and outputs in unit and port order.
+    * a port of several dtypes its `dtypes`, `beats` and `<PORT>_TYPE`, its links, its outer inputs and outputs in unit
+    * and port order.
     */
   def copiedSpec(c: SnaxGroupCases.Case): AcceleratorSpec = {
     val cp      = c.copied.get
@@ -330,6 +364,7 @@ object GroupCasesSpec {
           case Some(o) =>
             val beat = cp.beats((u.name, Some(o)))
             val dIn  = c.dIn.find(_._1 == c.place(k)(o)).map(_._2).getOrElse(1)
+            val ts   = cp.dtypes.getOrElse((u.name, Some(o)), Nil)
             b -> AcceleratorSpec.PortSpec(
               b,
               "in",
@@ -338,7 +373,9 @@ object GroupCasesSpec {
               dIn       = dIn,
               broadcast = beat._2 == 0 && lanes > 1,
               hold      = u.hold.contains(o),
-              beat      = Some(beat)
+              beat      = Some(beat),
+              dtypes    = ts,
+              beats     = if (ts.isEmpty) Nil else cp.maps((u.name, Some(o)))
             )
           case None    =>
             val hold = fed.head.hold
@@ -356,15 +393,24 @@ object GroupCasesSpec {
       }
       val sink      = !c.links.exists(_.from == u.name)
       val outLanes  = if (u.datapath == "TreeAccumulate") 1 else t.lanes
+      val outTypes  = if (sink) cp.dtypes.getOrElse((u.name, None), Nil) else Nil
       val out       = ot -> AcceleratorSpec.PortSpec(
         ot,
         "out",
         t.out,
         outLanes,
-        beat = Some(if (sink) cp.beats((u.name, None)) else copyMajor(cp.levels, outLanes, one = false))
+        beat   = Some(if (sink) cp.beats((u.name, None)) else copyMajor(cp.levels, outLanes, one = false)),
+        dtypes = outTypes,
+        beats  = if (outTypes.isEmpty) Nil else cp.maps((u.name, None))
       )
+      // each port of several dtypes its <PORT>_TYPE, in port order
+      val typeCsrs  = (ports :+ out).collect { case (b, p) if p.typed => b -> p.dtypes.size }.zipWithIndex.map {
+        case ((b, n), i) =>
+          AcceleratorSpec.CsrSpec(s"${b.toUpperCase}_TYPE", "rw", i, 32 - Integer.numberOfLeadingZeros(n - 1))
+      }
       val params    = u.datapath match {
-        case "SimdLanes"      => Map("op" -> ujson.Str(t.op.get))
+        case "SimdLanes"      => // pipelined: its latency, as stages
+          Map("op" -> ujson.Str(t.op.get)) ++ (if (u.latency > 0) Map("stages" -> ujson.Num(u.latency)) else Map.empty)
         case "TreeAccumulate" => Map("op" -> ujson.Str("add"))
         case _                =>
           Map[String, ujson.Value]("accumulate" -> true, "regOut" -> false) ++
@@ -380,7 +426,7 @@ object GroupCasesSpec {
         u.latency,
         u.ii,
         u.span,
-        Seq.empty,
+        typeCsrs,
         copies = cp.levels
       )
     }

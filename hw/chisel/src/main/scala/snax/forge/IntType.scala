@@ -50,6 +50,12 @@ object IntType {
     if (to.signed) bits.asSInt else bits
   }
 
+  /** The larger of `x` and `y`, bits of `t`, compared by `t`'s signedness. */
+  def max(x: UInt, y: UInt, t: IntType): UInt = Mux(if (t.signed) x.asSInt < y.asSInt else x < y, y, x)
+
+  /** `t`'s least value as its bits: max's identity (`max(least(t), x) = x`). */
+  def least(t: IntType): UInt = (if (t.signed) BigInt(1) << (t.width - 1) else BigInt(0)).U(t.width.W)
+
   /** Whether a product of `x` and `y` built at their own widths fits `to` (`narrowProduct`). */
   def narrowFits(x: IntType, y: IntType, to: IntType): Boolean = x.width + y.width <= to.width
 

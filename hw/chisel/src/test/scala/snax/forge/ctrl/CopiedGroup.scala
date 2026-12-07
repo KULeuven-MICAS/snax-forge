@@ -4,7 +4,7 @@ import chisel3._
 import chisel3.util.{MixedVec, RegEnable}
 
 import snax.forge.IntType
-import snax.forge.shell.{AccDatapath, AcceleratorSpec}
+import snax.forge.shell.{AccDatapath, AcceleratorSpec, ShellWrapper}
 import snax.forge.stream.FifoSlicer
 
 /** A copied group as `shell.ShellWrapper` wires one, without its CSRs and streamers: `GroupCtrl` on `desc` and
@@ -12,7 +12,8 @@ import snax.forge.stream.FifoSlicer
   * `data.in(k)`, the beat its reader gives (a sliced one's words, one a channel, through one `FifoSlicer` per channel,
   * all popping and taking together, as the wrapper's `_slicer_<ch>`); a held input keeps the whole beat its control
   * unit takes. `io` is `GroupCtrl`'s, a sliced input's valid and ready its reader's; `data.out(o)` is output o's beat
-  * (its sink's port).
+  * (its sink's port). A port of several dtypes goes through the wrapper's retyper (`ShellWrapper.retype`), its type t
+  * `types(i)` for the i-th such port in unit and port order (`typed`).
   */
 class CopiedGroup(spec: AcceleratorSpec, desc: GroupDesc) extends Module {
   private val ctrl = Module(new GroupCtrl(desc, "case"))
@@ -25,13 +26,24 @@ class CopiedGroup(spec: AcceleratorSpec, desc: GroupDesc) extends Module {
     if (p.dIn > 1) p.elements(u.copies) * w * p.dIn else math.max(64, p.elements(u.copies) * w)
   }
 
-  val io   = IO(new GroupCtrlIO(desc))
-  val data = IO(new Bundle {
+  /** The ports of several dtypes, (unit, BRM port), in unit and port order: `types`' elements. */
+  val typed: Seq[(String, String)] = g.units.flatMap(u => u.ports.collect { case (b, p) if p.typed => u.name -> b })
+
+  val io    = IO(new GroupCtrlIO(desc))
+  val types = Option.when(typed.nonEmpty)(IO(Input(MixedVec(typed.map { case (u, b) =>
+    UInt(spec.unit(u).typeCsr(b).get.width.W)
+  }))))
+  val data  = IO(new Bundle {
     val in  = Input(MixedVec(spec.inputs.map { case (u, b) => UInt(width(spec.unit(u), spec.unit(u).port(b)).W) }))
     val out = Output(MixedVec(spec.outputs.map { case (u, b) => UInt(width(spec.unit(u), spec.unit(u).port(b)).W) }))
   })
 
   io <> ctrl.io
+
+  /** A port's beat through its retyper, when it has several dtypes. */
+  private def retyped(u: AcceleratorSpec.UnitSpec, brm: String, x: UInt, in: Boolean): UInt =
+    if (!u.port(brm).typed) x else ShellWrapper.retype(u, brm, x, types.get(typed.indexOf(u.name -> brm)), in)
+
   var at = 0
   for ((u, k)  <- g.units.zipWithIndex) {
     val d = dp.io.units(spec.units.indexOf(u))
@@ -43,7 +55,7 @@ class CopiedGroup(spec: AcceleratorSpec, desc: GroupDesc) extends Module {
     }
     for ((j, brm) <- spec.ins(u.name)) {
       val p = u.port(brm)
-      if (p.dIn == 1) feed(brm, data.in(j), ctrl.io.in(at).ready)
+      if (p.dIn == 1) feed(brm, retyped(u, brm, data.in(j), true), ctrl.io.in(at).ready)
       else { // a slicer a channel, a slice of 64 / (width · d_in) elements each
         val w       = IntType(p.dtype).width
         val per     = 64 / (w * p.dIn)
@@ -65,10 +77,11 @@ class CopiedGroup(spec: AcceleratorSpec, desc: GroupDesc) extends Module {
     }
     for (l <- g.links if l.to._1 == u.name && u.port(l.to._2).hold)
       feed(l.to._2, dp.io.held.get(dp.heldOf(l.name)).asUInt, e.take.get)
-    for ((j, brm)    <- spec.outs(u.name)) data.out(j) := d(brm).asUInt
+    for ((j, brm)    <- spec.outs(u.name)) data.out(j) := retyped(u, brm, d(brm).asUInt, false)
     for ((name, pin) <- d.elements if !u.ports.exists(_._1 == name))
       pin := (name match {
         case "fire" | "en" => e.fire
+        case "adv"         => e.adv
         case "first"       => e.first
         case "read"        => e.read
         case "lane"        => e.lane

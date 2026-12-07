@@ -207,6 +207,8 @@ register_kind(
 
 # opType: the op's type when the kernel's casts set it, other than its inputs' result type
 INT_TYPES = ("int8", "uint8", "int16", "uint16", "int32", "uint32", "int64", "uint64")
+# csrs: {slot: int}, literals of the code each written into the slot's CSR per task
+CSRS = "csrs"
 
 
 def _check_accelerated(node: Node, scope: Scope, what: str) -> None:
@@ -222,8 +224,17 @@ def _check_accelerated(node: Node, scope: Scope, what: str) -> None:
         if type(v) not in (int, str):
             raise DfgError(f"{what}.attrs.params.{k}: must be an int or a string, got {v!r}")
     # the code may read an int design param, a slot the BRM bakes in (simd's k, brm.py's Code),
-    # or an input connector that is no port: a slot read from a scalar (axpy's k1: alpha[0])
-    _check_code(node, what, [k for k, v in a["params"].items() if type(v) is int])
+    # an input connector that is no port: a slot read from a scalar (axpy's k1: alpha[0]), or
+    # a slot written per task from a literal (csrs)
+    csrs = a.get(CSRS, {})
+    if CSRS in a and (not isinstance(csrs, Mapping) or not csrs):
+        raise DfgError(f"{what}.attrs.{CSRS}: must be a non-empty object of slot -> int")
+    for k, v in csrs.items():
+        ident(k, f"{what}.attrs.{CSRS}")
+        if type(v) is not int or k in a["params"] or k in node.inputs:
+            raise DfgError(f"{what}.attrs.{CSRS}.{k}: must be an int, for a slot neither in params "
+                           f"nor an input; got {v!r}")  # fmt: skip
+    _check_code(node, what, [*(k for k, v in a["params"].items() if type(v) is int), *csrs])
     if a["replaced"] is not None and not isinstance(a["replaced"], Mapping):
         raise DfgError(f"{what}.attrs.replaced: must be a node or null")
     for key in ("accelerator", "group"):
@@ -263,7 +274,7 @@ register_kind(
     "accelerated",
     required=("instance", "brm", "implementation", "code"),
     defaults={"params": {}, "replaced": None},
-    optional=("accelerator", "group", "locals", "opType", "carry"),
+    optional=("accelerator", "group", "locals", "opType", "carry", CSRS),
     body=True,
     normalize=_normalize_code,
     check=_check_accelerated,

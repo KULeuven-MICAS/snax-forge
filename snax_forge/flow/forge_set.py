@@ -114,6 +114,12 @@ SETS["gemm1"] = [*QUICK, *designs("matmul_v4", Design("matmul_v4", (TILED,)), "m
 SETS["conv1"] = [*QUICK, *designs("conv2d_int_v1", "conv2d_int_v2",
                                   Design("dwconv2d_int_v1", (PADDED,)), "pwconv2d_int_v2",
                                   "ds_cnn_v1", "ds_cnn_v1_1")]  # fmt: skip
+# E2E3's own while it is open: the quick set, the softmax's held row max into its linked sum, the
+# inner array's typed ports with its tail on a prefix, and the transformer layer's two sets at
+# their defaults, T1's containers placed by reuse
+REUSE = "memory.passes.placement=reuse"
+SETS["e2e3"] = [*QUICK, *designs("softmax_exp_int_v1", "mm_tail_int_v2",
+                                 Design("encoder_int_v1", (REUSE,)), "encoder_int_v2")]  # fmt: skip
 SETS["e2e1"] = [
     Design("mlp_int_col3_v1"),
     *(Design(r, (*MLP_LARGE, f"W={w}")) for r in ("mlp_int_v1", "mlp_int_v2") for w in (8, 32)),

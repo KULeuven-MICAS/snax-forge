@@ -6,9 +6,10 @@ shell) and "Memory plan and design point" (the design point's ``streamers``) def
 port on a link has none, an outer port narrower than a word is packed (an output, ``packed``)
 or sliced (an input, ``sliced``), one rule (``per_word``); ``stream_lanes`` gives the
 lanes a streamer moves, one for a broadcast input (``is_broadcast``); a banked unit's
-input that skips the bank's rows is read once a row and held (``is_held``); a held seed
-(``held_seed``) is read once per value of the loops its memlet uses, its beat in
-``hold_parts`` parts of a narrower streamer.
+input that skips the bank's rows, or a broadcast of a unit without a bank that skips its
+innermost firing loops, is read once every H firings and held (``is_held``, ``hold_loops``,
+``hold_beats``); a held seed (``held_seed``) is read once per value of the loops its memlet
+uses, its beat in ``hold_parts`` parts of a narrower streamer.
 ``instances``, ``groups`` and ``accelerators`` read the instances off the graph and put them
 into groups and accelerators; ``links``, ``linked_ports``, ``unplaced`` and ``slot_containers``
 read the links, the containers with no L1 space and those read only through a slot connector;
@@ -31,7 +32,7 @@ groups, the count check.py's ``crossbar_inputs`` sums.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from math import prod
 from typing import Any
@@ -63,10 +64,16 @@ class Streamer:
     num_ch: int
     d_out: int = 1  # results per word through the output's packer, 1 for a wire
     d_in: int = 1  # pops per word through the input's slicer, 1 for a wire
+    dtypes: tuple[str, ...] = ()  # a port's types over its tasks, widest first, when several
 
     @property
     def n_ports(self) -> int:
         return prod(self.spatial_bounds)
+
+    @property
+    def masked(self) -> bool:
+        """A port of several types: a narrower task turns on its first channels."""
+        return len(self.dtypes) > 1
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -81,6 +88,7 @@ class Streamer:
             "num_ch": self.num_ch,
             "d_out": self.d_out,
             "d_in": self.d_in,
+            **({"dtypes": list(self.dtypes)} if self.dtypes else {}),
             **self.options.to_dict(),
         }
 
@@ -117,6 +125,78 @@ def port_dtype(graph: Graph, nodes: list[Node], port: str) -> str:
     if len(found) != 1:
         raise ValueError(f"port {port}: its nodes put dtypes {sorted(found)} on it")
     return found.pop()
+
+
+def widest_first(dtypes: Iterable[str]) -> list[str]:
+    """Distinct dtypes, widest first (a tie in width by name)."""
+    return sorted(set(dtypes), key=lambda d: (-np.dtype(d).itemsize, d))
+
+
+def port_types(graph: Graph, unit: str, port: str) -> list[str]:
+    """The element types ``unit``'s ``port`` takes over its tasks, widest first: its nodes'
+    containers there, and its tail nodes' (``tail_nodes``). One type for most ports; several
+    when the unit runs nests of other types."""
+    nodes = [n for n in [*accelerated(graph), *tail_nodes(graph)] if n.attrs["instance"] == unit]
+    return widest_first(graph.containers[(n.inputs | n.outputs)[port].data].dtype for n in nodes
+                        if port in (n.inputs | n.outputs))  # fmt: skip
+
+
+def unit_dtypes(graph: Graph, node: Node) -> dict[str, str]:
+    """The dtype a unit is built at on each of ``node``'s connectors: the widest any node of its
+    instance puts there, so its node's own where it runs one type."""
+    out = {}
+    for c, m in (node.inputs | node.outputs).items():
+        types = port_types(graph, node.attrs["instance"], c)
+        out[c] = types[0] if types else graph.containers[m.data].dtype
+    return out
+
+
+def type_node(graph: Graph, unit: str, port: str, dtype: str) -> Node:
+    """The first node (or tail node) of ``unit`` that puts ``dtype`` on ``port``."""
+    for n in [*accelerated(graph), *tail_nodes(graph)]:
+        m = (n.inputs | n.outputs).get(port)
+        if (
+            n.attrs["instance"] == unit
+            and m is not None
+            and graph.containers[m.data].dtype == dtype
+        ):
+            return n
+    raise ValueError(f"{unit}.{port}: no node puts {dtype} on it")
+
+
+TAIL = "sandbox.tail"  # on a node run on a prefix of another group's chain: what its output runs on
+TAIL_OF = "tail.of"  # on a tail node: the node whose output it carries, and that output
+
+
+def tail_nodes(graph: Graph) -> list[Node]:
+    """per node whose output runs on through the units after a shared prefix (``TAIL``,
+    ``share``'s), one node per such unit, as LOWER and the generator take it: the unit's
+    first node's attrs with the identity's CSR literals, its input and output the prefix's last
+    output (its memlet, not a new one), ``TAIL_OF`` naming that node and port. Its firing and
+    copy loops are that output's (``firing_loops``, ``copy_loops``)."""
+    out = []
+    firsts = instance_nodes(graph)
+    for n in accelerated(graph):
+        rec = n.attrs.get(TAIL)
+        if rec is None:
+            continue
+        m = n.outputs[rec["port"]]
+        for t in rec["units"]:
+            attrs = {
+                k: v for k, v in firsts[t["unit"]].attrs.items() if not k.startswith("sandbox.")
+            }
+            attrs |= {"csrs": dict(t["csrs"]), TAIL_OF: {"node": n.id, "port": rec["port"]}}
+            out.append(Node(f"{n.id}_{t['unit']}", "accelerated", {t["input"]: m},
+                            {t["output"]: m}, attrs))  # fmt: skip
+    return out
+
+
+def _source(graph: Graph, node: Node) -> tuple[Node, str] | None:
+    """A tail node's source node and output (``TAIL_OF``); None for any other node."""
+    rec = node.attrs.get(TAIL_OF)
+    if rec is None:
+        return None
+    return next(n for n, _ in graph.walk() if n.id == rec["node"]), rec["port"]
 
 
 def accelerated(graph: Graph) -> list[Node]:
@@ -236,8 +316,9 @@ def group_runs(graph: Graph) -> dict[str, list[dict[str, Node]]]:
     node), the nodes its links join (a writer of a link's container and its reader). A group
     whose units each have one node is one run; a group several nests share (mvt's half 2,
     ``tmp2_mult -> tmp2_prod -> sum_1`` on half 1's ``vmul`` and ``vsum``) runs once per set of
-    nodes its links join. A run missing one of the group's units, or holding two nodes of one,
-    is a ``ValueError``."""
+    nodes its links join; a run on a prefix of the group's chain holds its tail nodes
+    for the units after it (``tail_nodes``). A run missing one of the group's units, or holding
+    two nodes of one, is a ``ValueError``."""
     grouped = groups(graph)
     linked = {k: units for k, units in grouped.items() if len(units) > 1}
     group_of = {u: k for k, units in linked.items() for u in units}
@@ -263,8 +344,10 @@ def group_runs(graph: Graph) -> dict[str, list[dict[str, Node]]]:
         for x in ids[1:]:
             parent[root(x)] = root(ids[0])
     runs: dict[str, dict[str, Node]] = {}
-    for n in mine:
-        run = runs.setdefault(root(n.id), {})
+    tails = [t for t in tail_nodes(graph) if t.attrs["instance"] in group_of]
+    for n in [*mine, *tails]:  # a tail node in the run of the node it carries
+        src = n.attrs.get(TAIL_OF)
+        run = runs.setdefault(root(src["node"] if src else n.id), {})
         u = n.attrs["instance"]
         if u in run:
             raise ValueError(f"unit {u}: nodes {run[u].id} and {n.id} in one run "
@@ -401,7 +484,7 @@ def _runs(bounds: Sequence[int]) -> bool:
     return sum(1 for b in bounds if b > 1) <= 1
 
 
-def _fits(bounds: Sequence[int], mover: Sequence[int]) -> str | None:
+def fits_on(bounds: Sequence[int], mover: Sequence[int]) -> str | None:
     """How a user of ``bounds`` sits on a mover of ``mover``: ``"same"`` (its bounds but a
     smaller slowest, its channels the mover's first as they are), ``"run"`` (laid on the
     mover's dimensions with nested strides), or None."""
@@ -438,7 +521,7 @@ def mover_strides(bounds: Sequence[int], spatial: Sequence[int],
                   mover: Sequence[int]) -> list[int]:  # fmt: skip
     """A user's spatial strides on a mover of ``mover`` bounds: its own when it has the
     mover's dimensions, else, for a run, the run's stride nested over the mover's."""
-    if len(bounds) == len(mover) and _fits(bounds, mover) == "same":
+    if len(bounds) == len(mover) and fits_on(bounds, mover) == "same":
         return list(spatial)
     if not _runs(bounds):
         raise ValueError(f"spatial bounds {list(bounds)} on a mover of {list(mover)}")
@@ -513,7 +596,7 @@ def shared_movers(graph: Graph, found: dict[str, Streamer]) -> dict[str, list[Sh
                 name = f"{'writer' if role == 'write' else 'reader'}{k}"
                 for _, s in users:
                     b = word_bounds(s)
-                    if _fits(b, bounds) is None:
+                    if fits_on(b, bounds) is None:
                         raise ShareError(
                             f"accelerator {acc}'s {name}: {s.name}'s spatial bounds {list(b)} "
                             f"(in words) do not fit on the mover's {list(bounds)}: a shared "
@@ -551,11 +634,13 @@ def set_channels(graph: Graph, found: dict[str, Streamer]) -> dict[str, int]:
 def instance_of(node: Node) -> Instance:
     """The node's instance, resolved against the BRM library (raises BrmError); an input
     connector named after a slot of the BRM's code, and no port, is the slot read from its
-    container (``Instance.read``); any other connector is left to the checks."""
+    container, and a slot in ``csrs`` one written per task from its literal: both
+    ``Instance.read``; any other connector is left to the checks."""
     a = node.attrs
     brm = load_brm(a["brm"])
     ports = {p.name for p in brm.interface.ports}
     read = [c for c in node.inputs if c not in ports and c in brm.all_slots()]
+    read += list(a.get("csrs", {}))
     return brm.resolve(a["implementation"], a["params"], read)
 
 
@@ -588,8 +673,13 @@ def firing_loops(graph: Graph, node: Node) -> list[Loop]:
 
     Every map around an accelerated node must be ``temporal`` for now: a tile
     or untagged map would start a new task per iteration, which SNAX-LOWER
-    does not lower yet (a tile transform and per-tile DMA come later).
+    does not lower yet (a tile transform and per-tile DMA come later). A tail node
+    fires once per result of the output it carries: that output's loops.
     """
+    if (src := _source(graph, node)) is not None:
+        n, port = src
+        return port_loops(instance_of(n), port, n.outputs[port], firing_loops(graph, n),
+                          port in carried_ports(n), seed_fold(n))  # fmt: skip
     outer = list(next(o for n, o in graph.walk() if n is node))
     while outer and outer[-1].kind == "map" and outer[-1].attrs.get("loop.kind") == "spatial":
         outer.pop()  # its copies, not firing loops: ``copy_loops``
@@ -609,7 +699,10 @@ def firing_loops(graph: Graph, node: Node) -> list[Loop]:
 
 def copy_loops(graph: Graph, node: Node) -> list[Loop]:
     """The spatial maps just around ``node``, outermost first: its copies, any number
-    of levels; each copy is the node's whole unit, all firing in lockstep."""
+    of levels; each copy is the node's whole unit, all firing in lockstep. A tail node's are
+    its source's."""
+    if (src := _source(graph, node)) is not None:
+        return copy_loops(graph, src[0])
     outer = list(next(o for n, o in graph.walk() if n is node))
     symbols = graph.bound_symbols
     loops: list[Loop] = []
@@ -782,9 +875,8 @@ def port_loops(inst: Instance, port: str, memlet: Memlet, loops: list[Loop],
         while k and (loops[k - 1].var not in memlet.names or loops[k - 1].count == 1):
             k -= 1
         return loops[:k]
-    if is_held(inst, port, memlet, loops):
-        rows = bank_loops(inst, loops)
-        return [lp for lp in loops if lp not in rows]
+    if held := hold_loops(inst, port, memlet, loops):
+        return [lp for lp in loops if lp not in held]
     if inst.brm.port(port).rate == 1:
         return loops
     if carried:  # a carried seed or output: every loop but the folded ones, innermost
@@ -856,12 +948,54 @@ def bank_loops(inst: Instance, loops: list[Loop]) -> list[Loop]:
 
 
 def is_held(inst: Instance, port: str, memlet: Memlet, loops: list[Loop]) -> bool:
-    """Whether ``port`` is held: an input at rate 1, not the seed, of a banked unit whose
-    memlet uses none of the bank's row loops, so it is read once a row and kept."""
+    """Whether ``port`` is held, read once every H firings and kept (``hold_loops``)."""
+    return bool(hold_loops(inst, port, memlet, loops))
+
+
+def hold_loops(inst: Instance, port: str, memlet: Memlet, loops: list[Loop]) -> list[Loop]:
+    """The firing loops a held input skips, innermost; none for one that is not held. An input
+    at rate 1, not the seed, is held when its memlet uses none of a bank's row loops, or,
+    of a unit without a bank whose ports all move at rate 1, when it is a broadcast (
+    one element for every lane) whose memlet uses none of the innermost firing loops, their counts
+    multiplying past 1."""
     p = inst.brm.port(port)
-    rows = bank_loops(inst, loops)
-    return (p.direction == "in" and p.rate == 1 and port != SEED and bool(rows)
-            and not {lp.var for lp in rows} & memlet.names)  # fmt: skip
+    if p.direction != "in" or p.rate != 1 or port == SEED:
+        return []
+    if inst.params.get("rows", 1) > 1:
+        rows = bank_loops(inst, loops)
+        return rows if rows and not {lp.var for lp in rows} & memlet.names else []
+    if any(q.rate != 1 for q in inst.ports) or not _broadcast_memlet(inst, port, memlet):
+        return []
+    k = len(loops)
+    while k and loops[k - 1].var not in memlet.names:
+        k -= 1
+    return loops[k:] if prod(lp.count for lp in loops[k:]) > 1 else []
+
+
+def _broadcast_memlet(inst: Instance, port: str, memlet: Memlet) -> bool:
+    """Whether ``port``'s memlet reads one element for its lanes: a port of more than one lane
+    whose ranges each take one element (``stream_lanes``' one)."""
+    if inst.lanes(port) == 1:
+        return False
+    try:  # a range of one element cancels its loop variables and needs no symbol
+        return prod(memlet_spatial_bounds(memlet, {}, f"port {port}")) == 1
+    except (expr.ExprError, ValueError):
+        return False
+
+
+def hold_beats(inst: Instance, memlets: dict[str, Memlet], loops: list[Loop]) -> int:
+    """H of a unit without a bank: the firings each of its held inputs keeps a beat,
+    the product of the counts of the loops they skip; 1 without one or with a bank (its rows). Raises ValueError when two held inputs skip loops of different counts."""
+    if inst.params.get("rows", 1) > 1:
+        return 1
+    held = {p.name: prod(lp.count for lp in hold_loops(inst, p.name, memlets[p.name], loops))
+            for p in inst.ports
+            if p.name in memlets and is_held(inst, p.name, memlets[p.name], loops)}  # fmt: skip
+    if len(set(held.values())) > 1:
+        each = ", ".join(f"{p} every {h}" for p, h in held.items())
+        raise ValueError(f"its held inputs would take a beat at different rates ({each} "
+                         "firings); a unit holds them all for one H")  # fmt: skip
+    return next(iter(held.values()), 1)
 
 
 def memlet_spatial_bounds(m: Memlet, symbols: dict[str, int], what: str) -> list[int]:
@@ -913,7 +1047,7 @@ def resolve(platform: Platform, graph: Graph, insts: dict[str, Instance]) -> dic
     """The shell for ``insts`` of ``graph`` on ``platform``, by streamer name; see the module doc."""
     out: dict[str, Streamer] = {}
     symbols = graph.bound_symbols
-    nodes = accelerated(graph)
+    nodes = [*accelerated(graph), *tail_nodes(graph)]  # a tail node writes through its unit
     linked = no_streamer(graph)
     for name, inst in insts.items():
         mine = [n for n in nodes if n.attrs["instance"] == name]
@@ -943,12 +1077,17 @@ def resolve(platform: Platform, graph: Graph, insts: dict[str, Instance]) -> dic
                 for n in mine
             ]
             hold = held_seed(mine[0]) if mine and p.name == SEED else 0
-            dtype = port_dtype(graph, mine, p.name)
+            # NB (D231): a port of several types is the widest's streamer; a narrower task turns
+            # on its first channels
+            types = port_types(graph, name, p.name)
+            dtype = types[0] if types else port_dtype(graph, mine, p.name)
+            several = tuple(types) if len(types) > 1 else ()
             num_slc = slices_per_word(dtype, platform.l1.width_bits)
             num_ch = platform.num_ch(s)
             write = p.direction == "out"
             if mine and copy_loops(graph, mine[0]):  # copies x lanes, by memory stride
-                sb = port_shape(graph, mine[0], p.name, list(sb))
+                wide = type_node(graph, name, p.name, dtype) if several else mine[0]
+                sb = port_shape(graph, wide, p.name, list(sb))
                 d_out, d_in, words = port_words(dtype, sb, write, platform.l1.width_bits)
                 if hold:  # NB (D226): a held seed moves its beat in parts, a loop more
                     words, _ = hold_parts(words, hold)
@@ -956,6 +1095,7 @@ def resolve(platform: Platform, graph: Graph, insts: dict[str, Instance]) -> dic
                 out[s] = Streamer(
                     s, name, p.name, write, tuple(sb), max([1, *dims]), platform.options(s),
                     dtype, num_slc, num_ch if num_ch is not None else words, d_out, d_in,
+                    several,
                 )  # fmt: skip
                 continue
             if hold and prod(sb) % num_slc == 0:  # NB (D226): its beat in parts, a loop more
@@ -974,6 +1114,25 @@ def resolve(platform: Platform, graph: Graph, insts: dict[str, Instance]) -> dic
                 num_ch = prod(sb) // num_slc
             out[s] = Streamer(
                 s, name, p.name, p.direction == "out", tuple(sb), max([1, *dims]),
-                platform.options(s), dtype, num_slc, num_ch, d_out, d_in,
+                platform.options(s), dtype, num_slc, num_ch, d_out, d_in, several,
             )  # fmt: skip
     return out
+
+
+def type_words(graph: Graph, node: Node, port: str, dtype: str,
+               width_bits: int) -> tuple[int, ...]:  # fmt: skip
+    """A port's beat in words at ``dtype`` on ``node``, fastest first: its lanes and
+    copies by its container's strides (``port_shape``), the fastest over num_slc."""
+    m = (node.inputs | node.outputs)[port]
+    lanes = memlet_spatial_bounds(m, graph.bound_symbols, f"node {node.id}.{port}") or [1]
+    sb = port_shape(graph, node, port, lanes) if copy_loops(graph, node) else [prod(lanes)]
+    return (-(-sb[0] // slices_per_word(dtype, width_bits)), *sb[1:])
+
+
+def type_bounds(graph: Graph, s: Streamer, dtype: str, width_bits: int) -> tuple[int, ...]:
+    """A typed streamer's spatial bounds in words for its tasks of ``dtype``; the
+    widest's are the streamer's (``word_bounds``)."""
+    if dtype == s.dtype:
+        return word_bounds(s)
+    return type_words(graph, type_node(graph, s.instance, s.port, dtype), s.port, dtype,
+                      width_bits)  # fmt: skip

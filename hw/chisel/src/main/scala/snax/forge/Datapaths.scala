@@ -36,32 +36,35 @@ import snax.forge.shell.AcceleratorSpec
   *   - `link.taps`: a halo link's taps (`HaloLink`).
   *
   * A port is `"in"` or `"out"`, or `{"dir": ..., "when": {param: value, ...}}`; a pin is a name, or `{"name": ...,
-  * "when": {...}}`. `when` is a match: the port or pin exists only when every listed param has that value, or, for a
-  * value `{"min": m}`, an int of at least m, decided at elaboration (`holds`); one without `when` always does. A
-  * latency, a span or `flops` is an int or an expression over the params in `snax_forge/expr.py`'s grammar, a bool as 0
-  * or 1 and `width(t)` a dtype param's bits, which the Python side evaluates (`snax_forge/gen/rtl.py`). `flops` is the
-  * block's register bits on its params, every flop it declares: the block cost model (`snax_forge/char`) prices a
-  * register as its bits; `BlockFlopsSpec` counts them in the emitted SV.
+  * "when": {...}}`. `when` is a match: the port or pin exists only when every listed param has that value, one of a
+  * list of values, or, for a value `{"min": m}`, an int of at least m, decided at elaboration (`holds`); one without
+  * `when` always does. A latency, a span or `flops` is an int or an expression over the params in
+  * `snax_forge/expr.py`'s grammar, a bool as 0 or 1 and `width(t)` a dtype param's bits, a param left out at its
+  * default, which the Python side evaluates (`snax_forge/gen/rtl.py`). `flops` is the block's register bits on its
+  * params, every flop it declares: the block cost model (`snax_forge/char`) prices a register as its bits;
+  * `BlockFlopsSpec` counts them in the emitted SV. Where they depend on an op, `flops` is `{"default": e, "cases":
+  * [{"when": {...}, "flops": e}, ...]}`, the first case whose `when` holds, else the default (`Flops`).
   *
   * The Python side (`snax_forge/gen/rtl.py`) checks each unit's timing and ports against it; `Emit --spec` builds from
   * the unit with `build`. A spec checks `describe` equal to `blocks.json`.
   *
-  * Param types: `int` (`min`), `bool` (with `"default": false` it may be left out: `narrowMul`), `op` (one op name of
-  * `values`: SimdLanes takes every ElementwiseOp and its own `SimdLanes.NamedNames`, TreeAccumulate `add` only),
-  * `dtype` (an element type's NumPy name of `values`, `IntType`'s eight), `dtypes` (a list of them) and `const` (an
-  * integer of any size or null, SimdLanes' slots `k` ... `hi`: null where the unit has no such param, `k` at two
-  * streams; `const`). A `unit.params.<name>` the unit does not have fills null, or an `int`'s `min`.
+  * Param types: `int` (`min`; with a `default` it may be left out: SimdLanes' `stages`), `bool` (with `"default":
+  * false` it may be left out: `narrowMul`), `op` (one op name of `values`, with a `default` it may be left out:
+  * SimdLanes takes every ElementwiseOp and its own `SimdLanes.NamedNames`, the folds `add` and `max`), `dtype` (an
+  * element type's NumPy name of `values`, `IntType`'s eight), `dtypes` (a list of them) and `const` (an integer of any
+  * size or null, SimdLanes' slots `k` ... `hi`: null where the unit has no such param, `k` at two streams; `const`). A
+  * `unit.params.<name>` the unit does not have fills null, or an `int`'s `min`.
   */
 object Datapaths {
 
   sealed trait ParamType
-  case class IntParam(min: Int)           extends ParamType
-  case class OpParam(values: Seq[String]) extends ParamType
-  case object BoolParam                   extends ParamType
-  case object FlagParam                   extends ParamType // a bool, false where left out (`narrowMul`)
-  case object DtypeParam                  extends ParamType
-  case object DtypesParam                 extends ParamType
-  case object ConstParam                  extends ParamType // an integer of any size, or null (unset)
+  case class IntParam(min: Int, default: Option[Int] = None)              extends ParamType
+  case class OpParam(values: Seq[String], default: Option[String] = None) extends ParamType
+  case object BoolParam                                                   extends ParamType
+  case object FlagParam   extends ParamType // a bool, false where left out (`narrowMul`)
+  case object DtypeParam  extends ParamType
+  case object DtypesParam extends ParamType
+  case object ConstParam  extends ParamType // an integer of any size, or null (unset)
 
   /** A data port: its name, its direction and the params it exists for (empty: always). */
   case class Port(name: String, dir: String, when: Seq[(String, ujson.Value)] = Seq.empty)
@@ -69,13 +72,35 @@ object Datapaths {
   /** A pin: its name and the params it exists for (empty: always). */
   case class Pin(name: String, when: Seq[(String, ujson.Value)] = Seq.empty)
 
+  /** A `flops` that depends on the params beyond one expression: the first case whose `when` holds, else `default`. */
+  case class Flops(default: ujson.Value, cases: Seq[(Seq[(String, ujson.Value)], ujson.Value)]) {
+
+    /** The expression for `p` (its defaults filled). */
+    def on(p: Map[String, ujson.Value]): ujson.Value = cases.find(c => holds(c._1, p)).map(_._2).getOrElse(default)
+
+    def json: ujson.Value =
+      ujson.Obj(
+        "default" -> default,
+        "cases"   -> ujson.Arr.from(cases.map { case (w, e) => ujson.Obj("when" -> ujson.Obj.from(w), "flops" -> e) })
+      )
+  }
+
+  /** A param type's default, where it may be left out. */
+  def defaultOf(t: ParamType): Option[ujson.Value] =
+    t match {
+      case FlagParam            => Some(ujson.False)
+      case IntParam(_, Some(d)) => Some(ujson.Num(d))
+      case OpParam(_, Some(d))  => Some(ujson.Str(d))
+      case _                    => None
+    }
+
   case class Datapath(
     name:    String,
     params:  Seq[(String, ParamType, String)], // name, type, fill
     ports:   Seq[Port],
     latency: ujson.Value,
     span:    ujson.Value,
-    flops:   ujson.Value,
+    flops:   ujson.Value,                      // an expression, or a `Flops`' json
     pins:    Seq[Pin],
     make:    Map[String, ujson.Value] => DatapathModule,
     example: Map[String, ujson.Value]          // the params of Emit's catalogue target
@@ -89,8 +114,11 @@ object Datapaths {
 
     /** The params of `unit` by the fill rule, from its input and output BRM ports in port order. */
     def fill(unit: AcceleratorSpec.UnitSpec): Map[String, ujson.Value] =
-      params.filterNot { case (n, t, rule) => // a flag the unit does not set is left out, as a block leaves it
-        t == FlagParam && !unit.params.contains(rule.stripPrefix("unit.params."))
+      params.filterNot { case (n, t, rule) => // a param with a default the unit does not set is left out, as a block
+        defaultOf(t).nonEmpty && (
+          if (rule.startsWith("unit.scalars.")) !unit.scalars.exists(_._1 == rule.stripPrefix("unit.scalars."))
+          else !unit.params.contains(rule.stripPrefix("unit.params."))
+        )
       }.map { case (n, t, rule) =>
         val inPorts = unit.inPorts.map(unit.port)
         val value: ujson.Value = rule match {
@@ -105,8 +133,8 @@ object Datapaths {
             unit.params.getOrElse(
               r.stripPrefix("unit.params."),
               t match {
-                case IntParam(min) => ujson.Num(min)
-                case _             => ujson.Null
+                case IntParam(min, _) => ujson.Num(min)
+                case _                => ujson.Null
               }
             )
           case r if r.startsWith("unit.scalars.") =>
@@ -139,7 +167,19 @@ object Datapaths {
       */
     def complete(p: Map[String, ujson.Value]): Map[String, ujson.Value] =
       p ++ params.collect {
-        case (n, IntParam(min), rule) if rule.startsWith("unit.params.") && !p.contains(n) => n -> ujson.Num(min)
+        case (n, IntParam(min, None), rule) if rule.startsWith("unit.params.") && !p.contains(n) => n -> ujson.Num(min)
+      }
+
+    /** `p` with each param it leaves out at its default (`defaultOf`): what the builder and `flops` read. */
+    def withDefaults(p: Map[String, ujson.Value]): Map[String, ujson.Value] =
+      params.flatMap { case (n, t, _) => defaultOf(t).filterNot(_ => p.contains(n)).map(n -> _) }.toMap ++ p
+
+    /** The `flops` expression for `p`: the expression, or a `Flops`' case for `p` with its defaults. */
+    def flopsOn(p: Map[String, ujson.Value]): ujson.Value =
+      flops match {
+        case ujson.Obj(m) =>
+          Flops(m("default"), m("cases").arr.toSeq.map(c => (c("when").obj.toSeq, c("flops")))).on(withDefaults(p))
+        case e            => e
       }
 
     /** `p` as a full set of its params (`Emit --block`, after `complete`): each param once and nothing else, each value
@@ -150,7 +190,7 @@ object Datapaths {
       */
     def check(p: Map[String, ujson.Value]): Unit = {
       val names            = params.map(_._1)
-      val optional         = params.collect { case (n, FlagParam, _) => n }
+      val optional         = params.collect { case (n, t, _) if defaultOf(t).nonEmpty => n }
       val (missing, extra) =
         (names.filterNot(n => p.contains(n) || optional.contains(n)), p.keys.filterNot(names.contains).toSeq.sorted)
       if (missing.nonEmpty || extra.nonEmpty)
@@ -159,14 +199,14 @@ object Datapaths {
         )
       for ((n, t, _) <- params if p.contains(n)) {
         val ok = (t, p(n)) match {
-          case (IntParam(min), ujson.Num(x)) => x.isWhole   && x >= min && x <= Int.MaxValue
-          case (BoolParam, _: ujson.Bool)    => true
-          case (FlagParam, _: ujson.Bool)    => true
-          case (OpParam(vs), ujson.Str(s))   => vs.contains(s)
-          case (DtypeParam, ujson.Str(s))    => dtypes.contains(s)
-          case (DtypesParam, ujson.Arr(xs))  => xs.nonEmpty && xs.forall(x => x.strOpt.exists(dtypes.contains))
-          case (ConstParam, v)               => scala.util.Try(const(v)).isSuccess
-          case _                             => false
+          case (IntParam(min, _), ujson.Num(x)) => x.isWhole   && x >= min && x <= Int.MaxValue
+          case (BoolParam, _: ujson.Bool)       => true
+          case (FlagParam, _: ujson.Bool)       => true
+          case (OpParam(vs, _), ujson.Str(s))   => vs.contains(s)
+          case (DtypeParam, ujson.Str(s))       => dtypes.contains(s)
+          case (DtypesParam, ujson.Arr(xs))     => xs.nonEmpty && xs.forall(x => x.strOpt.exists(dtypes.contains))
+          case (ConstParam, v)                  => scala.util.Try(const(v)).isSuccess
+          case _                                => false
         }
         if (!ok)
           throw new IllegalArgumentException(s"$name.$n: ${ujson.write(p(n))} is not ${ujson.write(paramJson(t))}")
@@ -177,6 +217,7 @@ object Datapaths {
   def holds(when: Seq[(String, ujson.Value)], p: Map[String, ujson.Value]): Boolean =
     when.forall {
       case (k, ujson.Obj(m)) if m.keySet == Set("min") => p.get(k).flatMap(_.numOpt).exists(_ >= m("min").num)
+      case (k, ujson.Arr(vs))                          => p.get(k).exists(vs.contains)
       case (k, v)                                      => p.get(k).contains(v)
     }
 
@@ -203,6 +244,9 @@ object Datapaths {
   /** A `FlagParam`: false where left out. */
   private def flag(p: Map[String, ujson.Value], n: String): Boolean = p.get(n).exists(_.bool)
 
+  /** An `op` with a default: `d` where left out. */
+  private def opOr(p: Map[String, ujson.Value], d: String): String = p.get("op").map(_.str).getOrElse(d)
+
   /** Every dtype a type param takes. */
   private val dtypes = IntType.names
 
@@ -227,7 +271,11 @@ object Datapaths {
         ("lo", ConstParam, "unit.params.lo"),
         ("hi", ConstParam, "unit.params.hi"),
         ("k3Csr", BoolParam, "unit.scalars.k3"),
-        ("narrowMul", FlagParam, "unit.params.narrowMul")
+        ("narrowMul", FlagParam, "unit.params.narrowMul"),
+        ("stages", IntParam(0, Some(0)), "unit.params.stages"),
+        ("dCsr", FlagParam, "unit.scalars.d"),
+        ("loCsr", FlagParam, "unit.scalars.lo"),
+        ("hiCsr", FlagParam, "unit.scalars.hi")
       ),
       Seq(
         Port("a", "in"),
@@ -235,14 +283,34 @@ object Datapaths {
         Port("c", "in", Seq("streams" -> ujson.Num(3))),
         Port("out", "out")
       ),
-      ujson.Num(0),
+      ujson.Str("stages"),
       ujson.Num(1),
-      ujson.Num(0),
+      Flops(
+        ujson.Str("stages * lanes * width(outType)"), // the stage registers on the result
+        // recip's divider: per lane, between its S stages, the remainder, |a|, the quotient bits so far (w / S more a
+        // stage, w (S - 1) / 2 in all) and at a signed opType one sign bit, then the output register
+        Seq(
+          Seq(
+            "op"     -> ujson.Str("recip"),
+            "stages" -> atLeast(1),
+            "opType" -> ujson.Arr.from(IntType.names.filter(IntType(_).signed))
+          )                                                       ->
+            ujson.Str(
+              "lanes * ((stages - 1) * (2 * width(opType) + 1) + (stages - 1) * width(opType) // 2 + width(outType))"
+            ),
+          Seq("op" -> ujson.Str("recip"), "stages" -> atLeast(1)) ->
+            ujson.Str("lanes * ((stages - 1) * 2 * width(opType) + (stages - 1) * width(opType) // 2 + width(outType))")
+        )
+      ).json,
       Seq(
         Pin("k", Seq("kCsr" -> ujson.Bool(true))),
         Pin("k1", Seq("k1Csr" -> ujson.Bool(true))),
         Pin("k2", Seq("k2Csr" -> ujson.Bool(true))),
-        Pin("k3", Seq("k3Csr" -> ujson.Bool(true)))
+        Pin("k3", Seq("k3Csr" -> ujson.Bool(true))),
+        Pin("d", Seq("dCsr" -> ujson.Bool(true))),
+        Pin("lo", Seq("loCsr" -> ujson.Bool(true))),
+        Pin("hi", Seq("hiCsr" -> ujson.Bool(true))),
+        Pin("adv", Seq("stages" -> atLeast(1)))
       ),
       p => {
         val inTypes = p("inTypes").arr.toSeq.map(_.str)
@@ -267,7 +335,11 @@ object Datapaths {
           const(p("d")),
           const(p("lo")),
           const(p("hi")),
-          flag(p, "narrowMul")
+          flag(p, "narrowMul"),
+          p.get("stages").map(_.num.toInt).getOrElse(0),
+          flag(p, "dCsr"),
+          flag(p, "loCsr"),
+          flag(p, "hiCsr")
         )
       },
       Map(
@@ -296,7 +368,7 @@ object Datapaths {
         ("inType", DtypeParam, "inputs.dtype"),
         ("outType", DtypeParam, "outputs.dtype"),
         ("lanes", IntParam(1), "inputs.lanes"),
-        ("op", OpParam(Seq("add")), "unit.params.op"),
+        ("op", OpParam(TreeAccumulate.Ops), "unit.params.op"),
         ("seed", BoolParam, "unit.ports.seed")
       ),
       Seq(Port("in", "in"), Port("seed", "in", Seq("seed" -> ujson.True)), Port("out", "out")),
@@ -305,8 +377,7 @@ object Datapaths {
       ujson.Str("width(outType)"),
       Seq(Pin("fire"), Pin("first")),
       p => {
-        require(str(p, "op") == "add", s"TreeAccumulate adds, op ${str(p, "op")}")
-        new TreeAccumulate(str(p, "inType"), str(p, "outType"), int(p, "lanes"), p("seed").bool)
+        new TreeAccumulate(str(p, "inType"), str(p, "outType"), int(p, "lanes"), p("seed").bool, str(p, "op"))
       },
       Map(
         "inType"  -> ujson.Str("int32"),
@@ -376,7 +447,8 @@ object Datapaths {
         ("inType", DtypeParam, "inputs.dtype"),
         ("outType", DtypeParam, "outputs.dtype"),
         ("lanes", IntParam(1), "inputs.lanes"),
-        ("seed", BoolParam, "unit.ports.seed")
+        ("seed", BoolParam, "unit.ports.seed"),
+        ("op", OpParam(TreeAccumulate.Ops, Some("add")), "unit.params.op")
       ),
       Seq(Port("in", "in"), Port("seed", "in", Seq("seed" -> ujson.True)), Port("out", "out")),
       ujson.Num(1),
@@ -384,7 +456,7 @@ object Datapaths {
       ujson.Str("width(outType)"),
       Seq(Pin("read"), Pin("lane"), Pin("first")),
       p => {
-        new SerialAccumulate(str(p, "inType"), str(p, "outType"), int(p, "lanes"), p("seed").bool)
+        new SerialAccumulate(str(p, "inType"), str(p, "outType"), int(p, "lanes"), p("seed").bool, opOr(p, "add"))
       },
       Map(
         "inType"  -> ujson.Str("int64"),
@@ -470,12 +542,16 @@ object Datapaths {
 
   private def paramJson(t: ParamType): ujson.Value =
     t match {
-      case IntParam(min)   => ujson.Obj("type" -> "int", "min" -> ujson.Num(min))
-      case OpParam(values) => ujson.Obj("type" -> "op", "values" -> ujson.Arr.from(values))
-      case BoolParam       => ujson.Obj("type" -> "bool")
-      case FlagParam       => ujson.Obj("type" -> "bool", "default" -> ujson.False)
-      case DtypeParam      => ujson.Obj("type" -> "dtype", "values" -> ujson.Arr.from(dtypes))
-      case DtypesParam     => ujson.Obj("type" -> "dtypes", "values" -> ujson.Arr.from(dtypes))
-      case ConstParam      => ujson.Obj("type" -> "const")
+      case IntParam(min, d)   =>
+        ujson.Obj.from(Seq("type" -> ujson.Str("int"), "min" -> ujson.Num(min)) ++ d.map("default" -> ujson.Num(_)))
+      case OpParam(values, d) =>
+        ujson.Obj.from(
+          Seq("type" -> ujson.Str("op"), "values" -> ujson.Arr.from(values)) ++ d.map("default" -> ujson.Str(_))
+        )
+      case BoolParam          => ujson.Obj("type" -> "bool")
+      case FlagParam          => ujson.Obj("type" -> "bool", "default" -> ujson.False)
+      case DtypeParam         => ujson.Obj("type" -> "dtype", "values" -> ujson.Arr.from(dtypes))
+      case DtypesParam        => ujson.Obj("type" -> "dtypes", "values" -> ujson.Arr.from(dtypes))
+      case ConstParam         => ujson.Obj("type" -> "const")
     }
 }

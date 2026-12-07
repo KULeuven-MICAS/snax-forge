@@ -18,8 +18,9 @@ def test_every_entry_is_a_catalogue_datapath_with_complete_params(tech):
     each point's lanes (and depth) a valid and complete param set there, its rule known, its
     points unique, a narrow fold's slope given. A block measured before it took a seed (a Mac)
     or a bank has no seed or rows key in any entry, its unseeded one-row form; one measured
-    before it took a slot or a CSR pin (SimdLanes' k3, d, lo, hi, k3Csr) has no key for it, the
-    slot unset and the pin off, which build no hardware."""
+    before it took a slot, a CSR pin or a param with a default (SimdLanes' k3, d, lo, hi,
+    k3Csr, stages) has no key for it, the slot unset, the pin off and the param at its default,
+    which build no more hardware."""
     cat, t = catalogue(), load(tech)
     assert t.tech == tech and t.source["snax_forge"] and t.source["snax_forge_experiments"]
     assert t.flop_um2 > 0 and t.e_load_pj > t.e_ctrl_pj > 0
@@ -35,7 +36,8 @@ def test_every_entry_is_a_catalogue_datapath_with_complete_params(tech):
             keys = [(p.get("lanes"), p.get("depth")) for p in e["points"]]
             assert len(keys) == len(set(keys)), (dp, keys)
             later = {k for k, v in sig.items()
-                     if k not in e["params"] and v.get("type") in ("const", "bool")}  # fmt: skip
+                     if k not in e["params"]
+                     and (v.get("type") in ("const", "bool") or "default" in v)}  # fmt: skip
             own = {k: v for k, v in sig.items() if k not in later}
             for p in e["points"]:
                 full = {**e["params"], **{k: p[k] for k in ("lanes", "depth") if k in p}}
@@ -190,3 +192,132 @@ def test_a_halo_link_is_wires_priced_by_its_flops():
     assert got.flops_um2 == pytest.approx(bits * table.flop_um2)
     assert got.e_fire_pj == pytest.approx(bits * table.e_load_pj)
     assert got.leak_uw == pytest.approx(bits * table.flop_leak_uw)
+
+
+def test_the_encoders_forms_are_found_at_w8():
+    """Each unit of the encoder's softmax and tails, its params as gen fills them from the bound
+    programs (tests/sandbox/simd_programs.py: rowmax, iexp, recip on chisel_pipelined, qmul,
+    rqadd with d from a CSR, requant with d and lo from CSRs), the sum of E and the E V Mac, is
+    priced from nangate45's table at W = 8, none ``char.missing``."""
+    simd = {"opType": "int32", "streams": 1}
+    units = [
+        ("TreeAccumulate", {"inType": "int8", "outType": "int8", "op": "max", "seed": False}),
+        ("SerialAccumulate", {"inType": "int8", "outType": "int8", "op": "max", "seed": False}),
+        (
+            "SimdLanes",
+            {
+                **simd,
+                "inTypes": ["int8", "int8"],
+                "outType": "int16",
+                "op": "iexp",
+                "streams": 2,
+                "k1": 11,
+                "k2": 21,
+                "k3": 245,
+            },
+        ),
+        (
+            "SimdLanes",
+            {
+                **simd,
+                "inTypes": ["int32"],
+                "outType": "int32",
+                "op": "recip",
+                "k": 2**23,
+                "stages": 8,
+            },
+        ),
+        (
+            "SimdLanes",
+            {
+                **simd,
+                "inTypes": ["int32", "int32"],
+                "outType": "int8",
+                "op": "qmul",
+                "streams": 2,
+                "d": 2**23,
+                "lo": -128,
+                "hi": 127,
+            },
+        ),
+        (
+            "SimdLanes",
+            {
+                **simd,
+                "inTypes": ["int32", "int8"],
+                "outType": "int8",
+                "op": "rqadd",
+                "streams": 2,
+                "lo": -128,
+                "hi": 127,
+                "dCsr": True,
+            },
+        ),
+        (
+            "SimdLanes",
+            {
+                **simd,
+                "inTypes": ["int32"],
+                "outType": "int8",
+                "op": "requant",
+                "hi": 127,
+                "dCsr": True,
+                "loCsr": True,
+            },
+        ),
+        ("TreeAccumulate", {"inType": "int16", "outType": "int32", "op": "add", "seed": False}),
+        (
+            "Mac",
+            {
+                "inTypes": ["int16", "int8"],
+                "opType": "int32",
+                "outType": "int32",
+                "accumulate": True,
+                "regOut": False,
+                "seed": False,
+                "rows": 1,
+            },
+        ),
+    ]
+    table = load("nangate45")
+    for dp, params in units:
+        got = lookup(table, dp, {**params, "lanes": 8}, 8)
+        assert got is not None and got.comb_um2 > 0 and got.e_comb_pj > 0, (dp, params)
+        assert got.found in ("measured", "copy", "slope"), (dp, params, got.found)
+    # recip at another depth than the implementation's was not exported
+    assert lookup(table, "SimdLanes", {**units[3][1], "stages": 4, "lanes": 8}, 8) is None
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name", ["encoder_int_v1", "encoder_int_v2"])
+def test_every_unit_of_the_encoder_recipes_is_found_at_w8(name):
+    """Every unit and buffer link of the encoder's two recipes at their defaults (W = 8), its
+    params as the design step reads them (``datapath_blocks``), is priced from nangate45's table,
+    none ``char.missing``; the typed mul of int16 E and int8 V at its own entry, not at its width
+    pair, and v2's tail requant with d, lo and hi from CSRs (the group on a prefix of the
+    softmax's chain) at its own."""
+    from snax_forge.char import exact_params
+    from snax_forge.estimate.cycles import datapath_blocks
+    from tests.sandbox.helpers import recipe_graphs
+
+    table = load("nangate45")
+    blocks = datapath_blocks(recipe_graphs(name)[1][-1])
+    lanes = {b.params["lanes"] for b in blocks.values() if b.params and "lanes" in b.params}
+    assert 8 in lanes
+    for unit, b in blocks.items():
+        p = b.params
+        if b.datapath is None:
+            continue
+        assert p, unit
+        got = lookup(table, b.datapath, p, p["lanes"], p.get("depth"))
+        assert got is not None, (unit, b.datapath, p)
+    simd = [b.params for b in blocks.values() if b.datapath == "SimdLanes"]
+    mixed = [p for p in simd if p["op"] == "mul" and exact_params("SimdLanes", p) is not None]
+    assert mixed and all(sorted(exact_params("SimdLanes", p)["inTypes"]) == ["int16", "int8"]
+                         and p["outType"] == "int32" for p in mixed)  # fmt: skip
+    rq = [p for p in simd if p["op"] == "requant" and p.get("hiCsr")]
+    assert bool(rq) == (name == "encoder_int_v2")
+    assert all(p["outType"] == "int32" and p["dCsr"] and p["loCsr"] for p in rq)
+    for p in mixed + rq:
+        got = lookup(table, "SimdLanes", p, p["lanes"])
+        assert got.found in ("measured", "copy") and got.comb_um2 > 0, (p, got)

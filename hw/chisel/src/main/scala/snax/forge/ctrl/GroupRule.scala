@@ -8,29 +8,35 @@ import chisel3.util._
   * JOB_BEATS read live from the csr; `linked`, the positions among its inputs (in port order) that no outer port takes,
   * each fed by one link (snax_group.cpp's inputs left ""); `seeded`, its last outer input a fold's seed, one beat per
   * job; `rows`, a bank's rows R (1 without one); `hold`, its outer inputs read once a row and kept; `carry`, its seed
-  * carried, 0 on its first CARRY jobs.
+  * carried, 0 on its first CARRY jobs; `holdBeats`, a unit without a bank whose held inputs are kept for its HOLD_BEATS
+  * firings (the csr's).
   */
 case class UnitDesc(
-  name:    String,
-  latency: Int,
-  ii:      Int,
-  span:    Int,
-  inputs:  Int,
-  fixedT:  Option[Int],
-  linked:  Seq[Int] = Nil,
-  seeded:  Boolean  = false,
-  rows:    Int      = 1,
-  hold:    Seq[Int] = Nil,
-  carry:   Boolean  = false
+  name:      String,
+  latency:   Int,
+  ii:        Int,
+  span:      Int,
+  inputs:    Int,
+  fixedT:    Option[Int],
+  linked:    Seq[Int] = Nil,
+  seeded:    Boolean  = false,
+  rows:      Int      = 1,
+  hold:      Seq[Int] = Nil,
+  carry:     Boolean  = false,
+  holdBeats: Boolean  = false
 ) {
-  require(latency           >= 0, s"$name: latency must be 0 or more, got $latency")
-  require(ii                >= 1, s"$name: ii must be 1 or more, got $ii")
-  require(span              >= 1, s"$name: span must be 1 or more, got $span")
-  require(inputs            >= 0, s"$name: inputs must be 0 or more, got $inputs")
-  require(!seeded || inputs >= 1, s"$name: a seeded unit's seed is one of its outer inputs")
-  require(rows              >= 1, s"$name: rows must be 1 or more, got $rows")
+  require(latency                  >= 0, s"$name: latency must be 0 or more, got $latency")
+  require(ii                       >= 1, s"$name: ii must be 1 or more, got $ii")
+  require(span                     >= 1, s"$name: span must be 1 or more, got $span")
+  require(inputs                   >= 0, s"$name: inputs must be 0 or more, got $inputs")
+  require(!seeded || inputs        >= 1, s"$name: a seeded unit's seed is one of its outer inputs")
+  require(rows                     >= 1, s"$name: rows must be 1 or more, got $rows")
   require(rows == 1 || !fixedT.contains(1), s"$name: a bank of $rows rows has T above 1")
-  require(hold.isEmpty || rows > 1, s"$name: inputs $hold held, but it has no bank; a hold counts the bank's rows")
+  require(
+    hold.isEmpty || rows > 1 || holdBeats,
+    s"$name: inputs $hold held, but it has neither a bank nor HOLD_BEATS; a hold counts the bank's rows or H"
+  )
+  require(!holdBeats || (rows == 1 && hold.nonEmpty), s"$name: HOLD_BEATS is a unit's without a bank that holds")
   require(
     hold.forall(j => 0 <= j && j < inputs - (if (seeded) 1 else 0)),
     s"$name: inputs $hold held are not outer inputs of its own (not its seed)"
@@ -226,13 +232,16 @@ case class GroupDesc(
       s"group $name: ${u.name}, ${if (u.carry) "its seed carried" else s"a bank of ${u.rows} rows"}, is a chain's sink"
     )
 
-  /** The banked units and the units with a carried seed, in unit order: their ROWS and CARRY in the settings. */
+  /** The banked units, the units with a carried seed and those holding without a bank, in unit order: their ROWS, CARRY
+    * and HOLD_BEATS in the settings.
+    */
   val banks:   Seq[Int] = units.indices.filter(units(_).rows > 1)
   val carried: Seq[Int] = units.indices.filter(units(_).carry)
+  val holders: Seq[Int] = units.indices.filter(units(_).holdBeats)
 
   /** The settings its control unit reads from the csr, `bits` the job_width. */
   def settings(bits: Int): GroupSettings =
-    new GroupSettings(open.size, bits, outputs.size, banks.map(units(_).rows), carried.size)
+    new GroupSettings(open.size, bits, outputs.size, banks.map(units(_).rows), carried.size, holders.size)
 
   /** The units whose T is a JOB_BEATS (the csr's, read live), in unit order. */
   def open: Seq[UnitDesc] = units.filter(_.fixedT.isEmpty)
@@ -328,6 +337,9 @@ class LinkEnables(depth: Int) extends Bundle {
   * ready, only at ρ = 0. A carried seed is taken every job as any seed; `useSeed` = (its jobs counter ≥ CARRY) for the
   * wrapper, a comparison.
   *
+  * A unit without a bank that holds (`holdBeats`): its count (`<unit>_hold_count`, its firings mod HOLD_BEATS, the
+  * csr's) is a register of its own; a held input needs its beat, and is ready, only at count 0, as a bank's at ρ = 0.
+  *
   * A held link into a bank is the same: its buffer's beat is needed and popped only at ρ = 0 (`take`, for the wrapper's
   * hold register), so a result of its producer feeds ROWS of the bank's firings and the producer's digit for the bank
   * steps by ROWS, wrapping at its T. A fork link gives the fork's beat to a unit down the chain through a ring of D
@@ -411,6 +423,7 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
   /** A bank's ROWS and a carried seed's CARRY, the csr's, live. */
   private def rowsOf(k:  Int): UInt = io.settings.rows.get(desc.banks.indexOf(k))
   private def carryOf(k: Int): UInt = io.settings.carry.get(desc.carried.indexOf(k))
+  private def holdOf(k:  Int): UInt = io.settings.hold.get(desc.holders.indexOf(k))
 
   /** Unit k's T: its JOB_BEATS, or its fixed T. */
   private def tOf(k: Int): UInt = live(k).getOrElse(descs(k).fixedT.get.U)
@@ -461,6 +474,8 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
     val lane   = RegInit(0.U(log2Ceil(u.span).W)).suggestName(s"${u.name}_lane")
     // A bank's row, the beat mod ROWS, the only register a bank adds to the control
     val row    = Option.when(u.rows > 1)(RegInit(0.U(log2Ceil(u.rows).W)).suggestName(s"${u.name}_row"))
+    // NB (D227): without a bank, its firings mod HOLD_BEATS, a counter of its own
+    val held   = Option.when(u.holdBeats)(RegInit(0.U(jobWidth.W)).suggestName(s"${u.name}_hold_count"))
   }
   private val st = descs.indices.map(new UnitState(_))
 
@@ -495,8 +510,13 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
   /** Unit k's `first`: its job's first beat (d = 0), a bank's each row's (d < ROWS). */
   private def first(k: Int): Bool = if (descs(k).rows > 1) st(k).d < rowsOf(k) else st(k).d === 0.U
 
-  /** Whether outer input j of unit k is a held one at a row other than the first: its beat neither needed nor taken. */
-  private def heldOff(k: Int, j: Int): Bool = if (descs(k).hold.contains(j)) st(k).row.get =/= 0.U else false.B
+  /** Whether outer input j of unit k is a held one at a row other than the first (a firing other than every H-th
+    * without a bank): its beat neither needed nor taken.
+    */
+  private def heldOff(k: Int, j: Int): Bool =
+    if (!descs(k).hold.contains(j)) false.B
+    else if (descs(k).holdBeats) st(k).held.get =/= 0.U
+    else st(k).row.get =/= 0.U
 
   /** Whether unit k has results left to give (g_k != R_k): its own jobs digit's, or its consumer's test. */
   private def left(k: Int): Bool = st(k).g.map(_ =/= jobsOf(k)).getOrElse(left(succ(k).get))
@@ -780,6 +800,7 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
       s.g.foreach(_ := 0.U)
       s.lane                         := 0.U
       s.row.foreach(_ := 0.U)
+      s.held.foreach(_ := 0.U)
     }
     for (x <- hs) {
       x.fill                                := 0.U
@@ -814,6 +835,7 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
         } when(wrap) { g := inc }
         for (r <- s.row) r := Mux(r +& 1.U === rowsOf(k), 0.U, r + 1.U)
       } else {
+        for (h <- s.held) h := Mux(h +& 1.U === holdOf(k), 0.U, h + 1.U)
         if (descs(k).fixedT != Some(1)) s.d := Mux(gives(k), 0.U, s.dInc)
         // A giving firing counts in mixed radix: each digit wraps at its unit's T and carries into the next, the last
         // into the jobs digit

@@ -303,7 +303,7 @@ def _second_input(d):
 ACCUMULATOR_CASES = [
     ("no args", _binding(ACC, args={}), {}, "gen.args"),
     ("args", _binding(ACC, args={"lanes": "W", "accWidth": 64}), {}, "gen.args"),
-    ("op", None, {"W": 1, "op": "max"}, "gen.op"),
+    ("op", None, {"W": 1, "op": "mul"}, "gen.op"),
     ("two inputs", _second_input, {}, "gen.ports"),
     ("rate in", _ports(a={"rate": "T"}), {}, "gen.rate"),
     ("lanes", _binding(ACC, args={"lanes": 1}), {"W": 2, "op": "add"}, "gen.lanes"),

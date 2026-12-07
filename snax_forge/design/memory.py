@@ -2,8 +2,9 @@
 
 ``plan`` gives each container a layout per memory it lives in (``lower.layout.Layout``), made by
 three passes registered by name (``register_memory_pass``): residency (``default_residency``),
-layout (``contiguous_layout``, ``padded_rows_layout``, ``tiled_layout``, ``interleaved_layout``) and placement
-(``contiguous_placement``), around the pins of the ``MemorySpec``. The plan, the passes, the
+layout (``contiguous_layout``, ``padded_rows_layout``, ``staggered_layout``, ``tiled_layout``,
+``interleaved_layout``) and placement
+(``contiguous_placement``, ``reuse_placement`` over ``lifetimes``), around the pins of the ``MemorySpec``. The plan, the passes, the
 pins and ``memory.json`` are CONTRACTS, "Memory plan and design point". Beyond it: a container
 read only through slot connectors (a CSR's value, which the core writes) lives in L2 when the
 platform has one, else in L1; a layout the DMA moves keeps its last beat to itself.
@@ -22,6 +23,7 @@ import itertools
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cached_property
+from math import prod
 from pathlib import Path
 from typing import Any
 
@@ -354,6 +356,74 @@ def contiguous_placement(
     return bases
 
 
+def lifetimes(graph: Graph) -> dict[str, tuple[int, int]]:
+    """Per container its steps, ``(first, last)``: the accelerator tasks and DMA copies that
+    touch it, numbered in the body's order, a linked group's run one step (``group_runs``). A
+    container no step touches (read through a slot only) lives throughout."""
+    from .streamers import group_runs
+
+    head = {m.id: run[next(iter(run))].id for runs in group_runs(graph).values()
+            for run in runs for m in run.values()}  # fmt: skip
+    step: dict[str, int] = {}
+    out: dict[str, tuple[int, int]] = {}
+    for n, _ in graph.walk():
+        if n.kind not in ("accelerated", "transpose"):
+            continue
+        i = step.setdefault(head.get(n.id, n.id), len(step))
+        for m in n.memlets():
+            lo, hi = out.get(m.data, (i, i))
+            out[m.data] = (min(lo, i), max(hi, i))
+    whole = (0, max(len(step) - 1, 0))
+    return {c: out.get(c, whole) for c in graph.containers}
+
+
+def apart(a: tuple[int, int], b: tuple[int, int]) -> bool:
+    """Two lifetimes with no step in common."""
+    return a[1] < b[0] or b[1] < a[0]
+
+
+def reuse_placement(
+    ctx: MemoryContext,
+    layouts: dict[str, dict[str, Layout]],
+    pins: dict[tuple[str, str], int],
+) -> dict[str, dict[str, int]]:
+    """``contiguous``, but a container may take the bytes of one whose steps it shares none of
+    (``lifetimes``): each, in the order of its first step, at the lowest aligned base
+    clear of every container placed so far whose lifetime meets its own. A pin keeps its base
+    and its bytes for the whole program. LOWER makes the first task on the bytes wait for the
+    last one on their earlier container."""
+    life = lifetimes(ctx.graph)
+    bases: dict[str, dict[str, int]] = {c: {} for c in layouts}
+    taken: list[tuple[int, int, tuple[int, int]]] = []  # (lo, hi, lifetime)
+    always = (0, max(hi for _, hi in life.values()) if life else 0)
+    for (c, m), b in pins.items():
+        if m == "l1" and c in layouts and "l1" in layouts[c]:
+            lo, hi = ctx.block(c, replace(layouts[c]["l1"], base=b)).extent(ctx.elem_bytes(c))
+            taken.append((lo, hi, always))
+            bases[c]["l1"] = b
+    start = ctx.span("l1")[0]
+    order = sorted((c for c in ctx.containers
+                    if "l1" in layouts.get(c, {}) and (c, "l1") not in pins),
+                   key=lambda c: life[c][0])  # fmt: skip
+    for c in order:
+        lay, elem = ctx.block(c, layouts[c]["l1"]), ctx.elem_bytes(c)
+        moved = "l2" in layouts[c]
+        a = ctx.beat_bytes if moved else ctx.word_bytes("l1")
+        lo0, hi0 = lay.extent(elem)  # with base 0
+        if moved:  # the DMA moves whole beats: keep the padding free
+            hi0 = lo0 + moved_bytes(lay, elem, a)
+        base = round_up(start - lo0, a)
+        clash = True
+        while clash:
+            clash = False
+            for tlo, thi, t in sorted(taken):
+                if not apart(t, life[c]) and base + lo0 < thi and tlo < base + hi0:
+                    base, clash = round_up(thi - lo0, a), True
+        bases[c]["l1"] = base
+        taken.append((base + lo0, base + hi0, life[c]))
+    return bases
+
+
 def padded_rows_layout(
     ctx: MemoryContext, residency: dict[str, list[str]]
 ) -> dict[str, dict[str, Layout]]:
@@ -378,6 +448,83 @@ def padded_rows_layout(
             pitched = (*padded[:row], words * word // elem, *padded[row + 1 :])
             mems[m] = Layout(0, lay.shape, Layout.contiguous(0, pitched, elem).strides)
     return out
+
+
+def staggered_layout(
+    ctx: MemoryContext, residency: dict[str, list[str]]
+) -> dict[str, dict[str, Layout]]:
+    """``contiguous``, but a container whose beats meet in a bank has its rows a whole number of
+    words apart, the pitch that spreads them best: an array's 8 rows of 4 words (an int32 C
+    block) then step 4 banks a row and take the 32 banks once, where ``padded_rows``' odd
+    pitch steps one and leaves 4 words on a bank. A beat is a port's copies and lanes
+    (``_beat_offsets``), taken from every streamed port on the container; the pitch is the
+    smallest of the row's words up to a row of banks more that brings its worst beat to the
+    fewest words on one bank, kept only below the contiguous layout's. Rows as ``padded_rows``
+    (the last dimension longer than one), the pitch L1's, the same in L2."""
+    from .streamers import accelerated, no_streamer, tail_nodes
+
+    out = contiguous_layout(ctx, residency)
+    g, banks, word = ctx.graph, ctx.platform.l1.n_banks, ctx.word_bytes("l1")
+    beats: dict[str, list[np.ndarray]] = {}
+    linked = no_streamer(g)
+    for n in [*accelerated(g), *tail_nodes(g)]:
+        for port, m in (n.inputs | n.outputs).items():
+            if m.data in out and f"{n.attrs['instance']}.{port}" not in linked:
+                beats.setdefault(m.data, []).append(_beat_offsets(g, n, port))
+    for c, mems in out.items():
+        padded, elem = ctx.padded(c), ctx.elem_bytes(c)
+        row = max((d for d, k in enumerate(padded) if k > 1), default=0)
+        if row < 1 or c not in beats or any(word % ctx.word_bytes(m) for m in mems):
+            continue
+        n_row = prod(padded[row:])  # the row's elements, the dimensions of one after it
+        rw = -(-n_row * elem // word)
+
+        def worst(p: int | None, c: str = c, n: int = n_row, e: int = elem) -> int:
+            return _bank_load(beats[c], n, e, word, banks, p)
+
+        cost, pitch = min((worst(p), p) for p in range(rw, rw + banks + 1))
+        if cost >= worst(None):
+            continue
+        pitched = (*padded[:row], pitch * word // elem, *padded[row + 1 :])
+        for m, lay in mems.items():
+            mems[m] = Layout(0, lay.shape, Layout.contiguous(0, pitched, elem).strides)
+    return out
+
+
+def _bank_load(beats: list[np.ndarray], n_row: int, elem: int, word: int, banks: int,
+               pitch: int | None) -> int:  # fmt: skip
+    """The most words of one beat on a bank: each beat's element offsets (row-major, rows of
+    ``n_row``) at rows ``pitch`` words apart, contiguous when None."""
+    most = 1
+    for offs in beats:
+        q, col = offs // n_row, offs % n_row
+        at = offs * elem if pitch is None else q * pitch * word + col * elem
+        most = max(most, int(np.bincount(np.unique(at // word) % banks).max()))
+    return most
+
+
+def _beat_offsets(graph: Graph, node: Node, port: str) -> np.ndarray:
+    """The element offsets one beat of ``port`` takes in its container's row-major layout: its
+    copies and lanes (``_beat_dims``), or its lanes alone without copies (one for a
+    broadcast)."""
+    from .streamers import _beat_dims, _range_count, _strides
+
+    m = (node.inputs | node.outputs)[port]
+    what = f"node {node.id}.{port}"
+    strides = _strides(graph, m.data)
+    ranged = [(k, parse_dim(d, what)) for k, d in enumerate(m.subset)]
+    ranged = [(k, parts) for k, parts in ranged if len(parts) == 3]
+    lanes = [_range_count(graph, parts, what) for _, parts in ranged] or [1]
+    try:
+        dims = [(st, b) for st, b, _ in _beat_dims(graph, node, port, [prod(lanes)])]
+    except ValueError:
+        dims = []
+    if not dims:
+        dims = [(parts[2] * strides[k], n) for (k, parts), n in zip(ranged, lanes, strict=False)]
+    offs = np.zeros(1, dtype=np.int64)
+    for st, b in dims:
+        offs = (offs[:, None] + st * np.arange(b, dtype=np.int64)[None, :]).ravel()
+    return offs
 
 
 def tiled_layout(
@@ -451,9 +598,11 @@ def interleaved_layout(
 register_memory_pass("residency", "default", default_residency)
 register_memory_pass("layout", "contiguous", contiguous_layout)
 register_memory_pass("layout", "padded_rows", padded_rows_layout)
+register_memory_pass("layout", "staggered", staggered_layout)
 register_memory_pass("layout", "tiled", tiled_layout)
 register_memory_pass("layout", "interleaved", interleaved_layout)
 register_memory_pass("placement", "contiguous", contiguous_placement)
+register_memory_pass("placement", "reuse", reuse_placement)
 
 
 # =============================================================================

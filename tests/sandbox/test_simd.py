@@ -87,7 +87,8 @@ def test_every_one_stream_entry_binds_with_its_slot(op, k):
 
 LISTED = (r"'simd' computes one of 'out = a \+ b' \(op = 'add', streams = 2\), .*"
           r"'out = max\(a, k\)' \(op = 'max', streams = 1\), .*"
-          r"'out = hi \* min\(max\(a - k \+ 1, 0\), 1\)' \(op = 'threshold', streams = 1\)$")  # fmt: skip
+          r"'out = hi \* min\(max\(a - k \+ 1, 0\), 1\)' \(op = 'threshold', streams = 1\), .*"
+          r"'out = min\(max\(a // d \+ b, lo\), hi\)' \(op = 'rqadd', streams = 2\)$")  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -108,7 +109,8 @@ LISTED = (r"'simd' computes one of 'out = a \+ b' \(op = 'add', streams = 2\), .
          r"k = -1 does not fit the op type uint8"),
         (lambda: relu(code="out = 3 - in1"), {},
          r"the tasklet computes 'out = 3 - a' on the BRM's ports, " + LISTED),
-        (lambda: relu(code="out = max(in1, in1)"), {}, r"reads in1 more than once"),
+        (lambda: relu(code="out = max(in1, in1)"), {},
+         r"the tasklet computes 'out = max\(a, a\)' on the BRM's ports"),
     ],
 )  # fmt: skip
 def test_bind_refuses(make, params, message):
