@@ -126,5 +126,6 @@ def test_share_refuses_another_shape_naming_it():
     assert not c["ok"] and c["message"] == "vmul_x2 and vmul_x1 differ: W = 4 against 8"
     r = s.apply("share", {"group": "dot_x2", "with": "dot_x1"})
     assert not r["ok"] and r["message"].endswith(
-        "share 'dot_x2': no group of its shape to share with"
+        "share 'dot_x2': no group of its shape to share with (dot_x1: vmul_x2 and vmul_x1 "
+        "differ: W = 4 against 8)"
     )

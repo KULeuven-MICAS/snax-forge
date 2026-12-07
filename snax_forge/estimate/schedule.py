@@ -16,7 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from snax_forge.design.streamers import accelerator_of
+from snax_forge.design.streamers import TAIL_OF, accelerator_of, tail_nodes
 
 if TYPE_CHECKING:
     from snax_forge.dfg import Graph
@@ -49,7 +49,11 @@ def runs(graph: Graph, groups: list[GroupEstimate], in_l1: set[str],
          words: dict[str, int]) -> list[RunEstimate]:  # fmt: skip
     """The runs of ``groups`` (``run_cycles``), ``in_l1`` the containers placed in L1 and
     ``words`` each node's L1 words; see the module doc."""
-    nodes = {n.id: n for n, _ in graph.walk() if n.kind == "accelerated"}
+    order = [n for n, _ in graph.walk() if n.kind == "accelerated"]
+    for t in tail_nodes(graph):  # a tail node right after the node it carries
+        at = next(i for i, n in enumerate(order) if n.id == t.attrs[TAIL_OF]["node"])
+        order.insert(at + 1, t)
+    nodes = {n.id: n for n in order}
     pos = {k: i for i, k in enumerate(nodes)}
     found = []
     for g in groups:

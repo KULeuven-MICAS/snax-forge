@@ -9,8 +9,9 @@ checks are CONTRACTS, "Accelerator RTL spec". Python resolves and checks; Scala 
 Per unit the checks run in order: the params by its fill rule, its live ports and pins
 (``live``), its ports, its timing; then each buffer's ``LinkBuffer`` params. The fill rule's
 keys: ``inputs.dtype``, ``outputs.dtype``, ``inputs.lanes``, ``inputs.count``, ``unit.opType``,
-``unit.params.<name>`` (None where unset; a bool with a ``default`` left out),
-``unit.scalars.<slot>``, ``unit.ports.seed`` and a
+``unit.params.<name>`` (None where unset; a param with a ``default`` left out),
+``unit.scalars.<slot>`` (a flag with a ``default`` left out where the unit has no such scalar),
+``unit.ports.seed`` and a
 link's (``LINK_RULES``): a buffer's ``link.depth``, a halo link's ``link.taps``, and their
 ends' ``link.lanes``, ``link.dtype``. ``vectors`` and ``write_fixture`` write
 the Chisel specs' ``vectors.json``: per outer port its elements as its streamer moves them (lane
@@ -79,7 +80,7 @@ def _input_dtypes(unit: Unit, kind: str) -> Any:
 
 # The catalogue's fill rules (module doc): rule -> its value for a unit, given the param's type;
 # ``unit.params.<key>`` is the unit's param of that name, an ``int`` the unit lacks its min, a
-# ``bool`` with a ``default`` the unit lacks left out (``narrowMul``, as a block leaves it)
+# param with a ``default`` the unit lacks left out (``narrowMul``, ``stages``, as a block leaves it)
 FILL_RULES: dict[str, Callable[[Unit, str], Any]] = {
     "inputs.dtype": _input_dtypes,
     "outputs.dtype": lambda u, kind: _ports(u, "out")[0].dtype,
@@ -104,7 +105,9 @@ def fill(acc: Description | None, unit: Unit, sig: Mapping[str, Any]) -> dict[st
             if key in unit.params or "default" not in t:
                 out[name] = unit.params.get(key, t.get("min") if t["type"] == "int" else None)
         elif rule.startswith(SCALARS_RULE):
-            out[name] = rule.removeprefix(SCALARS_RULE) in unit.scalars
+            there = rule.removeprefix(SCALARS_RULE) in unit.scalars
+            if there or "default" not in sig["params"][name]:  # a flag left out where false
+                out[name] = there
         else:
             raise GenError(
                 "gen.catalogue", f"{unit.datapath}.{name}: the fill rule {rule!r} is unknown"
@@ -117,8 +120,15 @@ def at_min(params: Mapping[str, Any], sig: Mapping[str, Any]) -> dict[str, Any]:
     out at its min, as ``fill`` gives a unit without it (a ``Mac``'s ``rows`` 1; gen-block and
     ``Emit --block``, ``Datapath.complete``)."""
     return {**{name: sig["params"][name]["min"] for name, rule in sig["fill"].items()
-               if rule.startswith(PARAMS_RULE) and sig["params"][name]["type"] == "int"},
+               if rule.startswith(PARAMS_RULE) and sig["params"][name]["type"] == "int"
+               and "default" not in sig["params"][name]},
             **params}  # fmt: skip
+
+
+def with_defaults(params: Mapping[str, Any], sig: Mapping[str, Any]) -> dict[str, Any]:
+    """``params`` with each catalogue param it leaves out at its ``default`` (``stages`` 0): what
+    a latency, a span and ``flops`` read."""
+    return {**{k: t["default"] for k, t in sig["params"].items() if "default" in t}, **params}
 
 
 def link_params(acc: Description, link: Link, sig: Mapping[str, Any]) -> dict[str, Any]:
@@ -176,10 +186,13 @@ def live(entries: Any, params: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _holds(x: Any, v: Any) -> bool:
-    """A ``when`` match: ``x`` equal to ``v``, or with ``v`` ``{"min": m}`` an int of at least m
-    (a ``Mac``'s ``row`` pin at ``rows`` 2 or more)."""
+    """A ``when`` match: ``x`` equal to ``v``, one of ``v``'s values when it is a list (a signed
+    ``opType``), or with ``v`` ``{"min": m}`` an int of at least m (a ``Mac``'s ``row`` pin at
+    ``rows`` 2 or more)."""
     if isinstance(v, Mapping) and set(v) == {"min"}:
         return type(x) is int and x >= v["min"]
+    if isinstance(v, list):
+        return x in v
     return x == v
 
 
@@ -194,9 +207,16 @@ def value(v: int | str, params: Mapping[str, Any]) -> int:
 
 
 def flops(datapath: str, params: Mapping[str, Any], cat: Mapping[str, Any]) -> int:
-    """A catalogue datapath's register bits on its params: its ``flops`` (the block cost model
-    prices a register as its bits)."""
-    return value(cat[datapath]["flops"], params)
+    """A catalogue datapath's register bits on its params (each left out at its default): its
+    ``flops``, or with ``cases`` the first whose ``when`` holds, else its ``default`` (recip's
+    divider; the block cost model prices a register as its bits)."""
+    full = with_defaults(params, cat[datapath])
+    f = cat[datapath]["flops"]
+    if isinstance(f, Mapping):
+        f = next((c["flops"] for c in f["cases"]
+                  if all(k in full and _holds(full[k], v) for k, v in c["when"].items())),
+                 f["default"])  # fmt: skip
+    return value(f, full)
 
 
 def check_params(datapath: str, params: Mapping[str, Any], sig: Mapping[str, Any]) -> None:
@@ -248,7 +268,8 @@ def check_unit(acc: Description, unit: Unit, cat: Mapping[str, Any]) -> None:
         if s not in pins:
             raise GenError("gen.port_map", f"unit {unit.name}: scalar {s} is no pin of "
                            f"{unit.datapath} here ({list(pins)})")  # fmt: skip
-    latency, span = value(sig["latency"], params), value(sig["span"], params)
+    full = with_defaults(params, sig)
+    latency, span = value(sig["latency"], full), value(sig["span"], full)
     if (unit.latency, unit.ii, unit.span) != (latency, 1, span):
         raise GenError("gen.timing", f"unit {unit.name}: latency {unit.latency}, ii {unit.ii}, "
                        f"span {unit.span}; {unit.datapath} here is latency {latency}, ii 1, "
@@ -334,7 +355,8 @@ def counter(unit: Unit, n: int) -> tuple[int, str]:
     )
 
 
-def rule_graph(group: Group, forked: list[list[str]] = ()) -> tuple[
+def rule_graph(group: Group, forked: list[list[str]] = (),
+               holds: Mapping[str, int] | None = None) -> tuple[
         list[dict[str, Any]], list[dict[str, Any]], str | list[str], list[list[tuple[str, int]]],
         list[dict[str, Any]], list[dict[str, Any]]]:  # fmt: skip
     """``group`` as snax_group_rule's GroupRule takes it: per unit its name, L, II, span and
@@ -345,7 +367,9 @@ def rule_graph(group: Group, forked: list[list[str]] = ()) -> tuple[
     (``forked``, the accelerator's) as ``(unit, outer input)``, and their buffered branches as
     ``{fork, to, to_input, depth}``; the halos as ``{to, input, held}``, the place of the first
     tap among its unit's outer inputs (or ``"link"`` when a link feeds it) and H, its later taps
-    no outer inputs. A banked unit adds its ``rows`` and its held inputs' places, ``hold``."""
+    no outer inputs. A banked unit adds its ``rows`` and its held inputs' places, ``hold``; a
+    unit without a bank with held inputs its H from ``holds`` (by unit, the task's HOLD_BEATS),
+    ``hold_beats``, and their places."""
     buffered = {k.to: k.depth for k in group.fork_links}
     taps = {x for h in group.halos for x in h.taps[1:]}  # windows of the first tap's beats
     fed = {link.to for link in group.links} | set(buffered) | taps
@@ -357,7 +381,8 @@ def rule_graph(group: Group, forked: list[list[str]] = ()) -> tuple[
     units = [{"name": u.name, "L": u.latency, "ii": u.ii, "span": u.span,
               "inputs": sum(f"{u.name}.{p}" not in fed for p in ins(u)),
               "d_in": [u.ports[p].d_in for p in ins(u) if f"{u.name}.{p}" not in fed]}
-             | rule_bank(u, [p for p in ins(u) if f"{u.name}.{p}" not in fed])
+             | rule_bank(u, [p for p in ins(u) if f"{u.name}.{p}" not in fed],
+                         (holds or {}).get(u.name, 1))
              for u in group.units]  # fmt: skip
     by_name = {u.name: u for u in group.units}
     links = []
@@ -393,23 +418,28 @@ def rule_graph(group: Group, forked: list[list[str]] = ()) -> tuple[
     return units, links, owner, rule_forks, branches, halos
 
 
-def rule_bank(u: Unit, outer: list[str]) -> dict[str, Any]:
-    """A banked unit's ``rows`` and ``hold`` (its held inputs' places among ``outer``) as the
-    group rule takes them; nothing without a bank."""
+def rule_bank(u: Unit, outer: list[str], hold: int = 1) -> dict[str, Any]:
+    """A unit's ``rows`` (a bank's), ``hold_beats`` (``hold``, a unit's H without a bank)
+    and ``hold`` (its held inputs' places among ``outer``) as the group rule takes them;
+    nothing for a unit that holds nothing."""
     rows = u.params.get("rows", 1)
     held = [i for i, p in enumerate(outer) if u.ports[p].hold]
-    return ({"rows": rows} if rows > 1 else {}) | ({"hold": held} if held else {})
+    return (({"rows": rows} if rows > 1 else {})
+            | ({"hold_beats": hold} if held and rows == 1 else {})
+            | ({"hold": held} if held else {}))  # fmt: skip
 
 
 def group_counter(group: Group, jobs: int | list[int], beats: Mapping[str, int],
-                  forked: list[list[str]] = ()) -> tuple[int, str]:  # fmt: skip
+                  forked: list[list[str]] = (),
+                  holds: Mapping[str, int] | None = None) -> tuple[int, str]:  # fmt: skip
     """The counter of a linked group's task with an always-ready streamer, from the group rule
     (snax-gvsoc's snax_group_rule.py, estimate/cycles.py's ``group_cycles``) stepped with every
     input
     valid and the output ready, and the working: JOBS ``jobs``, each unit's T its JOB_BEATS
     (``beats``, by unit) or its fixed T (``params.T``, else 1). BUSY_COUNTER counts the busy cycles,
-    E - s: the rule starts the run in cycle 0. A run that does not end is ``gen.counter``."""
-    units, links, owner, forks, branches, halos = rule_graph(group, forked)
+    E - s: the rule starts the run in cycle 0. A run that does not end is ``gen.counter``.
+    ``holds``, each holding unit's HOLD_BEATS."""
+    units, links, owner, forks, branches, halos = rule_graph(group, forked, holds)
     ts = [beats.get(u.name, u.params.get("T", 1)) for u in group.units]
     if 0 in (jobs if isinstance(jobs, list) else [jobs]) or 0 in ts:
         return (
@@ -495,6 +525,8 @@ def vectors(design_point: str | Path, root: str | Path | None = None) -> dict:
             held = next(u for u in group.units if u.name == name).ports[port].hold
             per_row = p.direction == "out" or p.name == SEED
             beats = beats * rows if per_row else beats // rows if held else beats
+        elif "hold" in values and next(u for u in group.units if u.name == name).ports[port].hold:
+            beats //= values["hold"]  # NB (D227): a held input, a pop every H firings
         unit = next(u for u in group.units if u.name == name)
         index = stream_index(point, streams, name, p.name, c)
         pads = pad_places(real(data[array]), index) if p.direction == "out" else []
@@ -522,9 +554,10 @@ def vectors(design_point: str | Path, root: str | Path | None = None) -> dict:
                  else f"{u.upper()}_{k}"): v for u, k, v in writes}  # fmt: skip
         n = task.values[group.units[0].name]["n"]
         beats = {u: v for u, k, v in writes if k == "JOB_BEATS"}
+        holds = {u: v for u, k, v in writes if k == "HOLD_BEATS"}
         jobs = [v for _, k, v in writes if k.startswith("JOBS")]
         value, working = group_counter(group, jobs[0] if len(jobs) == 1 else jobs, beats,
-                                       acc.forks)  # fmt: skip
+                                       acc.forks, holds)  # fmt: skip
     else:
         csrs = job_values(found[task.component], task.values)
         n = task.values["n"]

@@ -160,27 +160,39 @@ def _dtypes(**by):
     return lambda g: [g["containers"][c].update(dtype=dt) for c, dt in by.items()]
 
 
-def _second_node_of_acc(g):
-    """A second node on instance acc, on int32 containers E, F -> G."""
-    second = copy.deepcopy(g["body"][0])
-    second["id"] = "add_map2"
-    n = second["body"][0]
-    n["id"] = "add2"
-    n["attrs"]["replaced"]["id"] = "add_map2_s"
-    for conn, c in (("a", "E"), ("b", "F"), ("out", "G")):
-        (n["inputs"] | n["outputs"])[conn]["data"] = c
-        g["containers"][c] = dict(g["containers"]["A"], dtype="int32")
-    g["body"].append(second)
+def _second_node_of_acc(dtype: str):
+    """An edit: a second node on instance acc, on containers E, F -> G of ``dtype``."""
+
+    def edit(g):
+        second = copy.deepcopy(g["body"][0])
+        second["id"] = "add_map2"
+        n = second["body"][0]
+        n["id"] = "add2"
+        n["attrs"]["replaced"]["id"] = "add_map2_s"
+        for conn, c in (("a", "E"), ("b", "F"), ("out", "G")):
+            (n["inputs"] | n["outputs"])[conn]["data"] = c
+            g["containers"][c] = dict(g["containers"]["A"], dtype=dtype)
+        g["body"].append(second)
+
+    return edit
 
 
-def test_one_instance_moves_one_dtype_per_port():
-    got = [p for p in problems(design(edit_graph=_second_node_of_acc)) if p.code == "connect.dtype"]
+def test_a_port_takes_a_narrower_type_of_its_signedness_by_task():
+    """int32 and int64 on vecadd's ports at W = 4: whole words at each, one signedness."""
+    got = problems(design(edit_graph=_second_node_of_acc("int32")))
+    assert [p for p in got if p.code == "connect.dtype"] == []
+
+
+def test_a_port_of_two_signednesses_is_refused():
+    got = [p for p in problems(design(edit_graph=_second_node_of_acc("uint32")))
+           if p.code == "connect.dtype" and p.where.startswith("streamer")]  # fmt: skip
     assert [p.where for p in got] == ["streamer acc_a", "streamer acc_b", "streamer acc_out"]
     assert got[0].message == (
-        "port a of instance acc (simd, W=4, op=add, streams=2) gets int32 from add2, int64 from "
-        "add: one streamer moves one dtype"
+        "port a of instance acc (simd, W=4, op=add, streams=2) gets int64 from add, uint32 from "
+        "add2: a port takes several element types only when all are signed or all unsigned ints"
     )
-    assert got[0].fix == "bind the nodes of each dtype to an instance of their own in the recipe"
+    assert got[0].fix == ("give its containers one signedness, or bind the nodes of each dtype "
+                          "to an instance of their own in the recipe")  # fmt: skip
 
 
 def _on_snax_forge(graph: Graph) -> Design:

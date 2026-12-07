@@ -22,6 +22,7 @@ from snax_forge.gen.blocks import fill_node
 from snax_forge.sandbox import SandboxError, bind, fuse_map, split_map, unbind, unfuse_map
 from snax_forge.sandbox.compose import fuse_pairs
 from snax_forge.sandbox.patterns import fused_tree, fused_view
+from snax_forge.sandbox.share import share
 from snax_forge.sandbox.transforms import tag_map
 
 from . import simd_programs as progs
@@ -217,3 +218,164 @@ def test_gen_fills_each_option_at_the_op_type_the_casts_set(prog, symbols, op_ty
     n = accelerated(g)
     f = fill_node("SimdLanes", instances(g)[n.attrs["instance"]], g, n)
     assert (f.op_type, f.params, f.scalars) == (op_type, params, scalars)
+
+
+# =============================================================================
+# The encoder's softmax pieces
+# =============================================================================
+
+ACC = {"brm": "accumulate", "implementation": "chisel_adder_tree", "instance": "acc"}
+
+
+def test_a_row_max_binds_the_fold_at_op_max():
+    """accumulate's pattern takes add or max; bind sets its op from the tasklet's fold."""
+    g, _ = split(fused(imported(progs.rowmax, N=6, M=8))[0])
+    b = bind(g, **(ACC | {"node": "max"}))
+    assert accelerated(b).attrs["params"] == {"W": 4, "op": "max"}
+    s = full("int8", 6, 8)
+    assert np.array_equal(ran(b, {"s": s}, "m", (6,), "int8"), s.max(axis=1))
+    with pytest.raises(SandboxError, match="op = 'add' given, but the tasklet folds with 'max'"):
+        bind(g, **(ACC | {"node": "max", "params": {"op": "add"}}))
+
+
+def tasklet_in(g: Graph, node: str) -> str:
+    """The one tasklet in the split map ``node``: what binds where nothing was fused."""
+    (t,) = g.node(node).body
+    return t.id
+
+
+def _row_max_below(rows: int, cols: int) -> tuple[np.ndarray, np.ndarray]:
+    """Scores over all of int8 and each row's max: iexp's domain, a - b <= 0."""
+    s = full("int8", rows, cols)
+    return s, s.max(axis=1)
+
+
+def test_iexp_binds_with_its_three_constants_and_the_max_broadcast():
+    g, node = split(fused(imported(progs.iexp, N=6, M=8))[0])
+    b = bind(g, **(BIND | {"node": tasklet_in(g, node)}))
+    n = accelerated(b)
+    assert n.attrs["params"] == {"W": 4, "op": "iexp", "streams": 2, "k1": 11, "k2": 21,
+                                 "k3": 245}  # fmt: skip
+    s, m = _row_max_below(6, 8)
+    t = m.astype(int)[:, None] - s.astype(int)
+    z = t // 11
+    want = ((-t + 11 * z + 21) ** 2 + 245) >> z
+    assert want.max() == 686  # (0 + 21)^2 + 245 at the row's max
+    assert np.array_equal(ran(b, {"s": s, "m": m}, "e", (6, 8), "int16"), want)
+
+
+def test_recip_binds_on_the_pipelined_implementation_only():
+    """``recip`` is a divider pipelined over ``stages``, its implementation's latency."""
+    g, node = split(fused(imported(progs.recip, N=8))[0])
+    node = tasklet_in(g, node)
+    with pytest.raises(SandboxError, match=r"op = 'recip' not supported"):
+        bind(g, **(BIND | {"node": node}))
+    b = bind(g, **(BIND | {"node": node, "implementation": "chisel_pipelined"}))
+    n = accelerated(b)
+    inst = instances(b)[n.attrs["instance"]]
+    assert (n.attrs["params"], inst.latency) == ({"W": 4, "op": "recip", "streams": 1,
+                                                  "k": 2**23}, 8)  # fmt: skip
+    f = fill_node("SimdLanes", inst, b, n)
+    assert f.params == {"op": "recip", "k": 2**23, "stages": 8}
+    c = RNG.integers(1, 2**31 - 1, size=8, dtype=np.int32)
+    c[:3] = (1, 686, 21952)
+    assert np.array_equal(ran(b, {"c": c}, "f", (8,), "int32"), np.int32(2**23) // c)
+
+
+def test_qmul_binds_with_f_broadcast_per_row():
+    g, node = split(fused(imported(progs.qmul, N=6, M=8))[0])
+    b = bind(g, **(BIND | {"node": tasklet_in(g, node)}))
+    assert accelerated(b).attrs["params"] == {"W": 4, "op": "qmul", "streams": 2, "d": 2**23,
+                                              "lo": -128, "hi": 127}  # fmt: skip
+    u = RNG.integers(-(2**16), 2**16, size=(6, 8), dtype=np.int32)  # |U f| <= 2^30
+    f = RNG.integers(0, 2**14, size=6, dtype=np.int32)
+    want = np.clip(u.astype(np.int64) * f[:, None] // 2**23, -128, 127)
+    assert np.array_equal(ran(b, {"u": u, "f": f}, "o", (6, 8), "int8"), want)
+
+
+def test_rqadd_binds_a_requant_and_the_residual():
+    b = bound(progs.rqadd, {}, N=64)
+    assert accelerated(b).attrs["params"] == {"W": 4, "op": "rqadd", "streams": 2, "d": 256,
+                                              "lo": -128, "hi": 127}  # fmt: skip
+    z, x = full("int32", 64), full("int8", 64)
+    want = np.clip(z // 256 + x.astype(np.int32), -128, 127)
+    assert np.array_equal(ran(b, {"z": z, "x": x}, "y", (64,), "int8"), want)
+
+
+# =============================================================================
+# A slot written per task from a literal (csr)
+# =============================================================================
+
+
+def _two_requants(csr: list[str]) -> Graph:
+    """The two requants fused, split by 4 and bound, each with ``csr``."""
+    g = imported(progs.two_requants, N=64)
+    for k in ("", "_1"):
+        for nxt in ("numpy_maximum_map", "numpy_minimum_map", "convert_to_int8_map"):
+            g = fuse_map(g, f"floordiv_map{k}", f"{nxt}{k}")
+        g = split_map(g, f"floordiv_map{k}", 4)
+        g = bind(g, **(BIND | {"node": f"floordiv_map{k}_s", "instance": f"rq{k}",
+                               "csr": csr}))  # fmt: skip
+    return g
+
+
+def test_requants_apart_in_d_and_lo_share_one_unit_with_them_in_csrs():
+    """d and lo by CSR leave the params equal, so ``share`` takes both binds onto one unit;
+    each node keeps its literals for its task."""
+    g = _two_requants(["d", "lo"])
+    nodes = sorted((n for n, _ in g.walk() if n.kind == "accelerated"), key=lambda n: n.id)
+    assert [n.attrs["params"] for n in nodes] == [{"W": 4, "op": "requant", "streams": 1,
+                                                   "hi": 127}] * 2  # fmt: skip
+    assert [n.attrs["csrs"] for n in nodes] == [{"d": 1024, "lo": 0}, {"d": 256, "lo": -128}]
+    assert instances(g)["rq"].read == ("d", "lo")
+    g = share(g, "rq_1", **{"with": "rq"})
+    z, s = full("int32", 64), full("int32", 64)
+    got = execute(g, {"z": z, "s": s, "a": np.zeros(64, np.int8), "q": np.zeros(64, np.int8)})
+    assert np.array_equal(got["a"], np.clip(z // 1024, 0, 127))
+    assert np.array_equal(got["q"], np.clip(s // 256, -128, 127))
+
+
+def test_baked_the_two_requants_differ_and_do_not_share():
+    g = _two_requants([])
+    with pytest.raises(SandboxError, match="no group of its shape to share with"):
+        share(g, "rq_1", **{"with": "rq"})
+
+
+@pytest.mark.parametrize(
+    ("prog", "csr", "message"),
+    [
+        (progs.requant, ["k"],
+         r"csr names k, no literal slot of the code 'out = min\(max\(a // d, lo\), hi\)'"),
+        (progs.requant_by_1000, ["d"],
+         "d = 1000 is not a power of two: the unit divides by shifting"),
+        (progs.threshold, ["k"], "csr names k, which the tasklet reads from the scalar t"),
+    ],
+    ids=["no_slot", "d_1000", "a_scalar"],
+)  # fmt: skip
+def test_csr_takes_a_literal_slot_only(prog, csr, message):
+    g, node = split(fused(imported(prog, N=8))[0])
+    with pytest.raises(SandboxError, match=message):
+        bind(g, **(BIND | {"node": node, "csr": csr}))
+
+
+# =============================================================================
+# A loop variable multiplied by symbols
+# =============================================================================
+
+
+def test_a_head_s_columns_bind_at_the_sizes_so_the_firing_loops_step_whole_elements():
+    """A head-major requant reads column ``h * (N // 4) + c``: bound, h's coefficient is its
+    value at the graph's sizes, so LOWER's strides are ints; the result is unchanged."""
+    g = imported(progs.heads, L=4, N=32)
+    head = g.body[0]
+    g = tag_map(tag_map(g, head.id, "temporal"), head.body[0].id, "temporal")
+    g = split_map(g, head.body[0].body[0].id, 4)
+    tasklet = next(n for n, _ in g.walk() if n.kind == "tasklet")
+    g = bind(g, **(BIND | {"node": tasklet.id, "instance": "rq"}))
+    acc = next(n for n, _ in g.walk() if n.kind == "accelerated")
+    h, c = (m.attrs["var"] for m in (g.body[0], g.body[0].body[0].body[0]))
+    assert acc.inputs["a"].subset[1] == f"8 * {h} + 4 * {c}:8 * {h} + 4 * {c} + 4"
+    z = full("int32", 4 * 32).reshape(4, 32)
+    got = execute(g, {"z": z, "q": np.zeros((4, 4, 8), np.int8)})["q"]
+    want = np.clip(z // 1024, -128, 127).reshape(4, 4, 8).transpose(1, 0, 2)
+    assert np.array_equal(got, want)

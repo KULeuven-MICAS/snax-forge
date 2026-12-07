@@ -16,7 +16,7 @@
    "lanes": {"type": "int", "min": 1},
    "op": {
     "type": "op",
-    "values": ["add", "sub", "mul", "and", "or", "xor", "min", "max", "axpby", "axpbypcz", "requant", "threshold"]
+    "values": ["add", "sub", "mul", "and", "or", "xor", "min", "max", "axpby", "axpbypcz", "requant", "threshold", "iexp", "recip", "qmul", "rqadd"]
    },
    "streams": {"type": "int", "min": 1},
    "k": {"type": "const"},
@@ -30,7 +30,11 @@
    "lo": {"type": "const"},
    "hi": {"type": "const"},
    "k3Csr": {"type": "bool"},
-   "narrowMul": {"type": "bool", "default": false}
+   "narrowMul": {"type": "bool", "default": false},
+   "stages": {"type": "int", "min": 0, "default": 0},
+   "dCsr": {"type": "bool", "default": false},
+   "loCsr": {"type": "bool", "default": false},
+   "hiCsr": {"type": "bool", "default": false}
   },
   "ports": {
    "a": "in",
@@ -38,14 +42,30 @@
    "c": {"dir": "in", "when": {"streams": 3}},
    "out": "out"
   },
-  "latency": 0,
+  "latency": "stages",
   "span": 1,
-  "flops": 0,
+  "flops": {
+   "default": "stages * lanes * width(outType)",
+   "cases": [
+    {
+     "when": {"op": "recip", "stages": {"min": 1}, "opType": ["int8", "int16", "int32", "int64"]},
+     "flops": "lanes * ((stages - 1) * (2 * width(opType) + 1) + (stages - 1) * width(opType) // 2 + width(outType))"
+    },
+    {
+     "when": {"op": "recip", "stages": {"min": 1}},
+     "flops": "lanes * ((stages - 1) * 2 * width(opType) + (stages - 1) * width(opType) // 2 + width(outType))"
+    }
+   ]
+  },
   "pins": [
    {"name": "k", "when": {"kCsr": true}},
    {"name": "k1", "when": {"k1Csr": true}},
    {"name": "k2", "when": {"k2Csr": true}},
-   {"name": "k3", "when": {"k3Csr": true}}
+   {"name": "k3", "when": {"k3Csr": true}},
+   {"name": "d", "when": {"dCsr": true}},
+   {"name": "lo", "when": {"loCsr": true}},
+   {"name": "hi", "when": {"hiCsr": true}},
+   {"name": "adv", "when": {"stages": {"min": 1}}}
   ],
   "fill": {
    "inTypes": "inputs.dtype",
@@ -65,7 +85,11 @@
    "lo": "unit.params.lo",
    "hi": "unit.params.hi",
    "k3Csr": "unit.scalars.k3",
-   "narrowMul": "unit.params.narrowMul"
+   "narrowMul": "unit.params.narrowMul",
+   "stages": "unit.params.stages",
+   "dCsr": "unit.scalars.d",
+   "loCsr": "unit.scalars.lo",
+   "hiCsr": "unit.scalars.hi"
   }
  },
  "TreeAccumulate": {
@@ -79,7 +103,7 @@
     "values": ["int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64"]
    },
    "lanes": {"type": "int", "min": 1},
-   "op": {"type": "op", "values": ["add"]},
+   "op": {"type": "op", "values": ["add", "max"]},
    "seed": {"type": "bool"}
   },
   "ports": {"in": "in", "seed": {"dir": "in", "when": {"seed": true}}, "out": "out"},
@@ -156,7 +180,8 @@
     "values": ["int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64"]
    },
    "lanes": {"type": "int", "min": 1},
-   "seed": {"type": "bool"}
+   "seed": {"type": "bool"},
+   "op": {"type": "op", "values": ["add", "max"], "default": "add"}
   },
   "ports": {"in": "in", "seed": {"dir": "in", "when": {"seed": true}}, "out": "out"},
   "latency": 1,
@@ -167,7 +192,8 @@
    "inType": "inputs.dtype",
    "outType": "outputs.dtype",
    "lanes": "inputs.lanes",
-   "seed": "unit.ports.seed"
+   "seed": "unit.ports.seed",
+   "op": "unit.params.op"
   }
  },
  "LaneAccumulate": {

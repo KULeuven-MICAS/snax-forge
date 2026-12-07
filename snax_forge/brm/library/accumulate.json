@@ -3,7 +3,7 @@
  "interface": {
   "params": {
    "W": {"stage": "design", "type": "int", "default": 4, "values": null},
-   "op": {"stage": "design", "type": "str", "default": "add", "values": ["add"]},
+   "op": {"stage": "design", "type": "str", "default": "add", "values": ["add", "max"]},
    "n": {"stage": "runtime", "type": "int", "default": null, "values": null},
    "T": {"stage": "runtime", "type": "int", "default": null, "values": null},
    "seed": {"stage": "design", "type": "int", "default": null, "values": [0, 1]}
@@ -20,7 +20,7 @@
   "code": "out = a"
  },
  "dataflow": {"notation": "stream", "ports": {"a": {}, "seed": {}, "out": {}}},
- "pattern": {"family": "reduce", "attrs": {"op": "add"}},
+ "pattern": {"family": "reduce", "attrs": {"op": ["add", "max"]}},
  "implementations": {
   "chisel_adder_tree": {
    "source": "chisel",

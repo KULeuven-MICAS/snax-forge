@@ -357,7 +357,7 @@ class SimdLanesSpec extends AnyFlatSpec with ForgeTester {
     refused(new SimdLanes(Seq("int32"), "int32", "int32", 4, SimdLanes.Axpby, k = Some(1)), "axpby takes two inputs")
     refused(
       new SimdLanes(two, "int32", "int32", 4, ElementwiseOp.Add, k1 = Some(1)),
-      "k1 and k2 are axpby's and axpbypcz's, not add's"
+      "k1 and k2 are axpby's, axpbypcz's and iexp's, not add's"
     )
     refused(
       new SimdLanes(two, "int32", "int32", 4, SimdLanes.Axpby, k1 = Some(BigInt(1) << 31)),
@@ -486,8 +486,8 @@ class SimdLanesSpec extends AnyFlatSpec with ForgeTester {
     ) = new SimdLanes(ins, "int32", "int32", 4, SimdLanes.Requant, d = d, lo = lo, hi = hi)
     refused(rq(two), "requant takes one input")
     refused(rq(three), "three inputs are axpbypcz's, not requant's")
-    refused(rq(d = None), "requant takes d, baked (1 for no shift)")
-    refused(rq(lo = None), "requant takes lo and hi, both baked")
+    refused(rq(d = None), "requant takes d, baked or from its CSR")
+    refused(rq(lo = None), "requant takes lo, baked or from its CSR")
     refused(rq(d = Some(6)), "d = 6 must be a power of two at least 1: the lanes shift by log2(d)")
     refused(rq(d = Some(0)), "d = 0 must be a power of two at least 1")
     refused(rq(lo = Some(BigInt(1) << 31)), "lo = 2147483648 does not fit opType int32")
@@ -513,15 +513,15 @@ class SimdLanesSpec extends AnyFlatSpec with ForgeTester {
     )
     refused(
       new SimdLanes(three, "int32", "int32", 4, SimdLanes.Axpbypcz, d = Some(1), lo = Some(0)),
-      "lo is requant's, not axpbypcz's"
+      "lo is requant's, qmul's and rqadd's, not axpbypcz's"
     )
     refused(
       new SimdLanes(two, "int32", "int32", 4, SimdLanes.Axpby, k1 = Some(1), k3 = Some(1)),
-      "k3 is axpbypcz's, not axpby's"
+      "k3 is axpbypcz's and iexp's, not axpby's"
     )
     refused(
       new SimdLanes(two, "int32", "int32", 4, SimdLanes.Axpby, k1 = Some(1), d = Some(2)),
-      "d is axpbypcz's and requant's, not axpby's"
+      "d is axpbypcz's, requant's, qmul's and rqadd's, not axpby's"
     )
     refused(
       new SimdLanes(one, "int32", "int32", 4, SimdLanes.Threshold, hi = Some(1)),
@@ -534,7 +534,7 @@ class SimdLanesSpec extends AnyFlatSpec with ForgeTester {
     )
     refused(
       new SimdLanes(one, "int32", "int32", 4, ElementwiseOp.Max, Some(0), hi = Some(1)),
-      "hi is requant's and threshold's, not max's"
+      "hi is requant's, qmul's, rqadd's and threshold's, not max's"
     )
   }
 

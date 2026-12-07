@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
@@ -26,7 +27,15 @@ from typing import Any
 import numpy as np
 
 from snax_forge import expr
-from snax_forge.brm import BrmError, Instance, accepted, check_dtypes, memlet_ordered, port_dtypes
+from snax_forge.brm import (
+    SEED,
+    BrmError,
+    Instance,
+    accepted,
+    check_dtypes,
+    memlet_ordered,
+    port_dtypes,
+)
 from snax_forge.dfg import DfgError, Graph, Node
 from snax_forge.dfg.execute import carried_ports
 from snax_forge.dfg.pad import code_on_pads, fold_op, pad_value, padded_shape, tailed_split
@@ -35,34 +44,48 @@ from snax_forge.dfg.subset import parse_dim
 from snax_forge.lower.layout import moved_bytes, round_up
 
 from .hjson_platform import ROOT, core_count
-from .memory import MemoryContext, MemoryPlan, MemorySpec, pin_problems, plan
+from .memory import MemoryContext, MemoryPlan, MemorySpec, apart, lifetimes, pin_problems, plan
 from .platform import DERIVED, Platform
 from .problems import DesignError, Problem
 from .streamers import (
     LoopError,
     ShareError,
     accelerated,
+    accelerator_of,
     accelerators,
+    beat_map,
     copy_loops,
     firing_loops,
+    fits_on,
     halo_taps,
     halos,
     held_seed,
+    hold_beats,
     instance_nodes,
     instance_of,
+    is_broadcast,
+    is_held,
     linked_ports,
     memlet_spatial_bounds,
     nest_spatial_bounds,
     no_streamer,
     per_word,
     port_loops,
+    port_shape,
+    port_words,
     resolve,
     seed_fold,
     set_channels,
+    shared_accelerators,
     shared_movers,
     slices_per_word,
     slot_connectors,
+    stream_lanes,
     streamer_name,
+    tail_nodes,
+    type_node,
+    type_words,
+    widest_first,
 )
 
 # Stage -> the stages that must have passed before it runs.
@@ -506,33 +529,143 @@ def _connect_lanes(design: Design) -> Iterable[Problem]:
 
 def _connect_dtype(design: Design) -> Iterable[Problem]:
     """Each node's containers pass its BRM's dtype rule (brm/dtypes.py): bind checked
-    it, a hand-edited graph may not. A streamer moves one dtype: every node of an instance
-    puts the same one on a port."""
+    it, a hand-edited graph may not. A port whose nodes (and tail nodes) put several
+    dtypes on it takes them by task (``_port_types``)."""
     g = design.graph
     for i, inst in design.instances.items():
-        nodes = [n for n in accelerated(g) if n.attrs["instance"] == i]
+        nodes = [n for n in [*accelerated(g), *tail_nodes(g)] if n.attrs["instance"] == i]
         for p in inst.ports:
             by: dict[str, list[str]] = {}
             for n in nodes:
                 by.setdefault(port_dtypes(g, n)[p.name], []).append(n.id)
             if len(by) > 1:
-                seen = ", ".join(f"{dt} from {', '.join(ids)}" for dt, ids in sorted(by.items()))
-                yield Problem(
-                    "connect.dtype", f"streamer {streamer_name(i, p.name)}",
-                    f"port {p.name} of {_about(design, i)} gets {seen}: one streamer moves one "
-                    "dtype",
-                    "bind the nodes of each dtype to an instance of their own in the recipe",
-                )  # fmt: skip
+                yield from _port_types(design, i, p.name, by, nodes)
     for n in accelerated(g):
         inst = design.instances[n.attrs["instance"]]
         dtypes = port_dtypes(g, n)
-        refused = check_dtypes(inst.brm, dtypes, n.attrs.get("code"), n.attrs.get("params"))
+        refused = check_dtypes(
+            inst.brm,
+            dtypes,
+            n.attrs.get("code"),
+            (n.attrs.get("params") or {}) | n.attrs.get("csrs", {}),
+        )
         if refused:
             yield Problem(
                 "connect.dtype", f"node {n.id}", "; ".join(refused),
                 "give the output containers a dtype these inputs accept "
                 f"({accepted(inst.brm, dtypes)})",
             )  # fmt: skip
+
+
+def _connect_beat(design: Design) -> Iterable[Problem]:
+    """A copied unit's tasks lay each streamed port's beat as its first task of that element
+    type does: the shell wires one beat map a type, so a task whose memlet puts
+    another element in a copy's lane would read or write the wrong data."""
+    g = design.graph
+    linked = no_streamer(g)
+    for i, inst in design.instances.items():
+        nodes = [n for n in [*accelerated(g), *tail_nodes(g)] if n.attrs["instance"] == i]
+        if len(nodes) < 2 or not copy_loops(g, nodes[0]):
+            continue
+        for p in inst.ports:
+            if f"{i}.{p.name}" in linked:
+                continue
+            first: dict[str, tuple[str, tuple[Any, ...]]] = {}
+            for n in nodes:
+                m = (n.inputs | n.outputs).get(p.name)
+                if m is None:
+                    continue
+                dt = g.containers[m.data].dtype
+                try:
+                    lanes = [stream_lanes(g, n, inst, p.name)]
+                    got = (port_shape(g, n, p.name, lanes), beat_map(g, n, p.name, lanes))
+                except (ValueError, LoopError):
+                    continue  # connect.lanes and connect.pack say why
+                ref, want = first.setdefault(dt, (n.id, got))
+                if got != want:
+                    yield Problem(
+                        "connect.beat", f"node {n.id}.{p.name}",
+                        f"its beat on {_about(design, i)} is {got[0]} elements with the copies "
+                        f"and lanes at {got[1]}, where {ref} lays it as {want[0]} at {want[1]}: "
+                        "the shell wires one beat map, so this task would read or write the "
+                        f"wrong elements of {m.data}",
+                        f"store {m.data} so its copies and lanes run along the same dimensions as "
+                        f"{ref}'s operand (say, a product's operands both read along the "
+                        "reduction), or bind this node to an instance of its own",
+                    )  # fmt: skip
+
+
+INT_DTYPE = re.compile(r"u?int(8|16|32|64)")
+
+
+def _port_types(design: Design, unit: str, port: str, by: dict[str, list[str]],
+                nodes: list[Node]) -> Iterator[Problem]:  # fmt: skip
+    """a port of several dtypes takes one a task, so its types must all be signed or all
+    unsigned ints, the port streamed (not on a link, a fork or a halo, nor a seed, a broadcast
+    or a held input), every type wired (whole words, no slicer or packer) and a narrower
+    type's words one run on the widest's (its streamer's first channels)."""
+    g, pf = design.graph, design.platform
+    where = f"streamer {streamer_name(unit, port)}"
+    seen = ", ".join(f"{dt} from {', '.join(ids)}" for dt, ids in sorted(by.items()))
+    about = f"port {port} of {_about(design, unit)} gets {seen}"
+    kinds = {"signed" if dt.startswith("int") else "unsigned" for dt in by}
+    if not all(INT_DTYPE.fullmatch(dt) for dt in by) or len(kinds) > 1:
+        yield Problem(
+            "connect.dtype", where,
+            f"{about}: a port takes several element types only when all are signed or all "
+            "unsigned ints",
+            "give its containers one signedness, or bind the nodes of each dtype to an instance "
+            "of their own in the recipe",
+        )  # fmt: skip
+        return
+    inst = design.instances[unit]
+    end = f"{unit}.{port}"
+    why = ("it is on a link, a fork or a halo" if end in no_streamer(g)
+           else "it is a seed" if port == SEED
+           else "its accelerator shares its movers (share_ports)"
+           if accelerator_of(nodes[0]) in shared_accelerators(g) else None)  # fmt: skip
+    for n in nodes:
+        if why is None and is_broadcast(g, n, inst, port):
+            why = "it is a broadcast"
+        elif why is None and port in n.inputs and is_held(inst, port, n.inputs[port],
+                                                           firing_loops(g, n)):  # fmt: skip
+            why = "it is held"
+    if why is not None:
+        yield Problem("connect.dtype", where,
+                      f"{about}: only a port with a streamer of its own takes several element "
+                      f"types, and {why}",
+                      "bind the nodes of each dtype to an instance of their own in the recipe")  # fmt: skip
+        return
+    types = widest_first(by)
+    words = {}
+    for dt in types:
+        n = type_node(g, unit, port, dt)
+        m = (n.inputs | n.outputs)[port]
+        el = memlet_spatial_bounds(m, g.bound_symbols, f"node {n.id}.{port}") or [1]
+        shape = type_words(g, n, port, dt, pf.l1.width_bits)
+        if copy_loops(g, n):
+            d_out, d_in, _ = port_words(dt, port_shape(g, n, port, el), port in n.outputs,
+                                        pf.l1.width_bits)  # fmt: skip
+            whole = max(d_out, d_in) == 1
+        else:
+            whole = prod(el) % slices_per_word(dt, pf.l1.width_bits) == 0
+        if not whole:
+            yield Problem("connect.dtype", where,
+                          f"{about}: at {dt} its beat fills part of a word; a port of several "
+                          "element types is wired at each (no slicer or packer)",
+                          f"make its lanes whole words at {dt}, or bind the nodes of each dtype "
+                          "to an instance of their own")  # fmt: skip
+            return
+        words[dt] = shape
+    wide = words[types[0]]
+    for dt in types[1:]:
+        if fits_on(words[dt], wide) is None:
+            yield Problem("connect.dtype", where,
+                          f"{about}: at {dt} its beat is words {list(words[dt])} on the widest's "
+                          f"{list(wide)}, not one run of words, so the streamer cannot give it "
+                          "on its first channels",
+                          "lay the narrower container so that its beat is one run of words, or "
+                          "bind the nodes of each dtype to an instance of their own")  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -622,7 +755,7 @@ def _ports_pack(design: Design, layout: bool) -> Iterable[Problem]:
     g, pf = design.graph, design.platform
     taps = halo_taps(g)  # a halo's tap but its first: a window of the first's stream
     linked = linked_ports(g)
-    for n in accelerated(g):
+    for n in [*accelerated(g), *tail_nodes(g)]:  # a tail node writes through its unit
         slots = slot_connectors(n)  # a CSR's value: no streamer, nothing packed
         for conn, m in (n.inputs | n.outputs).items():
             if conn in slots or f"{n.attrs['instance']}.{conn}" in taps:
@@ -954,6 +1087,37 @@ def _connect_halo(design: Design) -> Iterable[Problem]:
             yield Problem("connect.halo", where,
                           f"unit {unit} does not read {c} on {ports}; unhalo_read it and "
                           "halo_read it again on the bound unit")  # fmt: skip
+
+
+def _connect_hold(design: Design) -> Iterable[Problem]:
+    """A unit without a bank holds its held inputs for one H, each from its streamer."""
+    g = design.graph
+    linked = linked_ports(g)
+    for n in accelerated(g):
+        inst, where = instance_of(n), f"node {n.id}"
+        if inst.params.get("rows", 1) > 1:
+            continue  # a bank holds its held inputs for its rows
+        try:
+            loops = firing_loops(g, n)
+        except LoopError:
+            continue  # connect.temporal's
+        try:
+            hold_beats(inst, n.inputs, loops)
+        except ValueError as e:
+            yield Problem("connect.hold", where, str(e),
+                          "interchange_map so the inputs skip the same innermost loops, or "
+                          "read one as a full stream")  # fmt: skip
+        for p in inst.ports:
+            name = f"{n.attrs['instance']}.{p.name}"
+            if name in linked and p.name in n.inputs and is_held(inst, p.name, n.inputs[p.name],
+                                                                 loops):  # fmt: skip
+                yield Problem(
+                    "connect.hold",
+                    f"{where}.{p.name}",
+                    "a held input of a unit without a bank comes over a link; only "
+                    "a bank's takes one",
+                    f"unlink {n.inputs[p.name].data}, so its streamer reads it",
+                )
 
 
 def _memory_halo(design: Design) -> Iterable[Problem]:
@@ -1372,9 +1536,12 @@ def _memory_overlap(design: Design) -> Iterable[Problem]:
     ctx = design.context()
     pins = design.memory.spec.pins()
     moved = _moved_beats(design, ctx.beat_bytes)
+    life = lifetimes(design.graph)
     for m in ("l1",):  # L2 holds data.h's arrays, which the link places apart
         items = [(c, lay) for c, mm, lay in _layouts(design) if mm == m]
         for (a, la), (b, lb) in _pairs(items):
+            if apart(life[a], life[b]):  # no step uses both: LOWER orders them
+                continue
             ea, eb = ctx.elem_bytes(a), ctx.elem_bytes(b)
             la, lb = ctx.block(a, la), ctx.block(b, lb)  # a tail's pads take memory
             alo, ahi = _extent(la, ea, moved[a])
@@ -1445,9 +1612,11 @@ for _code, _stage, _fn in (
     ("connect.derived", "connect", _connect_derived),
     ("connect.lanes", "connect", _connect_lanes),
     ("connect.dtype", "connect", _connect_dtype),
+    ("connect.beat", "connect", _connect_beat),
     ("connect.pack", "connect", _connect_pack),
     ("connect.pad", "connect", _connect_pad),
     ("connect.halo", "connect", _connect_halo),
+    ("connect.hold", "connect", _connect_hold),
     ("connect.num_ch", "connect", _connect_num_ch),
     ("share.shape", "connect", _connect_share),
     ("connect.xbar_inputs", "connect", _connect_xbar_inputs),

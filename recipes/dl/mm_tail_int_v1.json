@@ -1,0 +1,295 @@
+{
+ "name": "mm_tail_int_v1",
+ "id": "mm_tail_int_inner_shared_rq_i8i16",
+ "description": "Both products on one 8 \u00d7 8 \u00d7 8 inner array (`matmul_v4`'s steps for each, then `share`): x @ w at int8 and e @ v with e int16, so the array's A port takes int8 and int16 by task (D231); the requant of x @ w a `simd` unit of W lanes, a task through L1 (T1's shape).",
+ "kernel": "mm_tail_int",
+ "symbols": {
+  "M": "M",
+  "K": "K",
+  "N": "N",
+  "L": "L"
+ },
+ "params": {
+  "M": 16,
+  "K": 32,
+  "N": 16,
+  "L": 32,
+  "M_u": 8,
+  "N_u": 8,
+  "K_u": 8,
+  "W": 8
+ },
+ "steps": [
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "z_mult_map",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "z_mult_map_1",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "z_mult_map_2",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "z_mult_map_s",
+    "with": "z_mult_map_1"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "z_mult_map_1_s",
+    "with": "z_mult_map_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "z_mult_map_s",
+    "with": "z_mult_map_2"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "z_mult",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "mul"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_1",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_2",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_s",
+    "with": "sum_map_1"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_1_s",
+    "with": "sum_map_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_s",
+    "with": "sum_map_2"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "sum"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "z_prod",
+    "depth": 0,
+    "group": "mm"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "u_mult_map",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "u_mult_map_1",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "u_mult_map_2",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "u_mult_map_s",
+    "with": "u_mult_map_1"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "u_mult_map_1_s",
+    "with": "u_mult_map_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "u_mult_map_s",
+    "with": "u_mult_map_2"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "u_mult",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "mul_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_3",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_4",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_5",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_3_s",
+    "with": "sum_map_4"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_4_s",
+    "with": "sum_map_5"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_3_s",
+    "with": "sum_map_5"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum_1",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "sum_u"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "u_prod",
+    "depth": 0,
+    "group": "mmu"
+   }
+  },
+  {
+   "transform": "share",
+   "params": {
+    "group": "mmu",
+    "with": "mm"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map",
+    "second": "numpy_maximum_map"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map",
+    "second": "numpy_minimum_map"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map",
+    "second": "convert_to_int8_map"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "floordiv_map_1",
+    "factor": "W"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "floordiv_map_1_s",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "requant"
+   }
+  }
+ ]
+}

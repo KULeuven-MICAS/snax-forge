@@ -44,6 +44,9 @@ class CsrRsp extends Bundle {
   *     0, read back as written, which a write sets at once (it belongs to no group, so no write to it is held: the
   *     program writes it only after the set's previous task), leaving as a wire (`portMuxSel`, one element per shared
   *     set in set order) to the set's `<tag>_<set>_port_mux`.
+  *   - A port of several dtypes has its unit's `<PORT>_TYPE` (after the unit's other CSRs): a register of its width,
+  *     held while its group is busy as every unit CSR, leaving as a wire (`types`, one element per such CSR in CSR
+  *     order) to the port's retyper in the wrapper.
   *   - Writes get no response. A read past the last CSR answers 0 and a write to a read-only CSR or past the last is
   *     dropped (ReqRspManager asserts on both).
   */
@@ -64,6 +67,7 @@ class AccCsr(spec: AcceleratorSpec) extends Module {
     val scalars    = Output(MixedVec(AccCsr.scalars(spec).map(c => UInt(c.width.W))))
     val portMuxSel =
       if (spec.portMuxCsrs.isEmpty) None else Some(Output(MixedVec(spec.portMuxCsrs.map(c => UInt(c.width.W)))))
+    val types = Option.when(AccCsr.types(spec).nonEmpty)(Output(MixedVec(AccCsr.types(spec).map(c => UInt(c.width.W)))))
   })
 
   private val reading = io.req.fire && !io.req.bits.write
@@ -115,7 +119,11 @@ class AccCsr(spec: AcceleratorSpec) extends Module {
     for {
       carry     <- io.settings(i).carry
       (c, k)    <- g.carry.zipWithIndex
-    } carry(k)         := regs(c.offset)
+    } carry(k) := regs(c.offset)
+    for {
+      hold   <- io.settings(i).hold
+      (c, k) <- g.holds.zipWithIndex
+    } hold(k)          := regs(c.offset)
     io.starts(i).valid := writing             && hit
     io.starts(i).bits  := DontCare
     (mine              && io.busy(i)) || (hit && !io.starts(i).ready)
@@ -171,10 +179,18 @@ class AccCsr(spec: AcceleratorSpec) extends Module {
     sel       <- io.portMuxSel
     (c, i)    <- spec.portMuxCsrs.zipWithIndex
   } sel(i) := regs(c.offset)
+  for {
+    types  <- io.types
+    (c, i) <- AccCsr.types(spec).zipWithIndex
+  } types(i) := regs(c.offset)
 }
 
 object AccCsr {
 
   /** The scalars' CSRs (those with a `pin`), in CSR order: `io.scalars`' elements. */
   def scalars(spec: AcceleratorSpec): Seq[AcceleratorSpec.CsrSpec] = spec.csrs.filter(_.pin.nonEmpty)
+
+  /** The typed ports' `<PORT>_TYPE` CSRs, in CSR order: `io.types`' elements. */
+  def types(spec: AcceleratorSpec): Seq[AcceleratorSpec.CsrSpec] =
+    spec.units.flatMap(u => u.ports.flatMap(p => u.typeCsr(p._1))).sortBy(_.offset)
 }

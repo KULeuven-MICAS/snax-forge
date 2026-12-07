@@ -6,7 +6,8 @@ task's values hold ``{"k1": {"from": "alpha"}}``; accelerator.json's unit has ``
 ``{"k1": <opType>}`` and an R/W CSR after JOB_BEATS (``K1``, or ``K1_LO`` and ``K1_HI`` at 64
 bits) with ``pin`` k1; the header names it ``ACC_RW_K1``; data.h holds alpha and main.c writes
 ``alpha[0]`` into K1 before START. Baked (``bake_scalar``), k1 is a param and none of it
-appears. The worked example: W = 2, N = 4, JOBS 2.
+appears. Baked, then bound with ``csr``, k1 is a CSR again, its value the task's literal
+(``{"value": -3}``), which main.c writes. The worked example: W = 2, N = 4, JOBS 2.
 """
 
 from __future__ import annotations
@@ -28,9 +29,10 @@ from .helpers import point
 BIND = {"brm": "simd", "implementation": "chisel_tiled_spatial", "instance": "acc"}
 
 
-def axpy(dtype: str = "int32", w: int = 2, n: int = 4, baked: int | None = None) -> Graph:
-    """axpy split by ``w``, fused and bound (k1 from alpha, or baked at ``baked``), every
-    container at ``dtype``, N = ``n``."""
+def axpy(dtype: str = "int32", w: int = 2, n: int = 4, baked: int | None = None,
+         csr: list[str] | None = None) -> Graph:  # fmt: skip
+    """axpy split by ``w``, fused and bound (k1 from alpha, or baked at ``baked``, then written
+    per task from that literal with ``csr``), every container at ``dtype``, N = ``n``."""
     d = Graph.load(FIXTURES / "axpy.snaxdfg").to_dict()
     for c in d["containers"].values():
         c["dtype"] = dtype
@@ -40,17 +42,19 @@ def axpy(dtype: str = "int32", w: int = 2, n: int = 4, baked: int | None = None)
     g = fuse_map(g, "mult_map", "augassign_19_4_map")
     if baked is not None:
         g = bake_scalar(g, "alpha", baked)
-    return bind(g, node="mult_map_s", **BIND)
+    return bind(g, node="mult_map_s", **BIND, csr=csr)
 
 
 @pytest.fixture(scope="module")
 def made(tmp_path_factory) -> dict[str, tuple[Path, Path]]:
     """Each variant's design point and gen-gvsoc folder: int32 and int64 with k1 from alpha,
-    and int32 baked at 3."""
+    int32 baked at 3, and int32 and int64 with k1 written from the literal -3."""
     tmp = tmp_path_factory.mktemp("axpy")
     out = {}
     for name, graph in (("axpy", axpy()), ("axpy_i64", axpy("int64")),
-                        ("axpy_v1_1", axpy(baked=3))):  # fmt: skip
+                        ("axpy_v1_1", axpy(baked=3)),
+                        ("axpy_csr", axpy(baked=-3, csr=["k1"])),
+                        ("axpy_csr_i64", axpy("int64", baked=-3, csr=["k1"]))):  # fmt: skip
         path = point(tmp, name=name, graph=graph)
         folder = tmp / "out" / "gvsoc" / name
         generate(path, folder, root=tmp)
@@ -107,3 +111,21 @@ def test_baked_the_program_writes_no_k1_and_data_h_has_no_alpha(made):
     folder = made["axpy_v1_1"][1]
     assert "K1" not in (folder / "main.c").read_text()
     assert "alpha" not in (folder / "data.h").read_text()
+
+
+def test_a_literal_by_csr_is_the_task_s_value_and_the_program_writes_it(made):
+    """k1 baked at -3, then bound with ``csr``: a CSR as from alpha, its value in the task."""
+    p = DesignPoint.load(made["axpy_csr"][0])
+    (acc,) = [s for s in task_list(p).steps if getattr(s, "type", None) == "accel"]
+    assert acc.values == {"n": 2, "k1": {"value": -3}}
+    folder = made["axpy_csr"][1]
+    main = (folder / "main.c").read_text()
+    assert main.index("csrw_ss(ACC_RW_K1, (int32_t)(-3));") < main.index(
+        "csrw_ss(ACC_RW_START, 1);"
+    )
+    assert "alpha" not in (folder / "data.h").read_text()
+    wide = (made["axpy_csr_i64"][1] / "main.c").read_text()
+    assert (
+        "csrw_ss(ACC_RW_K1_LO, (uint32_t)(uint64_t)(int64_t)(-3));\n"
+        "    csrw_ss(ACC_RW_K1_HI, (uint32_t)((uint64_t)(int64_t)(-3) >> 32));"
+    ) in wide

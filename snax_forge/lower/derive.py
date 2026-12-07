@@ -31,8 +31,9 @@ import numpy as np
 
 from snax_forge import expr
 from snax_forge.brm import SEED, Instance, memlet_ordered
-from snax_forge.design.memory import MemoryContext
+from snax_forge.design.memory import MemoryContext, lifetimes
 from snax_forge.design.streamers import (
+    TAIL_OF,
     Loop,
     accelerated,
     accelerator_of,
@@ -42,11 +43,16 @@ from snax_forge.design.streamers import (
     group_runs,
     halo_of,
     held_seed,
+    hold_beats,
     instances,
+    mover_strides,
     no_streamer,
     port_loops,
     seed_fold,
+    slices_per_word,
     streamer_name,
+    type_bounds,
+    word_bounds,
 )
 from snax_forge.design.streamers import groups as unit_groups
 from snax_forge.dfg import DfgError, Graph, Memlet, Node, named_rates
@@ -55,7 +61,7 @@ from snax_forge.dfg.pad import padded_shape
 from snax_forge.dfg.subset import parse_dim
 
 from .c import fold_rate
-from .layout import Layout, dma_side, over
+from .layout import Layout, dma_side, moved_bytes, over
 from .streams import StreamError, in_words, streamer_values
 from .tasks import Configure, Start, Sync, TaskList
 
@@ -404,7 +410,11 @@ def unit_firings(g: Graph, node: Node, inst: Instance) -> tuple[dict[str, Any], 
     out = {"n": prod(lp.count for lp in loops)} | rates
     if node.attrs.get("carry"):  # the jobs before the first revisit
         out["carry"] = carry_jobs(node, inst, loops, out, what)
-    return out, loops
+    try:  # NB (D227): a unit without a bank keeps its held inputs H firings, per task
+        hold = hold_beats(inst, dict(node.inputs), loops)
+    except ValueError as e:
+        raise LowerError(f"{what}: {e}") from None
+    return out | ({"hold": hold} if hold > 1 else {}), loops
 
 
 def carry_jobs(node: Node, inst: Instance, loops: list[Loop], values: dict[str, Any],
@@ -453,6 +463,8 @@ class _Derivation:
         self.copies = {m.data: t for t, _ in g.walk() if t.kind == "transpose"
                        for m in t.outputs.values()}  # fmt: skip
         self.kept = self.kept_by_load()  # loaded before their first write
+        self.touched: dict[str, list[str]] = {}  # container -> every task on it so far
+        self.takes = self.taken_over()  # container -> the earlier ones whose L1 bytes it takes
 
     def run(self) -> TaskList:
         done: set[str] = set()
@@ -480,19 +492,77 @@ class _Derivation:
             self.carry_gap(un, starts[un.attrs["instance"]])
         self.loads(unit_nodes)
         own = self.streamers(unit_nodes, starts, unit_loops)
-        values = {u: v | self.slot_values(un) for (u, v), un in zip(starts.items(), unit_nodes,
-                                                                      strict=True)}  # fmt: skip
+        values = {u: v | self.slot_values(un) | self.type_values(un)
+                  for (u, v), un in zip(starts.items(), unit_nodes, strict=True)}  # fmt: skip
         self.accelerator(n, group, members, values, own)
         self.stores(unit_nodes, own)
 
     # -- helpers ----------------------------------------------------------------------------
     run_nodes: dict[str, Any] | None = None
 
-    def slot_values(self, un: Any) -> dict[str, dict[str, str]]:
-        """A unit's slots read from a container (CSRs, ``Instance.read``), each
-        ``{"from": <container>}``, in slot order."""
+    @staticmethod
+    def as_run(values: dict[str, Any], sb: list[int], s: Any,
+               what: str) -> tuple[dict[str, Any], list[int]]:  # fmt: skip
+        """A task of a shared instance whose lanes run over another number of maps than
+        the streamer's first task's: its lanes as a run of words, laid on the streamer's
+        dimensions with nested strides as a shared mover lays a user of another shape."""
+        mine = [sb[0] // s.num_slc, *sb[1:]] if sb and sb[0] % s.num_slc == 0 else None
+        if mine is None or prod(sb) != prod(s.spatial_bounds) or max(s.d_out, s.d_in) > 1:
+            raise LowerError(f"{what}: the memlet gives spatial bounds {sb}, streamer {s.name} "
+                             f"has {list(s.spatial_bounds)}")  # fmt: skip
+        try:
+            strides = mover_strides(mine, values["spatial_strides"], word_bounds(s))
+        except ValueError as e:
+            raise LowerError(f"{what}: {e}") from None
+        return {**values, "spatial_strides": strides}, list(s.spatial_bounds)
+
+    def taken_over(self) -> dict[str, list[str]]:
+        """Per container, the containers it shares no step with whose L1 bytes its own meet: a
+        placement that reuses a dead container's bytes. Empty when every container has
+        bytes of its own."""
+        life = lifetimes(self.g)
+        span: dict[str, tuple[int, int]] = {}
+        for c in self.g.containers:
+            lay = self.layout(c, "l1")
+            if lay is None:
+                continue
+            elem = np.dtype(self.g.containers[c].dtype).itemsize
+            lay = over(lay, padded_shape(self.g, c))
+            lo, hi = lay.extent(elem)
+            if self.moved(c) and lay.in_order(elem):  # the DMA writes its whole last beat
+                hi = lo + moved_bytes(lay, elem, self.beat)
+            span[c] = (lo, hi)
+        return {c: [x for x, (xlo, xhi) in span.items()
+                    if life[x][1] < life[c][0] and lo < xhi and xlo < hi]
+                for c, (lo, hi) in span.items()}  # fmt: skip
+
+    def on(self, c: str, task: str) -> list[str]:
+        """Record ``task`` on ``c``; at its first, the tasks on the containers whose bytes it
+        takes over, which it must wait for."""
+        first = c not in self.touched
+        self.touched.setdefault(c, []).append(task)
+        if not first:
+            return []
+        return [t for x in self.takes.get(c, []) for t in self.touched.get(x, [])]
+
+    def slot_values(self, un: Any) -> dict[str, dict[str, Any]]:
+        """A unit's slots written into CSRs (``Instance.read``), in slot order: one read from a
+        container ``{"from": <container>}``, one written from this task's literal
+        ``{"value": <int>}``."""
         inst = self.insts[un.attrs["instance"]]
-        return {k: {"from": un.inputs[k].data} for k in inst.read}
+        csrs = un.attrs.get("csrs", {})
+        return {k: {"value": csrs[k]} if k in csrs else {"from": un.inputs[k].data}
+                for k in inst.read}  # fmt: skip
+
+    def type_values(self, un: Any) -> dict[str, dict[str, int]]:
+        """A unit's typed ports' types this task: per port with several dtypes, the
+        index of its memlet's container's among them; nothing for a unit without one."""
+        u, out = un.attrs["instance"], {}
+        for p, m in (un.inputs | un.outputs).items():
+            s = self.point.streamers.get(streamer_name(u, p))
+            if s is not None and s.masked:
+                out[p] = s.dtypes.index(self.g.containers[m.data].dtype)
+        return {"types": out} if out else {}
 
     def unit_node(self, u: str) -> Any:
         """A linked unit's node in the group's run being lowered (streamers.py's
@@ -625,7 +695,7 @@ class _Derivation:
 
     def load(self, c: str) -> None:
         task = f"load_{c}"
-        self.dma(task, "l2_to_l1", c, [])
+        self.dma(task, "l2_to_l1", c, self.on(c, task))
         self.in_l1[c] = task
 
     # NB (D182): the DMA moves a transposed copy one element a burst, the source's rows read
@@ -662,6 +732,7 @@ class _Derivation:
         }  # fmt: skip
         task = f"transpose_{b}"
         after = [self.in_l1[a]] if a in self.in_l1 else []
+        after += [t for t in (*self.on(a, task), *self.on(b, task)) if t not in after]
         self.steps.append(Configure(task, "dma", "dma", values, after, self.mode))
         self.steps.append(Start([task]))
         self.readers.setdefault(a, []).append(task)
@@ -684,14 +755,26 @@ class _Derivation:
                     raise LowerError(f"{what}.{p}: container {m.data} has no L1 layout")
                 mine = port_loops(inst, p, m, loops, p in carried_ports(un), seed_fold(un))
                 cl = copy_loops(self.g, un)
-                size = np.dtype(s.dtype).itemsize
-                values, sb = memlet_values(m, mine, lay, self.symbols, f"{what}.{p}", s.num_slc,
+                # NB (D231): a typed port's task walks at its own dtype, on the widest's streamer
+                dtype = self.g.containers[m.data].dtype if s.masked else s.dtype
+                num_slc = slices_per_word(dtype, self.pf.l1.width_bits)
+                size = np.dtype(dtype).itemsize
+                values, sb = memlet_values(m, mine, lay, self.symbols, f"{what}.{p}", num_slc,
                                            cl, size)  # fmt: skip
-                if sb != list(s.spatial_bounds):
-                    raise LowerError(
-                        f"{what}.{p}: the memlet gives spatial bounds {sb}, streamer {s.name} has "
-                        f"{list(s.spatial_bounds)}"
-                    )
+                words = type_bounds(self.g, s, dtype, self.pf.l1.width_bits)
+                got, want = (((-(-sb[0] // num_slc), *sb[1:]), words) if dtype != s.dtype
+                             else (tuple(sb), tuple(s.spatial_bounds)))  # fmt: skip
+                if tuple(got) != tuple(want):
+                    if s.masked:
+                        raise LowerError(
+                            f"{what}.{p}: the memlet gives spatial bounds {list(got)}, streamer "
+                            f"{s.name} has {list(want)} at {dtype}"
+                        )
+                    values, sb = self.as_run(values, sb, s, f"{what}.{p}")
+                if s.masked:  # its words laid on the streamer's as a run, its channels on
+                    values["spatial_strides"] = mover_strides(words, values["spatial_strides"],
+                                                              word_bounds(s))  # fmt: skip
+                    values["channels"] = prod(words)
                 if not memlet_ordered(inst.brm):  # affine: the nest must give the same order
                     one, osb = values, sb  # with copies, the first copy's against the nest
                     flat = lay  # the order is the layout's to keep: judged row-major
@@ -729,6 +812,7 @@ class _Derivation:
                         *(r for r in readers if r not in launched),
                         *([self.in_l1[c]] if c in self.in_l1 else []),
                     ]
+                after += [t for t in self.on(c, task) if t not in after]
                 own[s.name] = Configure(task, "streamer", s.name, values, after, self.mode)
         return own
 
@@ -783,12 +867,15 @@ class _Derivation:
         for un in unit_nodes:
             for p in self.outer(un):
                 c = un.outputs[p].data if p in un.outputs else None
+                # NB (D232): a tail node writes its source's output, so it is that write
+                writer = un.attrs.get(TAIL_OF, {}).get("node", un.id)
                 if (
                     c is not None
-                    and self.last_write[c] == un.id
+                    and self.last_write[c] == writer
                     and self.layout(c, "l2") is not None
                 ):
                     store = f"store_{c}"
+                    self.on(c, store)
                     self.dma(store, "l1_to_l2", c,
                              [own[streamer_name(un.attrs["instance"], p)].task_name])  # fmt: skip
                     self.final[c] = store

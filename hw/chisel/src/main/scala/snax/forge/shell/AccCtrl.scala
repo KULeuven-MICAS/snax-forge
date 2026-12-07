@@ -31,11 +31,12 @@ object AccCtrl {
 
   /** A group's description (CONTRACTS, "Accelerator RTL spec"): per unit, in the file's order, its L, II and span, its
     * outer inputs (a forked one's on each of its units), its T when fixed (`params.T`, or 1 without a JOB_BEATS) and
-    * its inputs no outer port takes, its bank's rows, its held inputs and whether its seed is carried; per link its
-    * ends by unit index, the `to` port's position among its unit's inputs (in port order), its depth and whether it is
-    * held (into a held port); per fork of the group its units by index (a fork link's port's not among them), and per
-    * fork link its fork, its port's unit and position, its depth; per halo its unit, its first tap's place among the
-    * unit's outer inputs (None when a link feeds it) and its H, its later taps no input of the unit's description.
+    * its inputs no outer port takes, its bank's rows, its held inputs, whether its seed is carried and whether it holds
+    * without a bank (its HOLD_BEATS); per link its ends by unit index, the `to` port's position among its unit's inputs
+    * (in port order), its depth and whether it is held (into a held port); per fork of the group its units by index (a
+    * fork link's port's not among them), and per fork link its fork, its port's unit and position, its depth; per halo
+    * its unit, its first tap's place among the unit's outer inputs (None when a link feeds it) and its H, its later
+    * taps no input of the unit's description.
     */
   def desc(spec: AcceleratorSpec, g: AcceleratorSpec.GroupSpec): GroupDesc = {
     def at(unit: String) = g.units.indexWhere(_.name == unit)
@@ -56,7 +57,8 @@ object AccCtrl {
           outer.lastOption.contains("seed"), // a fold's seed, its last outer input
           u.rows,
           outer.indices.filter(j => u.port(outer(j)).hold),
-          outer.exists(p => u.port(p).carry)
+          outer.exists(p => u.port(p).carry),
+          u.holdBeats
         )
       },
       g.links.map { l =>

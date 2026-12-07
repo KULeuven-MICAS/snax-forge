@@ -189,6 +189,9 @@ INF = float("inf")
         ("a // b", {"a": U8, "b": (-1, 1)}, (-INF, INF)),  # b may be 0
         ("int8(a)", {"a": (0, 127)}, (0, 127)),
         ("int8(a)", {"a": U8}, (-128, 127)),  # wraps: the dtype's range
+        ("q >> z", {"q": (245, 686), "z": (0, 23)}, (0, 686)),  # iexp's shift
+        ("a >> 2", {"a": (-7, 9)}, (-2, 2)),  # a floor
+        ("a >> b", {"a": U8, "b": (-1, 2)}, (-INF, INF)),  # a negative shift raises
         (12, {}, (12, 12)),
     ],
 )
@@ -201,9 +204,21 @@ def test_bounds_matches_every_value_on_a_small_grid():
 
     import numpy as np
 
-    v = "min(max((3 * a - b) // 4, -5), 9) + int8(a * b)"
+    v = "min(max((3 * a - b) // 4, -5), 9) + int8(a * b) + (a + 3 >> b + 2)"
     ranges = {"a": (-3, 20), "b": (-2, 17)}
     values = [expr.evaluate(v, {"a": a, "b": b})
               for a, b in itertools.product(range(-3, 21), range(-2, 18))]  # fmt: skip
     lo, hi = expr.bounds(v, ranges)
     assert lo <= int(np.min(values)) and int(np.max(values)) <= hi
+
+
+def test_a_right_shift_by_a_value_is_a_floor_and_not_affine():
+    import numpy as np
+
+    assert expr.evaluate("q >> z", {"q": 686, "z": 2}) == 171
+    assert expr.evaluate("q >> z", {"q": -7, "z": 1}) == -4 == -7 // 2
+    got = expr.evaluate("q >> z", {"q": np.array([686, 501]), "z": np.array([0, 1])})
+    assert got.tolist() == [686, 250]
+    assert expr.canonical("(p + 21) * (p + 21) + 245 >> z") == "(p + 21) * (p + 21) + 245 >> z"
+    with pytest.raises(ExprError, match="not affine, a variable under >>"):
+        expr.linear("i >> 1", ["i"])
