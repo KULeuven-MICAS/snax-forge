@@ -7,7 +7,7 @@ Rules (D117):
 - An entry is a choice with a real alternative that someone may want to reverse: direction, ownership, the interfaces between components, the order of work. Implementation details live in the module's docstring and its tests.
 - An entry says what was decided, why, and where the detail lives, in a few short bullets; an edge case only when there is one. A change is written into the entry, not chained after it.
 - Entries merged into one keep all their numbers in its heading, so a cite of any of them still finds it. A number is never changed or reused; the text of a removed entry is in git history.
-- A new decision gets the next free number, under the area it belongs to. Next free number: **D234** (D212–D214 left to E2E1's image pipeline).
+- A new decision gets the next free number, under the area it belongs to. Next free number: **D235** (D212–D214 left to E2E1's image pipeline).
 
 Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29–D45, D47–D50, D53, D54, D56, D58–D63, D65–D67, D69, D74, D76–D78, D80, D81, D83, D88–D97, D100, D101, D103, D104, D106, D107, D109, D110, D114, D115, D119, D124, D127, D128, D132, D133, D138–D141, D151, D156, D159, D160, D181.
 
@@ -396,6 +396,13 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Decided:** a layout pass, `interleaved` (`--set memory.passes.layout=interleaved`), is `tiled` (D218) but gives the p tiled inputs a node reads together, their tiles whole DMA beats, a slot of p times the largest tile in L1, when p slots fit a whole number of times in a row of banks; placement then puts input j's tiles in the gaps j tiles after the first's. Two operands' tiles then never share a bank, whatever tiles a firing reads. L2 keeps the tiles packed (data.h as D218), and the DMA moves a gapped container as a 2-D copy, a tile a row.
 - **Why:** tiled, an 8 × 8 int8 tile is one bank group of four, and A's tile (m_t, k_t) is on group k_t mod 4 while B's (k_t, n_t) is on n_t mod 4: in a quarter of the firings both read one group, which cost the inner array at 64³ 128 of its 164 stall cycles on SNAX-GVSoC. Interleaved, A's tiles are on the even groups and B's on the odd ones. It costs no L1 (the gaps are each other's tiles), but its 2-D copy, a burst a tile, costs time: at 64³ on SNAX-GVSoC A's and B's copies take 338 and 311 cycles against tiled's 1-D 112 and 85, more than the group's 162 cycles saved (1482 against 1251 in the window), and the RTL takes longer still (open item 196). Tiles smaller than a beat (A at M_u = 4) stay packed; C, which the array writes a whole row of banks at a time, is left alone.
 - **Where:** `design/memory.py` (`interleaved_layout`, `contiguous_placement`), `lower/layout.py` (`Layout.tiled`'s slot, `tile_slot`, `dma_side`), `lower/derive.py` (`dma`), `design/check.py` (`memory.align`, `memory.overlap`); CONTRACTS, "Memory plan and design point".
+
+### D234 — A staggered pitch for a beat that meets itself in a bank
+
+- **Decided:** a layout pass, `staggered` (`--set memory.passes.layout=staggered`, never a recipe, as D86's `padded_rows`), takes each container's beats from every streamed port on it (copies and lanes, D217; lanes alone without copies) and gives its rows the pitch, in whole words from the row's up to a row of banks more, that brings its worst beat to the fewest words on one bank, the smallest such; a container whose beats already meet in no bank, or no better, stays contiguous. The pitch is L1's, the same in L2, so the DMA copies one block.
+- **Why:** an inner array's int32 C block is 8 rows of 4 words; at rows of 256 bytes, the 32 banks' span, contiguous puts the 8 rows on 4 banks and `padded_rows`' odd pitch (one bank a row) leaves 4 words a bank, which held the transformer layer's array tasks 15–22 % over the estimate on SNAX-GVSoC. A pitch one block row longer puts the block on the 32 banks once. `tiled` (D218) would too, but only where every node takes the same block, and the requant, rqadd and qmul read those outputs along a row.
+- **Where:** `design/memory.py` (`staggered_layout`, `_beat_offsets`); CONTRACTS, "Memory plan and design point".
+
 ### D87 — The design point is LOWER's only input
 
 - **Decided:** `design_point.json` holds the bound graph, the platform, the resolved streamers and the memory plan; it is checked again on load and is SNAX-LOWER's and the generator's only input.
