@@ -966,9 +966,9 @@ def _memory_halo(design: Design) -> Iterable[Problem]:
         lay = design.memory.layouts.get(c, {}).get("l1")
         if lay is None:
             continue
-        ctx = design.context()
-        flat = type(lay).contiguous(lay.base, ctx.block(c, lay).shape, ctx.elem_bytes(c))
-        if lay.strides != flat.strides:
+        ctx = design.context()  # against the padded shape, not the block (a pitched row's)
+        flat = type(lay).contiguous(lay.base, ctx.padded(c), ctx.elem_bytes(c))
+        if lay.tile or lay.strides != flat.strides:
             yield Problem("memory.halo", where,
                           f"{c}'s L1 strides {list(lay.strides)} are not contiguous "
                           f"{list(flat.strides)}; a halo's stream runs on across rows, so its "

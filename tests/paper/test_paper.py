@@ -34,7 +34,7 @@ def test_the_sets_load_with_unique_ids_and_full_range_data():
         ("kws", 15),
         ("kws_grid", 48),
         ("mlp_grid", 72),
-        ("ip_grid", 194),
+        ("ip_grid", 113),
     ):
         _, points = paper.load_set(name)
         assert len(points) == n

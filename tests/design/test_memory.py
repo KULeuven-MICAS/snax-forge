@@ -199,3 +199,21 @@ def test_memory_pack_finds_a_gap_inside_a_word_a_port_slices():
         del MEMORY_PASSES["layout"]["last_dim"]
     assert [p.code for p in problems] == ["memory.pack"]
     assert "pops are not contiguous" in problems[0].message
+
+
+@pytest.mark.parametrize(("spec", "want"), [(MemorySpec(), []), (PADDED, ["memory.halo"])])
+def test_a_halo_container_is_refused_with_pitched_rows(spec, want):
+    """blur_rows_v1's x, read by its halo: contiguous it passes; under padded_rows its rows are
+    pitched and its one stream would run into the pitch's gap, so memory.halo refuses it."""
+    from snax_forge.design import Design, Platform, run_checks
+    from snax_forge.sandbox import Recipe, apply_recipe
+    from tests.helpers import imported, recipe_path
+
+    from .helpers import SNAX_FORGE
+
+    g = apply_recipe(Recipe.load(recipe_path("blur_rows_v1")), imported("blur_rows"),
+                     check=False)[-1].graph  # fmt: skip
+    problems = run_checks(Design(Platform.load(SNAX_FORGE), g, memory_spec=spec))
+    assert [p.code for p in problems] == want
+    if want:
+        assert problems[0].fix == "--set memory.passes.layout=contiguous"
