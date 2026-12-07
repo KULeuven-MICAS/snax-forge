@@ -77,8 +77,8 @@ def test_every_inverse_gives_back_the_graph_exactly():
 
 @pytest.mark.parametrize("name", RECIPES)
 def test_every_recipe_applies_names_its_loops_and_checks(name):
-    """Each step is checked against the reference executor (recipe_graphs applies them), and
-    every map's variable is its rule's."""
+    """Each step is checked against the reference executor (recipe_graphs applies them; a
+    whole model's last graph alone), and every map's variable is its rule's."""
     for g in recipe_graphs(name)[1]:
         again = Graph.from_dict(g.to_dict())
         loops.rename(again)  # a no-op on a graph named by the rule

@@ -95,7 +95,10 @@ DEFAULTS = {"factor": 4, "kind": "temporal", "depth": 1, "group": "g", "accelera
 
 @cache
 def recipe_graphs(name: str) -> tuple[Recipe, tuple[Graph, ...]]:
-    """The recipe and its graphs: the input (symbols bound), then one per step."""
+    """The recipe and its graphs: the input (symbols bound), then one per step, each checked
+    against the reference but a whole model's (``LARGE``), whose last graph alone is: their
+    transforms are checked step by step in the smaller recipes, and every step's check of a
+    whole model took minutes a test."""
     from snax_forge.dfg.import_sdfg import import_kernel
 
     r = Recipe.load(recipe_path(name))
@@ -104,7 +107,8 @@ def recipe_graphs(name: str) -> tuple[Recipe, tuple[Graph, ...]]:
         if name in START
         else import_kernel(r.kernel, r.dtypes, r.types)
     )
-    return r, tuple(res.graph for res in apply_recipe(r, start))
+    check = "last" if name in LARGE else True
+    return r, tuple(res.graph for res in apply_recipe(r, start, check=check))
 
 
 def selections(g: Graph) -> list[str]:
