@@ -1,0 +1,1763 @@
+{
+ "name": "encoder_int_v2",
+ "id": "encoder_int_inner_rqlink_prefix_i8i16",
+ "description": "The same layer with the requant linked behind the array (E2E3's T2): Q, K, V, the scores and W1 on the 8 \u00d7 8 \u00d7 8 inner array with a requant copied alike behind its sum, 64 copies of one lane, d, lo and hi by CSR; E V, Wo and W2 on that group's first two units with the requant at identity writing int32 (D232, D231). The row max and the exp are tasks; the row sum reads E back from L1 with `recip` linked behind it at one pipelined lane, c never in L1 (one divide a row: one lane keeps up). qmul at W_q = min(W, 16) lanes and the residual adds are tasks through L1.",
+ "kernel": "encoder_int",
+ "params": {
+  "L": 8,
+  "D": 32,
+  "F": 64,
+  "M_u": 8,
+  "N_u": 8,
+  "K_u": 8,
+  "W": 8,
+  "W_q": 8,
+  "W_rc": 1
+ },
+ "symbols": {
+  "L": "L",
+  "D": "D",
+  "F": "F"
+ },
+ "steps": [
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_34",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_34_1",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_34_2",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_34_s",
+    "with": "kernel_encoder_int_encoder_int_34_1"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_34_1_s",
+    "with": "kernel_encoder_int_encoder_int_34_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_34_s",
+    "with": "kernel_encoder_int_encoder_int_34_2"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "kernel_encoder_int_encoder_int_35",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "mul"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_1",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_2",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_s",
+    "with": "sum_map_1"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_1_s",
+    "with": "sum_map_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_s",
+    "with": "sum_map_2"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "sum"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "zq_prod",
+    "depth": 0,
+    "group": "array"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_61_1",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_61_2",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_61_2_inner",
+    "factor": 1
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_61_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_61_1_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_61_2",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_61_2_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_61_2_inner_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_61_1_inner",
+    "with": "kernel_encoder_int_encoder_int_61_2"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_61",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_61",
+    "with": "kernel_encoder_int_encoder_int_61_1"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "kernel_encoder_int_encoder_int_62",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "requant",
+    "csr": [
+     "d",
+     "lo",
+     "hi"
+    ]
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "zq",
+    "depth": 0,
+    "group": "array"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_42",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_42_1",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_42_2",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_42_s",
+    "with": "kernel_encoder_int_encoder_int_42_1"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_42_1_s",
+    "with": "kernel_encoder_int_encoder_int_42_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_42_s",
+    "with": "kernel_encoder_int_encoder_int_42_2"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "kernel_encoder_int_encoder_int_43",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "mul_k"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_3",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_4",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_5",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_3_s",
+    "with": "sum_map_4"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_4_s",
+    "with": "sum_map_5"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_3_s",
+    "with": "sum_map_5"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum_1",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "sum_k"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "zk_prod",
+    "depth": 0,
+    "group": "array_k"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_66_1",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_66_2",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_66_2_inner",
+    "factor": 1
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_66_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_66_1_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_66_2",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_66_2_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_66_2_inner_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_66_1_inner",
+    "with": "kernel_encoder_int_encoder_int_66_2"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_66",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_66",
+    "with": "kernel_encoder_int_encoder_int_66_1"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "kernel_encoder_int_encoder_int_67",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "requant_k",
+    "csr": [
+     "d",
+     "lo",
+     "hi"
+    ]
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "zk",
+    "depth": 0,
+    "group": "array_k"
+   }
+  },
+  {
+   "transform": "share",
+   "params": {
+    "group": "array_k",
+    "with": "array"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_77",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_77_1",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_77_2",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_77_3",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_77_1_s",
+    "with": "kernel_encoder_int_encoder_int_77_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_77_2_s",
+    "with": "kernel_encoder_int_encoder_int_77_3"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_77_1_s",
+    "with": "kernel_encoder_int_encoder_int_77_3"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "kernel_encoder_int_encoder_int_78",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "mul_s"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_6",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_7",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_8",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_9",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_7_s",
+    "with": "sum_map_8"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_8_s",
+    "with": "sum_map_9"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_7_s",
+    "with": "sum_map_9"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum_2",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "sum_s"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "s_prod",
+    "depth": 0,
+    "group": "array_s"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map",
+    "second": "numpy_maximum_map"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map",
+    "second": "numpy_minimum_map"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map",
+    "second": "convert_to_int8_map"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_1",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_2",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_2_inner",
+    "factor": 1
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_1_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_2",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_2_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_2_inner_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "floordiv_map_1_inner",
+    "with": "floordiv_map_2"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "floordiv_map_2_inner_inner",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "requant_s",
+    "csr": [
+     "d",
+     "lo",
+     "hi"
+    ]
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "s",
+    "depth": 0,
+    "group": "array_s"
+   }
+  },
+  {
+   "transform": "share",
+   "params": {
+    "group": "array_s",
+    "with": "array"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "max_map",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "max_map_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "max_map_2",
+    "factor": "W"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "max",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "rowmax"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_87",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_87_2",
+    "factor": "W"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_87_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_87_1",
+    "with": "kernel_encoder_int_encoder_int_87_2"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "kernel_encoder_int_encoder_int_88",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "iexp"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_10",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_11",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_12",
+    "factor": "W"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum_3",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "rowsum"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_3",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "floordiv_map_4",
+    "factor": "W_rc"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "floordiv_1",
+    "brm": "simd",
+    "implementation": "chisel_pipelined",
+    "instance": "recip"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "c",
+    "depth": 1,
+    "group": "softmax"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_51",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_51_1",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_51_2",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_51_s",
+    "with": "kernel_encoder_int_encoder_int_51_1"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_51_1_s",
+    "with": "kernel_encoder_int_encoder_int_51_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_51_s",
+    "with": "kernel_encoder_int_encoder_int_51_2"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "kernel_encoder_int_encoder_int_52",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "mul_v"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_13",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_14",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_15",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_13_s",
+    "with": "sum_map_14"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_14_s",
+    "with": "sum_map_15"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_13_s",
+    "with": "sum_map_15"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum_4",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "sum_v"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "zv_prod",
+    "depth": 0,
+    "group": "array_v"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_71_1",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_71_2",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_71_2_inner",
+    "factor": 1
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_71_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_71_1_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_71_2",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_71_2_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_71_2_inner_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_71_1_inner",
+    "with": "kernel_encoder_int_encoder_int_71_2"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_71",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "kernel_encoder_int_encoder_int_72",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "requant_v",
+    "csr": [
+     "d",
+     "lo",
+     "hi"
+    ]
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "zv",
+    "depth": 0,
+    "group": "array_v"
+   }
+  },
+  {
+   "transform": "share",
+   "params": {
+    "group": "array_v",
+    "with": "array"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_106",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_106_1",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_106_2",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_106_3",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_106_1_s",
+    "with": "kernel_encoder_int_encoder_int_106_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_106_2_s",
+    "with": "kernel_encoder_int_encoder_int_106_3"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_106_1_s",
+    "with": "kernel_encoder_int_encoder_int_106_3"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "kernel_encoder_int_encoder_int_107",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "mul_u"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "sum_map_16",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_17",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_18",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_19",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_17_s",
+    "with": "sum_map_18"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_18_s",
+    "with": "sum_map_19"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_17_s",
+    "with": "sum_map_19"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum_5",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "sum_u"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "u_prod",
+    "depth": 0,
+    "group": "array_u"
+   }
+  },
+  {
+   "transform": "share",
+   "params": {
+    "group": "array_u",
+    "with": "array"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_114",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_114_2",
+    "factor": "W_q"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_114_1",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_114_1",
+    "with": "kernel_encoder_int_encoder_int_114_2"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "kernel_encoder_int_encoder_int_115",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "qmul"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_121",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_121_1",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_121_2",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_121_s",
+    "with": "kernel_encoder_int_encoder_int_121_1"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_121_1_s",
+    "with": "kernel_encoder_int_encoder_int_121_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_121_s",
+    "with": "kernel_encoder_int_encoder_int_121_2"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "kernel_encoder_int_encoder_int_122",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "mul_wo"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_20",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_21",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_22",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_20_s",
+    "with": "sum_map_21"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_21_s",
+    "with": "sum_map_22"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_20_s",
+    "with": "sum_map_22"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum_6",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "sum_wo"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "za_prod",
+    "depth": 0,
+    "group": "array_wo"
+   }
+  },
+  {
+   "transform": "share",
+   "params": {
+    "group": "array_wo",
+    "with": "array"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_5",
+    "second": "add_map"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_5",
+    "second": "numpy_maximum_map_3"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_5",
+    "second": "numpy_minimum_map_3"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_5",
+    "second": "convert_to_int8_map_3"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_5",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "floordiv_map_6",
+    "factor": "W"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "floordiv_map_6_s",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "rqadd",
+    "csr": [
+     "d"
+    ]
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_130",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_130_1",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_130_2",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_130_s",
+    "with": "kernel_encoder_int_encoder_int_130_1"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_130_1_s",
+    "with": "kernel_encoder_int_encoder_int_130_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_130_s",
+    "with": "kernel_encoder_int_encoder_int_130_2"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "kernel_encoder_int_encoder_int_131",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "mul_w1"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_23",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_24",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_25",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_23_s",
+    "with": "sum_map_24"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_24_s",
+    "with": "sum_map_25"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_23_s",
+    "with": "sum_map_25"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum_7",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "sum_w1"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "zg_prod",
+    "depth": 0,
+    "group": "array_w1"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_7",
+    "second": "numpy_maximum_map_5"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_7",
+    "second": "numpy_minimum_map_5"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_7",
+    "second": "convert_to_int8_map_5"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_7",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_8",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split",
+   "params": {
+    "map": "floordiv_map_8_inner",
+    "factor": 1
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_7",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_7_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_8",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_8_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_8_inner_inner",
+    "kind": "spatial"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "floordiv_map_7_inner",
+    "with": "floordiv_map_8"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "floordiv_map_8_inner_inner",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "requant_w1",
+    "csr": [
+     "d",
+     "lo",
+     "hi"
+    ]
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "zg",
+    "depth": 0,
+    "group": "array_w1"
+   }
+  },
+  {
+   "transform": "share",
+   "params": {
+    "group": "array_w1",
+    "with": "array"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_139",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_139_1",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_139_2",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_139_s",
+    "with": "kernel_encoder_int_encoder_int_139_1"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_139_1_s",
+    "with": "kernel_encoder_int_encoder_int_139_2"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "kernel_encoder_int_encoder_int_139_s",
+    "with": "kernel_encoder_int_encoder_int_139_2"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "kernel_encoder_int_encoder_int_140",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "mul_w2"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_26",
+    "factor": "M_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_27",
+    "factor": "N_u"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "sum_map_28",
+    "factor": "K_u"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_26_s",
+    "with": "sum_map_27"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_27_s",
+    "with": "sum_map_28"
+   }
+  },
+  {
+   "transform": "interchange_map",
+   "params": {
+    "map": "sum_map_26_s",
+    "with": "sum_map_28"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "sum_8",
+    "brm": "accumulate",
+    "implementation": "chisel_adder_tree",
+    "instance": "sum_w2"
+   }
+  },
+  {
+   "transform": "link",
+   "params": {
+    "container": "zy_prod",
+    "depth": 0,
+    "group": "array_w2"
+   }
+  },
+  {
+   "transform": "share",
+   "params": {
+    "group": "array_w2",
+    "with": "array"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_9",
+    "second": "add_map_2"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_9",
+    "second": "numpy_maximum_map_7"
+   }
+  },
+  {
+   "transform": "fuse_map",
+   "params": {
+    "first": "floordiv_map_9",
+    "second": "numpy_minimum_map_7"
+   }
+  },
+  {
+   "transform": "tag_map",
+   "params": {
+    "map": "floordiv_map_9",
+    "kind": "temporal"
+   }
+  },
+  {
+   "transform": "split_map",
+   "params": {
+    "map": "floordiv_map_10",
+    "factor": "W"
+   }
+  },
+  {
+   "transform": "bind",
+   "params": {
+    "node": "floordiv_map_10_s",
+    "brm": "simd",
+    "implementation": "chisel_tiled_spatial",
+    "instance": "rqadd_y",
+    "csr": [
+     "d"
+    ]
+   }
+  },
+  {
+   "transform": "share",
+   "params": {
+    "group": "rqadd_y",
+    "with": "rqadd"
+   }
+  }
+ ]
+}

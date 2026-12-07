@@ -84,6 +84,17 @@ FORGE_FIXTURES: dict[str, tuple[str, tuple[str, ...]]] = {
     "ds_cnn_v1_2_held": ("ds_cnn_v1_2", ("C_d=2", "B_w=2")),
     # the held bias on the shared movers, a run of words: 2 parts, one load
     "ds_cnn_v1_3": ("ds_cnn_v1_3", ()),
+    # a held broadcast without a bank: the row max held for a row's 2 beats (HOLD_BEATS), the exp
+    # into the row sum over a wire
+    "softmax_exp_int_v1": ("softmax_exp_int_v1", ("N=4", "M=16")),
+    # a port's type per task both ways (the array's A at int8 and int16, the requant's writer at
+    # int8 and int32) and a group on the chain's first two units, the requant at identity
+    "mm_tail_int_v2": ("mm_tail_int_v2", ("M=8", "K=8", "N=8", "L=8")),
+    # the transformer layer at its check size: every product on the array, every tail through L1,
+    # the containers placed by reuse (20 tasks); and the requant linked, a group on the array's
+    # prefix, the row sum with recip linked (14 tasks)
+    "encoder_int_v1_reuse": ("encoder_int_v1", ("memory.passes.placement=reuse",)),
+    "encoder_int_v2": ("encoder_int_v2", ()),
 }
 
 

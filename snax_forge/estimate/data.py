@@ -22,6 +22,8 @@ import numpy as np
 
 from snax_forge import expr
 from snax_forge.design.streamers import (
+    TAIL_OF,
+    accelerated,
     copy_loops,
     firing_loops,
     halo_of,
@@ -37,6 +39,7 @@ from snax_forge.design.streamers import (
     seed_fold,
     slices_per_word,
     stream_lanes,
+    tail_nodes,
     unplaced,
 )
 from snax_forge.dfg import Graph, Node
@@ -109,12 +112,15 @@ def _num_ch(graph: Graph, c: str, lanes: int) -> int:
 
 def outer_ports(graph: Graph) -> list[tuple[Node, str, PortData]]:
     """Every bound node's ports with a streamer (on no link, not a fork's but its first),
-    each with what it moves in one task."""
+    each with what it moves in one task; a tail node's, after the node it carries, move its
+    output through the tail's writer."""
     linked = no_streamer(graph)
     out = []
-    for n, _ in graph.walk():
-        if n.kind != "accelerated":
-            continue
+    order = accelerated(graph)
+    for t in tail_nodes(graph):
+        at = next(i for i, n in enumerate(order) if n.id == t.attrs[TAIL_OF]["node"])
+        order.insert(at + 1, t)
+    for n in order:
         inst, loops = instance_of(n), firing_loops(graph, n)
         for p in inst.ports:
             if f"{n.attrs['instance']}.{p.name}" in linked:

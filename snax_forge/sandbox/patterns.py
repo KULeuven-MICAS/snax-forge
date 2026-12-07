@@ -6,11 +6,12 @@ pattern and which connector feeds which port, ``matcher(tasklet, attrs, brm, dty
 -> {connector: port}``, or it raises ``SandboxError`` saying why not. ``scalars`` are the
 scalar operands, which map to no port.
 
-- ``simd``: one statement over the input connectors, each array input read once; the array
-  inputs map onto the input ports in the order they first appear. What it computes is
+- ``simd``: one statement over the input connectors; the array inputs map onto the input
+  ports in the order they first appear (an input may be read more than once: iexp's p * p). What it computes is
   ``bind``'s code match (CONTRACTS, "Block runtime model").
-- ``reduce``: a copy (``out = in1``) whose output folds with ``attrs.op``, as the importer
-  makes DaCe's ``Reduce``; the one place the SNAX-DFG's ``reduce`` and a BRM meet.
+- ``reduce``: a copy (``out = in1``) whose output folds with ``attrs.op`` (one op or a list,
+  ``reduce_ops``), as the importer makes DaCe's ``Reduce``; the one place the SNAX-DFG's
+  ``reduce`` and a BRM meet.
 - ``lane_fold`` (``mac``): a fused nest of two (``fused_view``), a ``simd`` front op then a ``reduce``
   copy with ``attrs.fold``, one partial per lane. Without ``attrs.op`` (``lane_accumulate``):
   a spatial map of one folding copy, each lane folding its own element over the temporal maps.
@@ -128,9 +129,6 @@ def _simd(
         if n not in node.inputs:
             raise SandboxError(f"{what}: {code!r} reads {n!r}, not an input connector (simd "
                                "reads its inputs and int literals)")  # fmt: skip
-        if n not in scalars and expr.occurrences(rhs, n) > 1:
-            raise SandboxError(f"{what}: {code!r} reads {n} more than once; simd reads distinct "
-                               "inputs, each once")  # fmt: skip
     if unread := [c for c in node.inputs if c not in read]:
         raise SandboxError(f"{what}: {code!r} does not read the input {unread[0]}")
     arrays = [n for n in read if n not in scalars]
@@ -166,11 +164,14 @@ def _reduce(
     red = node.outputs[cout].reduce
     if red is None:
         raise SandboxError(f"{what}: its output {cout!r} does not fold (no reduce on the memlet)")
-    op = attrs.get("op")
-    if op not in REDUCE_OPS:
-        raise SandboxError(f"{what}: the pattern's op {op!r} is not a registered reduce op")
-    if red.op != op:
-        raise SandboxError(f"{what}: the tasklet folds with {red.op!r}, the pattern with {op!r}")
+    ops = reduce_ops(attrs)
+    if not ops or any(o not in REDUCE_OPS for o in ops):
+        raise SandboxError(f"{what}: the pattern's op {attrs.get('op')!r} is not a registered "
+                           "reduce op, nor a list of them")  # fmt: skip
+    if red.op not in ops:
+        raise SandboxError(f"{what}: the tasklet folds with {red.op!r}, the pattern with "
+                           f"{' or '.join(map(repr, ops))}")  # fmt: skip
+    op = red.op
     identity = REDUCE_OPS[op].identity(np.dtype(dtypes[cout]))
     if red.seed is None and red.identity != identity:
         raise SandboxError(
@@ -180,6 +181,13 @@ def _reduce(
 
 
 register_pattern("reduce", _reduce)
+
+
+def reduce_ops(attrs: Mapping[str, Any]) -> list[Any]:
+    """A reduce pattern's ops: its ``op``, one name or a list of them (accumulate's add or max,
+    the BRM's ``op`` param then set from the fold the tasklet does: ``bind``)."""
+    op = attrs.get("op")
+    return list(op) if isinstance(op, list) else [op]
 
 
 def fused_view(smap: Node) -> tuple[Node, Node, Node] | None:

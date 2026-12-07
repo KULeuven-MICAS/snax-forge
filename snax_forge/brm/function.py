@@ -126,9 +126,15 @@ AXPBY = "axpby"  # simd's k1 * a + k2 * b
 AXPBYPCZ = "axpbypcz"  # simd's (k1 * a + k2 * b + k3 * c) // d
 REQUANT = "requant"  # simd's min(max(a // d, lo), hi)
 THRESHOLD = "threshold"  # simd's hi * min(max(a - k + 1, 0), 1)
+IEXP = "iexp"  # simd's I-BERT exp: p = a - b + k1 * ((b - a) // k1) + k2, (p * p + k3) >> z
+RECIP = "recip"  # simd's k // a
+QMUL = "qmul"  # simd's min(max(a * b // d, lo), hi)
+RQADD = "rqadd"  # simd's min(max(a // d + b, lo), hi)
 # simd's ops by name that are no registered op: (inputs, the slots they take)
 NAMED = {AXPBY: (2, {"k1", "k2"}), AXPBYPCZ: (3, {"k1", "k2", "k3", "d"}),
-         REQUANT: (1, {"d", "lo", "hi"}), THRESHOLD: (1, {"k", "hi"})}  # fmt: skip
+         REQUANT: (1, {"d", "lo", "hi"}), THRESHOLD: (1, {"k", "hi"}),
+         IEXP: (2, {"k1", "k2", "k3"}), RECIP: (1, {"k"}), QMUL: (2, {"d", "lo", "hi"}),
+         RQADD: (2, {"d", "lo", "hi"})}  # fmt: skip
 
 
 def simd(
@@ -153,8 +159,12 @@ def simd(
     ``k2`` unset, at the inputs' result type; ``"axpbypcz"`` (three) ``(k1 * a + k2 * b + k3 *
     c) // d``, an unset k one; ``"requant"`` (one) ``min(max(a // d, lo), hi)``;
     ``"threshold"`` (one) ``hi * min(max(a - k + 1, 0), 1)``, hi where a >= k (no wrap at
-    a's type). d is a power of two: the hardware shifts. A slot read from a scalar is unset
-    here (module doc): the firing needs it."""
+    a's type); ``"iexp"`` (two) I-BERT's exp of a - b <= 0 (b a row's max): with t = b - a and
+    z = t // k1, ``(p * p + k3) >> z`` for p = -t + k1 * z + k2, 0 where z reaches the type's
+    width, unshifted where z < 0 (a > b, outside its domain); ``"recip"`` (one) ``k // a``, 0
+    where a is 0 (NumPy's); ``"qmul"`` (two) ``min(max(a * b // d, lo), hi)``; ``"rqadd"``
+    (two) ``min(max(a // d + b, lo), hi)``. d is a power of two: the hardware shifts. A slot
+    read from a scalar is unset here (module doc): the firing needs it."""
 
     def at(x: Any) -> Any:
         return np.asarray(x) if op_type is None else np.asarray(x).astype(op_type)
@@ -198,6 +208,26 @@ def simd(
             return {
                 "out": np.minimum(np.maximum(q, slot("lo", lo, a.dtype)), slot("hi", hi, a.dtype))
             }
+        if named == IEXP:
+            a, b = at(ins["a"]), at(ins["b"])
+            t = np.result_type(a.dtype, b.dtype)
+            gap = b.astype(t) - a.astype(t)
+            z = gap // slot("k1", k1, t)
+            p = -gap + slot("k1", k1, t) * z + slot("k2", k2, t)
+            v = p * p + slot("k3", k3, t)
+            width = np.dtype(t).itemsize * 8
+            shift = np.clip(z, 0, width - 1)  # a > b (z < 0) is outside its domain: no shift
+            return {"out": np.where(z >= width, 0, v >> shift).astype(t)}
+        if named == RECIP:
+            a = at(ins["a"])
+            with np.errstate(divide="ignore"):
+                return {"out": slot("k", k, a.dtype) // a}
+        if named in (QMUL, RQADD):
+            a, b = at(ins["a"]), at(ins["b"])
+            t = np.result_type(a.dtype, b.dtype)
+            a, b, dv = a.astype(t), b.astype(t), slot("d", d, t)
+            q = a * b // dv if named == QMUL else a // dv + b
+            return {"out": np.minimum(np.maximum(q, slot("lo", lo, t)), slot("hi", hi, t))}
         if named == THRESHOLD:
             a = at(ins["a"])
             one = np.asarray(1).astype(a.dtype)

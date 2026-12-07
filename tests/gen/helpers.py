@@ -121,11 +121,14 @@ def designed(tmp: Path, recipe: str, name: str, sets: Sequence[str] = ()) -> str
     from snax_forge.design import __main__ as design_cli
     from snax_forge.sandbox import Recipe
     from snax_forge.sandbox import __main__ as sandbox_cli
+    from tests.sandbox.helpers import LARGE
 
     root(tmp)
     with pytest.MonkeyPatch.context() as mp:
         mp.chdir(tmp)
         args = [str(recipe_path(recipe)), "--out", f"out/sandbox/{name}"]
+        if recipe in LARGE:  # a whole model: its last graph checked, as recipe_graphs does
+            args += ["--check", "last"]
         dotted = [s for s in sets if "." in s.partition("=")[0]]
         params = [s for s in sets if s not in dotted]
         assert sandbox_cli.main([*args, *(a for s in params for a in ("--set", s))]) == 0

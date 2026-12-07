@@ -27,11 +27,10 @@ from snax_forge.brm.brm import BrmError
 from snax_forge.common import CodedError, fresh
 from snax_forge.design.streamers import (
     LoopError,
-    bank_loops,
     copy_loops,
     firing_loops,
+    hold_loops,
     instance_of,
-    is_held,
 )
 from snax_forge.dfg import Container, Graph, Memlet, Node, Reduction, loops
 from snax_forge.dfg.graph import SEEDED
@@ -615,16 +614,14 @@ def beats(g: Graph, node: Node, port: str) -> list[tuple[tuple[int, ...], ...]]:
 
 
 def _held_rows(g: Graph, node: Node, port: str) -> set[str]:
-    """The bank's row maps a held input skips, none when it is not held or its unit's
-    maps are not all firing loops yet."""
+    """The maps a held input skips (a bank's rows, or a unit's innermost ones without a bank), none
+    when it is not held or its unit's maps are not all firing loops yet."""
     try:
         loops = firing_loops(g, node)
         inst = instance_of(node)
     except (LoopError, BrmError):
         return set()
-    if not is_held(inst, port, node.inputs[port], loops):
-        return set()
-    return {lp.map for lp in bank_loops(inst, loops)}
+    return {lp.map for lp in hold_loops(inst, port, node.inputs[port], loops)}
 
 
 def _group(n: Node) -> str:

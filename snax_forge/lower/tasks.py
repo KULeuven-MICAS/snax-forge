@@ -283,13 +283,18 @@ def components(point: DesignPoint) -> dict[str, str]:
 def _check(s: Configure, point: DesignPoint) -> None:
     v = s.values
     if s.type == "streamer":
-        _exact(v, STREAMER, "streamer values")
+        shell = point.streamers[s.component]
+        # NB (D231): a typed port's streamer takes its task's channels (ENABLED_CHANNEL)
+        check_keys(v, [*STREAMER, "channels"] if shell.masked else STREAMER, "streamer values",
+                   STREAMER)  # fmt: skip
+        if shell.masked and not 1 <= int(v.get("channels", shell.num_ch)) <= shell.num_ch:
+            raise ValueError(f"channels {v.get('channels')!r}; 1 to the streamer's "
+                             f"{shell.num_ch}")  # fmt: skip
         tb, ts = (
             _ints(v["temporal_bounds"], "temporal_bounds"),
             _ints(v["temporal_strides"], "temporal_strides"),
         )
         ss = _ints(v["spatial_strides"], "spatial_strides")
-        shell = point.streamers[s.component]
         if len(tb) != len(ts):
             raise ValueError(f"{len(tb)} temporal bounds but {len(ts)} temporal strides")
         if len(shell.spatial_bounds) != len(ss):
@@ -333,10 +338,10 @@ def _check(s: Configure, point: DesignPoint) -> None:
             if list(v) != units:
                 raise ValueError(f"{s.component}: values for {list(v)}, its units are {units}")
             for u in units:
-                _check_unit(f"{s.component}.{u}", v[u], found[u], point)
+                _check_unit(f"{s.component}.{u}", v[u], found[u], point, u)
             _check_widths(s, point, units)
             return
-        _check_unit(s.component, v, found[s.component], point)
+        _check_unit(s.component, v, found[s.component], point, s.component)
         _check_widths(s, point, [s.component])
 
 
@@ -367,16 +372,27 @@ def _check_size(v: Mapping[str, Any], point: DesignPoint) -> None:
             raise ValueError(f"size {size} is not whole {elem}-byte elements of the {side} side")
 
 
-def _check_unit(where: str, v: Mapping[str, Any], inst: Any, point: DesignPoint) -> None:
+def _check_unit(where: str, v: Mapping[str, Any], inst: Any, point: DesignPoint,
+                unit: str) -> None:  # fmt: skip
     """A unit's accelerator values: its registers (``n``, the named rates), a carried unit's
-    ``carry``, a held seed's ``seed_jobs`` and each slot it
-    reads from a container (``Instance.read``) as ``{"from": <container>}``, a kernel's scalar
-    argument (shape [1]) that lives in a memory (the core's)."""
+    ``carry``, a held seed's ``seed_jobs``, a holding unit's ``hold`` (its H), a typed port's
+    ``types`` (the index of its task's dtype among the port's) and each slot it reads from a
+    container (``Instance.read``) as ``{"from": <container>}``, a kernel's scalar argument (shape
+    [1]) that lives in a memory (the core's), or as ``{"value": <int>}``, the task's literal."""
     from snax_forge.dfg.graph import SCALAR
 
     names = [*inst.brm.registers, *inst.read]
-    if set(v) - {"carry", "seed_jobs"} != set(names):  # a carried unit's, a held seed's jobs
+    if set(v) - {"carry", "seed_jobs", "hold", "types"} != set(names):  # a carried unit's jobs,
+        # a held seed's jobs, a held input's H, a typed port's type
         raise ValueError(f"{where}: parameters {sorted(v)}, registers {names}")
+    for p, t in v.get("types", {}).items():
+        s = point.streamers.get(streamer_name(unit, p))
+        if type(t) is not int or s is None or not 0 <= t < len(s.dtypes):
+            raise ValueError(f"{where}: types {p}: {t!r}; the index of its task's type in its "
+                             "port's dtypes")  # fmt: skip
+    if "hold" in v and (type(v["hold"]) is not int or v["hold"] < 2):
+        raise ValueError(f"{where}: hold {v['hold']!r}; the firings a held input keeps its "
+                         "beat, at least 2")  # fmt: skip
     if "carry" in v and (type(v["carry"]) is not int or v["carry"] < 1):
         raise ValueError(f"{where}: carry {v['carry']!r}; a carried unit's jobs before its first "
                          "revisit, at least 1")  # fmt: skip
@@ -385,9 +401,12 @@ def _check_unit(where: str, v: Mapping[str, Any], inst: Any, point: DesignPoint)
                          "starts, at least 1")  # fmt: skip
     for k in inst.read:
         src = v[k]
+        if isinstance(src, Mapping) and set(src) == {"value"} and type(src["value"]) is int:
+            continue  # this task's literal
         if not isinstance(src, Mapping) or set(src) != {"from"}:
             raise ValueError(f"{where}: {k} is {src!r}; a slot read from a container is "
-                             "{'from': <container>}")  # fmt: skip
+                             "{'from': <container>}, one written from a literal "
+                             "{'value': <int>}")  # fmt: skip
         c = point.graph.containers.get(src["from"])
         if c is None or SCALAR not in c.attrs:  # shape [1], read as element 0
             raise ValueError(f"{where}: {k} from {src['from']!r}, which is no kernel's scalar "

@@ -27,7 +27,7 @@ from typing import Any
 
 import hjson
 
-from snax_forge.brm import Instance, port_dtypes
+from snax_forge.brm import Instance
 from snax_forge.common import (
     JsonFile,
     Missing,
@@ -42,7 +42,13 @@ from snax_forge.design import DesignError
 from snax_forge.design.hjson_platform import accelerators, platform_from_dict
 from snax_forge.design.platform import Platform
 from snax_forge.design.point import DesignPoint
-from snax_forge.design.streamers import instance_nodes, shared_movers, streamer_name, word_bounds
+from snax_forge.design.streamers import (
+    instance_nodes,
+    shared_movers,
+    streamer_name,
+    unit_dtypes,
+    word_bounds,
+)
 from snax_forge.dfg.reference import Goldens
 from snax_forge.estimate.cycles import EstimateError
 from snax_forge.lower import CError
@@ -135,8 +141,8 @@ class Manifest(JsonFile):
 
 
 def node_dtypes(point: DesignPoint, name: str) -> dict[str, str]:
-    """Instance ``name``'s port dtypes: its first node's containers' (``brm.port_dtypes``)."""
-    return port_dtypes(point.graph, instance_nodes(point.graph)[name])
+    """Instance ``name``'s port dtypes: the widest any node puts on each (``unit_dtypes``)."""
+    return unit_dtypes(point.graph, instance_nodes(point.graph)[name])
 
 
 def streamer_template(point: DesignPoint, found: Mapping[str, Instance],
@@ -146,6 +152,10 @@ def streamer_template(point: DesignPoint, found: Mapping[str, Instance],
     groups: dict[str, list[dict[str, Any]]] = {"data_reader_params": [], "data_writer_params": []}
     for name, inst in found.items():
         _movers(point, name, inst, groups)
+    for role in groups.values():  # ENABLED_CHANNEL only where a mover of the role has one
+        if not any(m["configurable_channel"] for m in role):
+            for m in role:
+                del m["configurable_channel"]
     shared = shared_movers(point.graph, point.streamers).get(acc) if acc is not None else None
     if shared:
         groups = {"data_reader_params": [], "data_writer_params": []}
@@ -183,6 +193,7 @@ def _movers(point: DesignPoint, name: str, inst: Instance,
             "temporal_dim": s.temporal_dims,
             "num_channel": s.num_ch,
             "fifo_depth": s.options.fifo_depth,
+            "configurable_channel": s.masked,  # NB (D231): a typed port's narrower task's channels
         }
         groups["data_writer_params" if s.write else "data_reader_params"].append(mover)
 

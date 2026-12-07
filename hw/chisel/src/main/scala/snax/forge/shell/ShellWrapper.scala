@@ -86,10 +86,11 @@ class ShellPorts(val readers: Seq[Int], val writers: Seq[Int], val groups: Seq[S
   * each unit's handshake, and its ready is the AND of their readies, so a beat is taken only when every unit fires.
   * Each chain's sink has its own outer output, and each its packer when packed.
   *
-  * A held input (`hold`), a banked unit's broadcast input read once a row: its lane is kept in `<unit>_<port>_hold`, a
-  * register of the element's width loaded when the control takes its beat (a row's first firing), and the datapath sees
-  * the live lane on that firing and the held one on the row's others. A held link's is the same, its lane its buffer's
-  * one-lane beat (`<tag>_datapath`'s `held`), taken on the control unit's `take`.
+  * A held input (`hold`), a banked unit's broadcast input read once a row, or a unit's without a bank read once every
+  * HOLD_BEATS firings: its lane is kept in `<unit>_<port>_hold`, a register of the element's width loaded when the
+  * control takes its beat (a row's first firing, or a firing at the unit's `hold_count` 0), and the datapath sees the
+  * live lane on that firing and the held one on the others. A held link's is the same, its lane its buffer's one-lane
+  * beat (`<tag>_datapath`'s `held`), taken on the control unit's `take`.
   *
   * A fork link (`fork_links`) gives a forked input's beat to its port through a `LinkBuffer` in `<tag>_datapath`, its
   * pins from the group's control unit; the port is not among the fork's at the wrapper, so the fork's ready is its
@@ -104,6 +105,14 @@ class ShellPorts(val readers: Seq[Int], val writers: Seq[Int], val groups: Seq[S
   * the beat's elements, at least one 64-bit word; a sliced or packed one a channel a slice of 64 / (width · d)
   * elements, one `FifoSlicer` or `FifoPacker` per channel (`<unit>_<port>_slicer_<ch>`, `_packer_<ch>`), all popping or
   * pushing together; a broadcast is its beat map's (no `_bcast` wires), and a held input keeps the whole beat.
+  *
+  * A port of several dtypes (`dtypes`) has a retyper between its reader or writer and its datapath's port, wires only
+  * named `<unit>_<port>_retype`, under its `<PORT>_TYPE` t from `<tag>_csr`. The unit works on the widest type's beat;
+  * at t = 0 the beat passes as it is. On an input at t > 0, the unit's element at `pos_0(c, l)` is the stream's element
+  * `pos_t(c, l)`, sign- or zero-extended, every other element 0; on an output at t > 0, the writer's element `pos_t(c,
+  * l)` is the low bits of the unit's element at `pos_0(c, l)`, every other bit 0. `pos_i` is the port's beat map at
+  * type i (`beats`), lane l of copy c, or lane l alone on a unit without copies; element e of a type of w bits is the
+  * beat's bits `[e w, (e + 1) w)`.
   *
   * Clock `clk_i`, reset `rst_ni` active low and asynchronous, as snax_cluster's (`RequireAsyncReset` in ReqRspManager).
   */
@@ -237,6 +246,10 @@ class ShellWrapper(spec: AcceleratorSpec) extends RawModule {
       }
     }
 
+    /** A typed port's type t, its `<PORT>_TYPE` from the csr. */
+    def typeOf(u: AcceleratorSpec.UnitSpec, brm: String): UInt =
+      csr.io.types.get(AccCsr.types(spec).indexOf(u.typeCsr(brm).get))
+
     for ((g, i) <- spec.groups.zipWithIndex) {
       val c = ctrl.io.groups(i)
       c.start <> csr.io.starts(i)
@@ -335,7 +348,7 @@ class ShellWrapper(spec: AcceleratorSpec) extends RawModule {
             shared(j) = (bits, v, r, readies :+ c.in(at).ready)
           } else if (p.dIn == 1) {
             val (data, valid, ready) = inPort(j)
-            feedIn(data)
+            feedIn(if (p.typed) ShellWrapper.retype(u, brm, data, typeOf(u, brm), true) else data) // into the unit
             c.in(at).valid := valid
             ready          := c.in(at).ready
           } else if (u.copies.nonEmpty) {
@@ -368,8 +381,8 @@ class ShellWrapper(spec: AcceleratorSpec) extends RawModule {
           val p                    = u.port(brm)
           val o                    = c.output(desc.outputs.indexOf(k))
           if (p.dOut == 1) {
-            data    := d(brm).asUInt
-            valid   := o.valid
+            data  := (if (p.typed) ShellWrapper.retype(u, brm, d(brm).asUInt, typeOf(u, brm), false) else d(brm).asUInt)
+            valid := o.valid
             o.ready := ready
           } else if (u.copies.nonEmpty) { // NB (D217): a packer per channel, all pushing and sending together
             val n       = channels(u, p)
@@ -404,6 +417,7 @@ class ShellWrapper(spec: AcceleratorSpec) extends RawModule {
         for ((name, pin) <- d.elements if !u.ports.exists(_._1 == name))
           pin := (name match {
             case "fire" | "en"                    => e.fire
+            case "adv"                            => e.adv // a pipelined unit's stages move with its valid bits
             case "first"                          => e.first
             case "read"                           => e.read
             case "lane"                           => e.lane
@@ -439,5 +453,37 @@ class ShellWrapper(spec: AcceleratorSpec) extends RawModule {
         e.zero := c.halos.get(x).zero
       }
     }
+  }
+}
+
+object ShellWrapper {
+
+  /** A typed port's beat `x` at the unit's side (`in`: from the stream's) or the stream's (from the unit's) under its
+    * type t: as it is at t = 0, else rebuilt element by element through the two beat maps (the wrapper's doc).
+    */
+  def retype(u: AcceleratorSpec.UnitSpec, brm: String, x: UInt, t: UInt, in: Boolean): UInt = {
+    val p       = u.port(brm)
+    val bits    = x.getWidth
+    val w0      = snax.forge.IntType(p.dtype).width
+    val at0     = p.positionsOf(0, u.copies)
+    // NB (D231): the widest beat's element pos_0(c, l) is the narrow beat's pos_t(c, l), extended by the signedness
+    val rebuilt = p.dtypes.indices.tail.map { i =>
+      val ti                 = snax.forge.IntType(p.dtypes(i))
+      val at                 = p.positionsOf(i, u.copies)
+      val (from, to, fw, tw) = if (in) (at, at0, ti.width, w0) else (at0, at, w0, ti.width)
+      val by                 = to.zip(from).toMap // an element several (c, l) share takes the same value from each
+      val e                  = (0 until bits / tw).map { k =>
+        by.get(k) match {
+          case None    => 0.U(tw.W)
+          case Some(f) =>
+            val v = x(f * fw + fw - 1, f * fw)
+            if (!in) v(tw - 1, 0) else if (ti.signed) v.asSInt.pad(tw).asUInt else v.pad(tw)
+        }
+      }
+      i.U -> chisel3.util.Cat(e.reverse)
+    }
+    val out     = Wire(UInt(bits.W)).suggestName(s"${u.name}_${brm}_retype")
+    out := chisel3.util.MuxLookup(t, x)(rebuilt)
+    dontTouch(out)
   }
 }

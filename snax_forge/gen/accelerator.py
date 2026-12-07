@@ -47,6 +47,7 @@ from snax_forge.design.streamers import (
     seed_load,
     shared_movers,
     streamer_name,
+    type_node,
 )
 from snax_forge.design.streamers import forks as graph_forks
 from snax_forge.design.streamers import group_links as shared_links
@@ -876,14 +877,24 @@ def _unit(point: DesignPoint, name: str, inst: Instance, offsets: Iterator[int])
                                "whose lanes compute on their own (SimdLanes, Mac)")  # fmt: skip
             ports[p] = replace(ports[p], broadcast=True)
         if held:
-            if not ports[p].broadcast:  # read once a row, held for the row
-                raise GenError("gen.hold", f"{what}: port {p} is held for a bank row but is not "
-                               "a broadcast; a held input is one lane for all for now")  # fmt: skip
+            if not ports[p].broadcast:  # read once every H firings, held for them
+                raise GenError("gen.hold", f"{what}: port {p} is held but is not a broadcast; a "
+                               "held input is one lane for all for now")  # fmt: skip
             ports[p] = replace(ports[p], hold=True)
     cl = copy_loops(point.graph, node)
     if cl:  # each port's (copy, lane) -> beat position
         for p, port in ports.items():
             ports[p] = replace(port, beat=beat_map(point.graph, node, p, [port.stream_lanes]))
+    typed = []  # NB (D231): a port of several types: each type's beat map, the widest's first
+    for p, port in ports.items():
+        s = point.streamers.get(streamer_name(name, p))
+        if s is None or not s.masked:
+            continue
+        typed.append(p)
+        beats = tuple(beat_map(point.graph, type_node(point.graph, name, p, dt), p,
+                               [port.stream_lanes]) for dt in s.dtypes) if cl else ()  # fmt: skip
+        ports[p] = replace(port, dtypes=s.dtypes, beats=beats,
+                           beat=beats[0] if beats else port.beat)  # fmt: skip
     fixed = fixed_fold(point.graph, instance_nodes(point.graph)[name], inst)
     params = dict(fill.params) | ({} if fixed is None else {"T": fixed})
     unit_rw = ["JOB_BEATS"] if fold_rate(inst) is not None and fixed is None else []
@@ -899,6 +910,11 @@ def _unit(point: DesignPoint, name: str, inst: Instance, offsets: Iterator[int])
     for slot, dtype in fill.scalars.items():  # after JOB_BEATS, ROWS, CARRY and SEED_JOBS
         width = min(port_dtype(dtype, f"{what}.{slot}")[0], 32)
         unit_csrs += [Csr(c, "rw", next(offsets), width, slot) for c in scalar_csrs(slot, dtype)]
+    if rows == 1 and any(p.hold for p in ports.values()):  # NB (D227): H, the task's, last
+        unit_csrs.append(Csr("HOLD_BEATS", "rw", next(offsets), point.platform.acc_csr.job_width))
+    for p in typed:  # each typed port's type, the task's index in its dtypes, after the rest
+        n = len(ports[p].dtypes)
+        unit_csrs.append(Csr(f"{p.upper()}_TYPE", "rw", next(offsets), (n - 1).bit_length()))
     return Unit(name, inst.brm.name, datapath, ports, params, inst.latency,
                 inst.initiation_interval, unit_csrs, fill.op_type, inst.span,
                 dict(fill.scalars), tuple(lp.count for lp in cl))  # fmt: skip

@@ -125,6 +125,12 @@ def widths(recipe: str, w: int) -> tuple[str, ...]:
     return tuple(f"{k}={w}" for k in WIDTHS[recipe])
 
 
+# E2E3's own while it is open: the quick set, the softmax's held row max into its linked sum, the
+# inner array's typed ports with its tail on a prefix, and the transformer layer's two sets at
+# their defaults, T1's containers placed by reuse
+REUSE = "memory.passes.placement=reuse"
+SETS["e2e3"] = [*QUICK, *designs("softmax_exp_int_v1", "mm_tail_int_v2",
+                                 Design("encoder_int_v1", (REUSE,)), "encoder_int_v2")]  # fmt: skip
 SETS["e2e1"] = [
     Design("mlp_int_col3_v1"),
     *(

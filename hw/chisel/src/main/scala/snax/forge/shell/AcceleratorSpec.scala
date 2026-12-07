@@ -32,11 +32,14 @@ object AcceleratorSpec {
     * `dOut`, on an outer output a packer feeds, its results per 64-bit word (`d_out`, written only when packed, else
     * 1); `dIn`, on an outer input a slicer feeds, its pops per 64-bit word (`d_in`, written only when sliced, else 1);
     * `broadcast`, an outer input whose stream is one lane, given to all its lanes (`broadcast`, written only when
-    * true), its `dIn` that one lane's; `hold`, a banked unit's input read once a row and kept (`hold`, written only
-    * when true); `carry`, a seed that is the unit's own output carried, 0 on its first CARRY jobs (`carry`, written
-    * only when true); `beat`, on a copied unit, its beat map: its copy strides, outermost level first, and its lane
-    * stride (`beat {copies, lane}`), lane l of the copy (c_0, ...) at element l · lane + Σ c_i · copies(i) of the
-    * port's beat.
+    * true), its `dIn` that one lane's; `hold`, a banked unit's input read once a row and kept, or a unit's with
+    * HOLD_BEATS read once every HOLD_BEATS firings (`hold`, written only when true); `carry`, a seed that is the unit's
+    * own output carried, 0 on its first CARRY jobs (`carry`, written only when true); `beat`, on a copied unit, its
+    * beat map: its copy strides, outermost level first, and its lane stride (`beat {copies, lane}`), lane l of the copy
+    * (c_0, ...) at element l · lane + Σ c_i · copies(i) of the port's beat; `dtypes`, a port taking several element
+    * types over its tasks, all signed or all unsigned, widest first (`dtypes`, written only with 2 or more; `dtype` is
+    * the first, at which the unit is built), and `beats`, on a copied unit, one beat map per type in that order, the
+    * first `beat` (an element counted in that type's elements); the task's type is its `<PORT>_TYPE` CSR.
     */
   case class PortSpec(
     port:      String,
@@ -48,13 +51,45 @@ object AcceleratorSpec {
     broadcast: Boolean                 = false,
     hold:      Boolean                 = false,
     carry:     Boolean                 = false,
-    beat:      Option[(Seq[Int], Int)] = None
+    beat:      Option[(Seq[Int], Int)] = None,
+    dtypes:    Seq[String]             = Seq.empty,
+    beats:     Seq[(Seq[Int], Int)]    = Seq.empty
   ) {
     require(dOut >= 1, s"port $port: d_out $dOut, must be 1 or more")
     require(dIn  >= 1, s"port $port: d_in $dIn, must be 1 or more")
     require(dOut == 1 || dir == "out", s"port $port: d_out $dOut on an input; only an output is packed")
     require(dIn == 1 || dir == "in", s"port $port: d_in $dIn on an output; only an input is sliced")
     require(!broadcast || dir == "in", s"port $port: a broadcast output; only an input is one")
+
+    // Several dtypes: as the contract has them, on a port with no slicer, packer, broadcast, hold or carry
+    if (dtypes.nonEmpty) {
+      val ts = dtypes.map(snax.forge.IntType(_))
+      require(
+        ts.size > 1 && dtype == dtypes.head && ts.map(_.signed).distinct.size == 1 &&
+          ts.zip(ts.tail).forall { case (a, b) => a.width > b.width },
+        s"port $port: dtypes ${dtypes.mkString("[", ", ", "]")} with dtype $dtype; give 2 or more types, all intN or " +
+          "all uintN, widest first with strictly decreasing widths, the first the dtype"
+      )
+      require(
+        Seq(dIn == 1, dOut == 1, !broadcast, !hold, !carry).forall(identity),
+        s"port $port: several dtypes on a sliced, packed, broadcast, held or carried port; give it one dtype"
+      )
+    }
+    require(
+      beats.isEmpty || (beats.size == dtypes.size && beats.headOption == beat),
+      s"port $port: beats ${beats.map { case (s, l) => AcceleratorSpec.beatText(s, l) }.mkString(", ")}; give one " +
+        "beat map per dtype, the first its beat"
+    )
+
+    /** Whether it takes several element types, a retyper between its stream and its unit. */
+    def typed: Boolean = dtypes.nonEmpty
+
+    /** Each (copy, lane)'s element of a beat of its type `i` (its `dtypes`' index): `beats(i)`'s map on a copied unit,
+      * else lane l element l.
+      */
+    def positionsOf(i: Int, copies: Seq[Int]): Seq[Int] =
+      if (i == 0 || beats.isEmpty) positions(copies)
+      else AcceleratorSpec.positions(copies, beats(i)._1, beats(i)._2, lanes)
 
     /** The lanes its reader (or slicer) gives a beat: one for a broadcast, else its lanes. */
     def streamLanes: Int = if (broadcast) 1 else lanes
@@ -133,6 +168,57 @@ object AcceleratorSpec {
         )
       }
     }
+    for ((k, p) <- ports if p.typed) {
+      val what = s"unit $name: port $k of dtypes ${p.dtypes.mkString("[", ", ", "]")}"
+      require(k != "seed", s"$what is a seed; give a seed one dtype")
+      require(
+        p.beats.isEmpty == copies.isEmpty && p.beats.forall(_._1.size == copies.size),
+        s"$what needs one beat map per dtype with one stride per copy level (${AcceleratorSpec.list(copies)}) on a " +
+          "copied unit, and none without copies"
+      )
+      val at0 = p.positionsOf(0, copies)
+      for (i <- p.dtypes.indices) {
+        val at = p.positionsOf(i, copies)
+        val w  = snax.forge.IntType(p.dtypes(i)).width
+        require(
+          at.distinct.sorted == at.distinct.indices && (p.dir != "out" || at.distinct.size == at.size),
+          s"$what: its ${p.dtypes(i)} beat map leaves gaps in the beat${if (p.dir == "out") " or shares an element"
+            else ""}; each position takes one element"
+        )
+        require(
+          at.indices.forall(x => at.indices.forall(y => at0(x) != at0(y) || at(x) == at(y))),
+          s"$what: its ${p.dtypes(i)} beat map splits an element its ${p.dtypes.head} map shares; share the same " +
+            "levels at every dtype"
+        )
+        require(
+          (at.max + 1) * w % 64 == 0 && (at.max + 1) * w <= (at0.max + 1) * snax.forge.IntType(p.dtype).width,
+          s"$what: a ${p.dtypes(i)} beat of ${at.max + 1} elements is not whole 64-bit words within its " +
+            s"${p.dtype} beat; every dtype fills whole words of the widest beat"
+        )
+      }
+    }
+    // Each typed port's <PORT>_TYPE, after the unit's other CSRs, in port order
+    private val typeNames = ports.collect { case (k, p) if p.typed => s"${k.toUpperCase}_TYPE" }
+    require(
+      csrs.takeRight(typeNames.size).map(_.name) == typeNames,
+      s"unit $name: CSRs ${csrs.map(_.name).mkString(", ")}; a port of several dtypes needs its <PORT>_TYPE after " +
+        s"the unit's other CSRs, in port order (${typeNames.mkString(", ")})"
+    )
+    for {
+      (k, p)    <- ports if p.typed
+      c         <- typeCsr(k)
+    } {
+      val bits = 32 - Integer.numberOfLeadingZeros(p.dtypes.size - 1)
+      require(
+        c.access == "rw" && c.pin.isEmpty && c.width == bits,
+        s"unit $name: ${c.name} is ${c.access} of ${c.width} bits; make it rw of $bits bits, " +
+          s"ceil(log2(${p.dtypes.size}))"
+      )
+    }
+
+    /** A typed port's `<PORT>_TYPE` CSR. */
+    def typeCsr(brm: String): Option[CsrSpec] =
+      if (!port(brm).typed) None else csrs.find(c => c.name == s"${brm.toUpperCase}_TYPE" && c.pin.isEmpty)
 
     /** Its datapaths: the product of its copy levels, 1 without. */
     def nbCopies: Int = copies.product
@@ -155,6 +241,9 @@ object AcceleratorSpec {
 
     /** Its bank's rows (`params.rows`; 1 without a bank). */
     def rows: Int = params.get("rows").map(_.num.toInt).getOrElse(1)
+
+    /** Whether it holds without a bank: its HOLD_BEATS CSR, its held inputs kept that many firings. */
+    def holdBeats: Boolean = csrs.exists(_.name == "HOLD_BEATS")
   }
 
   case class GroupSpec(
@@ -182,6 +271,7 @@ object AcceleratorSpec {
     /** Each bank's ROWS and each carried seed's CARRY in unit order: the control unit's `settings` after them. */
     def rows:  Seq[CsrSpec] = units.flatMap(_.csrs.filter(_.name == "ROWS"))
     def carry: Seq[CsrSpec] = units.flatMap(_.csrs.filter(_.name == "CARRY"))
+    def holds: Seq[CsrSpec] = units.flatMap(_.csrs.filter(_.name == "HOLD_BEATS"))
   }
 
   /** A port of a group on a shared mover: the group, the port `(unit, port)`, its channels (at most the mover's). */
@@ -225,6 +315,9 @@ object AcceleratorSpec {
   def beatText(strides: Seq[Int], lane: Int): String =
     s"(${if (strides.size == 1) s"(${strides.head},)" else strides.mkString("(", ", ", ")")}, $lane)"
 
+  /** A beat map's JSON, `{copies, lane}`. */
+  private def beat(b: ujson.Value): (Seq[Int], Int) = (b("copies").arr.toSeq.map(_.num.toInt), b("lane").num.toInt)
+
   def parse(text: String): AcceleratorSpec = {
     val d                   = ujson.read(text)
     def csr(c: ujson.Value) =
@@ -266,7 +359,9 @@ object AcceleratorSpec {
                   p.obj.get("broadcast").exists(_.bool),
                   p.obj.get("hold").exists(_.bool),
                   p.obj.get("carry").exists(_.bool),
-                  p.obj.get("beat").map(b => (b("copies").arr.toSeq.map(_.num.toInt), b("lane").num.toInt))
+                  p.obj.get("beat").map(beat),
+                  p.obj.get("dtypes").map(_.arr.toSeq.map(_.str)).getOrElse(Seq.empty),
+                  p.obj.get("beats").map(_.arr.toSeq.map(beat)).getOrElse(Seq.empty)
                 )
               },
               u.obj.get("opType").map(_.str),
@@ -352,6 +447,19 @@ case class AcceleratorSpec(
   sets:        Seq[AcceleratorSpec.SetSpec] = Seq.empty,
   forks:       Seq[Seq[(String, String)]]   = Seq.empty
 ) {
+  for {
+    g      <- groups
+    u      <- g.units
+    (k, p) <- u.ports if p.typed
+  } {
+    val end = u.name -> k
+    require(
+      !g.links.exists(l => l.from == end || l.to == end) && !forks.exists(_.contains(end)) &&
+        !g.halos.exists(_.taps.contains(end)),
+      s"unit ${u.name}: port $k of dtypes ${p.dtypes.mkString("[", ", ", "]")} is on a link, forked or a halo tap; " +
+        "give it one dtype"
+    )
+  }
 
   /** The shared sets' PORT_MUX_SEL CSRs, in set order. */
   def portMuxCsrs: Seq[AcceleratorSpec.CsrSpec] = sets.flatMap(_.portMux.map(_.csr))

@@ -1,0 +1,1436 @@
+{
+ "name": "ip_grid_draft",
+ "about": "The image pipeline at 128 x 128, each unit at its own width: I1 per stage (gray_blur_threshold_v1, W_g, W_r, W_c, W_t) and I2 chained (gray_blur_threshold_v2, W_a for gray and the row blur, W_b for the column blur and the threshold); every design under contiguous and padded_rows, the figure taking the better; serial; the last graph checked",
+ "platform": "platforms/snax_forge.json",
+ "sets": [
+  "design.data=full",
+  "ROWS=128",
+  "COLS=128"
+ ],
+ "check": false,
+ "points": [
+  {
+   "id": "i1_8_8_8_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 8, W_c = 8, W_t = 8",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=8",
+    "W_c=8",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_8_8_8_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 8, W_c = 8, W_t = 16",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=8",
+    "W_c=8",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_8_8_8_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 8, W_c = 8, W_t = 32",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=8",
+    "W_c=8",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i1_8_8_16_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 8, W_c = 16, W_t = 8",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=8",
+    "W_c=16",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_8_8_16_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 8, W_c = 16, W_t = 16",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=8",
+    "W_c=16",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_8_8_16_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 8, W_c = 16, W_t = 32",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=8",
+    "W_c=16",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i1_8_8_32_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 8, W_c = 32, W_t = 8",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=8",
+    "W_c=32",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_8_8_32_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 8, W_c = 32, W_t = 16",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=8",
+    "W_c=32",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_8_8_32_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 8, W_c = 32, W_t = 32",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=8",
+    "W_c=32",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i1_8_16_8_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 16, W_c = 8, W_t = 8",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=16",
+    "W_c=8",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_8_16_8_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 16, W_c = 8, W_t = 16",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=16",
+    "W_c=8",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_8_16_8_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 16, W_c = 8, W_t = 32",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=16",
+    "W_c=8",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i1_8_16_16_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 16, W_c = 16, W_t = 8",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=16",
+    "W_c=16",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_8_16_16_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 16, W_c = 16, W_t = 16",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=16",
+    "W_c=16",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_8_16_16_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 16, W_c = 16, W_t = 32",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=16",
+    "W_c=16",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i1_8_16_32_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 16, W_c = 32, W_t = 8",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=16",
+    "W_c=32",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_8_16_32_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 16, W_c = 32, W_t = 16",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=16",
+    "W_c=32",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_8_16_32_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 16, W_c = 32, W_t = 32",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=16",
+    "W_c=32",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i1_8_32_8_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 32, W_c = 8, W_t = 8",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=32",
+    "W_c=8",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_8_32_8_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 32, W_c = 8, W_t = 16",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=32",
+    "W_c=8",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_8_32_8_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 32, W_c = 8, W_t = 32",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=32",
+    "W_c=8",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i1_8_32_16_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 32, W_c = 16, W_t = 8",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=32",
+    "W_c=16",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_8_32_16_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 32, W_c = 16, W_t = 16",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=32",
+    "W_c=16",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_8_32_16_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 32, W_c = 16, W_t = 32",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=32",
+    "W_c=16",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i1_8_32_32_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 32, W_c = 32, W_t = 8",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=32",
+    "W_c=32",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_8_32_32_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 32, W_c = 32, W_t = 16",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=32",
+    "W_c=32",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_8_32_32_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 8, W_r = 32, W_c = 32, W_t = 32",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=8",
+    "W_r=32",
+    "W_c=32",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i1_16_8_8_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 8, W_c = 8, W_t = 8",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=8",
+    "W_c=8",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_16_8_8_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 8, W_c = 8, W_t = 16",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=8",
+    "W_c=8",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_16_8_8_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 8, W_c = 8, W_t = 32",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=8",
+    "W_c=8",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i1_16_8_16_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 8, W_c = 16, W_t = 8",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=8",
+    "W_c=16",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_16_8_16_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 8, W_c = 16, W_t = 16",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=8",
+    "W_c=16",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_16_8_16_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 8, W_c = 16, W_t = 32",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=8",
+    "W_c=16",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i1_16_8_32_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 8, W_c = 32, W_t = 8",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=8",
+    "W_c=32",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_16_8_32_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 8, W_c = 32, W_t = 16",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=8",
+    "W_c=32",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_16_8_32_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 8, W_c = 32, W_t = 32",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=8",
+    "W_c=32",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i1_16_16_8_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 16, W_c = 8, W_t = 8",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=16",
+    "W_c=8",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_16_16_8_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 16, W_c = 8, W_t = 16",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=16",
+    "W_c=8",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_16_16_8_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 16, W_c = 8, W_t = 32",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=16",
+    "W_c=8",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i1_16_16_16_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 16, W_c = 16, W_t = 8",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=16",
+    "W_c=16",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_16_16_16_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 16, W_c = 16, W_t = 16",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=16",
+    "W_c=16",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_16_16_16_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 16, W_c = 16, W_t = 32",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=16",
+    "W_c=16",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i1_16_16_32_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 16, W_c = 32, W_t = 8",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=16",
+    "W_c=32",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_16_16_32_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 16, W_c = 32, W_t = 16",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=16",
+    "W_c=32",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_16_16_32_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 16, W_c = 32, W_t = 32",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=16",
+    "W_c=32",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i1_16_32_8_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 32, W_c = 8, W_t = 8",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=32",
+    "W_c=8",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_16_32_8_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 32, W_c = 8, W_t = 16",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=32",
+    "W_c=8",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_16_32_8_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 32, W_c = 8, W_t = 32",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=32",
+    "W_c=8",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i1_16_32_16_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 32, W_c = 16, W_t = 8",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=32",
+    "W_c=16",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_16_32_16_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 32, W_c = 16, W_t = 16",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=32",
+    "W_c=16",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_16_32_16_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 32, W_c = 16, W_t = 32",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=32",
+    "W_c=16",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i1_16_32_32_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 32, W_c = 32, W_t = 8",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=32",
+    "W_c=32",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_16_32_32_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 32, W_c = 32, W_t = 16",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=32",
+    "W_c=32",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_16_32_32_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 16, W_r = 32, W_c = 32, W_t = 32",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=16",
+    "W_r=32",
+    "W_c=32",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i1_32_8_8_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 8, W_c = 8, W_t = 8",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=8",
+    "W_c=8",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_32_8_8_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 8, W_c = 8, W_t = 16",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=8",
+    "W_c=8",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_32_8_8_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 8, W_c = 8, W_t = 32",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=8",
+    "W_c=8",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i1_32_8_16_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 8, W_c = 16, W_t = 8",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=8",
+    "W_c=16",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_32_8_16_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 8, W_c = 16, W_t = 16",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=8",
+    "W_c=16",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_32_8_16_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 8, W_c = 16, W_t = 32",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=8",
+    "W_c=16",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i1_32_8_32_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 8, W_c = 32, W_t = 8",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=8",
+    "W_c=32",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_32_8_32_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 8, W_c = 32, W_t = 16",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=8",
+    "W_c=32",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_32_8_32_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 8, W_c = 32, W_t = 32",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=8",
+    "W_c=32",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i1_32_16_8_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 16, W_c = 8, W_t = 8",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=16",
+    "W_c=8",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_32_16_8_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 16, W_c = 8, W_t = 16",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=16",
+    "W_c=8",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_32_16_8_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 16, W_c = 8, W_t = 32",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=16",
+    "W_c=8",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i1_32_16_16_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 16, W_c = 16, W_t = 8",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=16",
+    "W_c=16",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_32_16_16_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 16, W_c = 16, W_t = 16",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=16",
+    "W_c=16",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_32_16_16_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 16, W_c = 16, W_t = 32",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=16",
+    "W_c=16",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i1_32_16_32_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 16, W_c = 32, W_t = 8",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=16",
+    "W_c=32",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_32_16_32_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 16, W_c = 32, W_t = 16",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=16",
+    "W_c=32",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_32_16_32_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 16, W_c = 32, W_t = 32",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=16",
+    "W_c=32",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i1_32_32_8_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 32, W_c = 8, W_t = 8",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=32",
+    "W_c=8",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_32_32_8_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 32, W_c = 8, W_t = 16",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=32",
+    "W_c=8",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_32_32_8_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 32, W_c = 8, W_t = 32",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=32",
+    "W_c=8",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i1_32_32_16_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 32, W_c = 16, W_t = 8",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=32",
+    "W_c=16",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_32_32_16_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 32, W_c = 16, W_t = 16",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=32",
+    "W_c=16",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_32_32_16_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 32, W_c = 16, W_t = 32",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=32",
+    "W_c=16",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i1_32_32_32_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 32, W_c = 32, W_t = 8",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=32",
+    "W_c=32",
+    "W_t=8"
+   ]
+  },
+  {
+   "id": "i1_32_32_32_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 32, W_c = 32, W_t = 16",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=32",
+    "W_c=32",
+    "W_t=16"
+   ]
+  },
+  {
+   "id": "i1_32_32_32_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I1 per stage",
+   "label": "W_g = 32, W_r = 32, W_c = 32, W_t = 32",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v1.json",
+   "sets": [
+    "W_g=32",
+    "W_r=32",
+    "W_c=32",
+    "W_t=32"
+   ]
+  },
+  {
+   "id": "i2_8_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I2 chained",
+   "label": "W_a = 8, W_b = 8",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v2.json",
+   "sets": [
+    "W_a=8",
+    "W_b=8"
+   ]
+  },
+  {
+   "id": "i2_8_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I2 chained",
+   "label": "W_a = 8, W_b = 16",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v2.json",
+   "sets": [
+    "W_a=8",
+    "W_b=16"
+   ]
+  },
+  {
+   "id": "i2_8_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I2 chained",
+   "label": "W_a = 8, W_b = 32",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v2.json",
+   "sets": [
+    "W_a=8",
+    "W_b=32"
+   ]
+  },
+  {
+   "id": "i2_8_64_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I2 chained",
+   "label": "W_a = 8, W_b = 64",
+   "layout": "contiguous",
+   "W": 8,
+   "recipe": "recipes/image/gray_blur_threshold_v2.json",
+   "sets": [
+    "W_a=8",
+    "W_b=64"
+   ]
+  },
+  {
+   "id": "i2_16_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I2 chained",
+   "label": "W_a = 16, W_b = 8",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v2.json",
+   "sets": [
+    "W_a=16",
+    "W_b=8"
+   ]
+  },
+  {
+   "id": "i2_16_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I2 chained",
+   "label": "W_a = 16, W_b = 16",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v2.json",
+   "sets": [
+    "W_a=16",
+    "W_b=16"
+   ]
+  },
+  {
+   "id": "i2_16_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I2 chained",
+   "label": "W_a = 16, W_b = 32",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v2.json",
+   "sets": [
+    "W_a=16",
+    "W_b=32"
+   ]
+  },
+  {
+   "id": "i2_16_64_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I2 chained",
+   "label": "W_a = 16, W_b = 64",
+   "layout": "contiguous",
+   "W": 16,
+   "recipe": "recipes/image/gray_blur_threshold_v2.json",
+   "sets": [
+    "W_a=16",
+    "W_b=64"
+   ]
+  },
+  {
+   "id": "i2_32_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I2 chained",
+   "label": "W_a = 32, W_b = 8",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v2.json",
+   "sets": [
+    "W_a=32",
+    "W_b=8"
+   ]
+  },
+  {
+   "id": "i2_32_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I2 chained",
+   "label": "W_a = 32, W_b = 16",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v2.json",
+   "sets": [
+    "W_a=32",
+    "W_b=16"
+   ]
+  },
+  {
+   "id": "i2_32_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I2 chained",
+   "label": "W_a = 32, W_b = 32",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v2.json",
+   "sets": [
+    "W_a=32",
+    "W_b=32"
+   ]
+  },
+  {
+   "id": "i2_32_64_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I2 chained",
+   "label": "W_a = 32, W_b = 64",
+   "layout": "contiguous",
+   "W": 32,
+   "recipe": "recipes/image/gray_blur_threshold_v2.json",
+   "sets": [
+    "W_a=32",
+    "W_b=64"
+   ]
+  },
+  {
+   "id": "i2_64_8_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I2 chained",
+   "label": "W_a = 64, W_b = 8",
+   "layout": "contiguous",
+   "W": 64,
+   "recipe": "recipes/image/gray_blur_threshold_v2.json",
+   "sets": [
+    "W_a=64",
+    "W_b=8"
+   ]
+  },
+  {
+   "id": "i2_64_16_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I2 chained",
+   "label": "W_a = 64, W_b = 16",
+   "layout": "contiguous",
+   "W": 64,
+   "recipe": "recipes/image/gray_blur_threshold_v2.json",
+   "sets": [
+    "W_a=64",
+    "W_b=16"
+   ]
+  },
+  {
+   "id": "i2_64_32_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I2 chained",
+   "label": "W_a = 64, W_b = 32",
+   "layout": "contiguous",
+   "W": 64,
+   "recipe": "recipes/image/gray_blur_threshold_v2.json",
+   "sets": [
+    "W_a=64",
+    "W_b=32"
+   ]
+  },
+  {
+   "id": "i2_64_64_contiguous",
+   "kernel": "gray_blur_threshold",
+   "branch": "I2 chained",
+   "label": "W_a = 64, W_b = 64",
+   "layout": "contiguous",
+   "W": 64,
+   "recipe": "recipes/image/gray_blur_threshold_v2.json",
+   "sets": [
+    "W_a=64",
+    "W_b=64"
+   ]
+  }
+ ]
+}

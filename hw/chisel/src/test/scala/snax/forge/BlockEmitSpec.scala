@@ -31,62 +31,79 @@ class BlockEmitSpec extends AnyFlatSpec {
 
   private def i64(n: Int) = ujson.Arr.from(Seq.fill(n)(ujson.Str("int64")))
 
+  /** `o` with `more` after its keys, in that order. */
+  private def plus(o: ujson.Obj, more: Seq[(String, ujson.Value)]): ujson.Obj = {
+    for ((k, v) <- more) o(k) = v
+    o
+  }
+
   /** A SimdLanes block at int64 and `Lanes` lanes, its params in `blocks.json`'s order (as `emitted.json` lists them):
     * each constant baked (a number) or absent (null), each CSR flag.
     */
   private def simd(
     streams: Int,
     op:      String,
-    k:       ujson.Value = ujson.Null,
-    k1:      ujson.Value = ujson.Null,
-    k2:      ujson.Value = ujson.Null,
-    kCsr:    Boolean     = false,
-    k1Csr:   Boolean     = false,
-    k2Csr:   Boolean     = false,
-    k3:      ujson.Value = ujson.Null,
-    d:       ujson.Value = ujson.Null,
-    lo:      ujson.Value = ujson.Null,
-    hi:      ujson.Value = ujson.Null,
-    k3Csr:   Boolean     = false
+    k:       ujson.Value                = ujson.Null,
+    k1:      ujson.Value                = ujson.Null,
+    k2:      ujson.Value                = ujson.Null,
+    kCsr:    Boolean                    = false,
+    k1Csr:   Boolean                    = false,
+    k2Csr:   Boolean                    = false,
+    k3:      ujson.Value                = ujson.Null,
+    d:       ujson.Value                = ujson.Null,
+    lo:      ujson.Value                = ujson.Null,
+    hi:      ujson.Value                = ujson.Null,
+    k3Csr:   Boolean                    = false,
+    more:    Seq[(String, ujson.Value)] = Nil // stages, dCsr, loCsr, hiCsr, in blocks.json's order
   ): Case =
     Case(
       "SimdLanes",
-      ujson.Obj(
-        "inTypes" -> i64(streams),
-        "opType"  -> "int64",
-        "outType" -> "int64",
-        "lanes"   -> Lanes,
-        "op"      -> op,
-        "streams" -> streams,
-        "k"       -> k,
-        "k1"      -> k1,
-        "k2"      -> k2,
-        "kCsr"    -> kCsr,
-        "k1Csr"   -> k1Csr,
-        "k2Csr"   -> k2Csr,
-        "k3"      -> k3,
-        "d"       -> d,
-        "lo"      -> lo,
-        "hi"      -> hi,
-        "k3Csr"   -> k3Csr
+      plus(
+        ujson.Obj(
+          "inTypes" -> i64(streams),
+          "opType"  -> "int64",
+          "outType" -> "int64",
+          "lanes"   -> Lanes,
+          "op"      -> op,
+          "streams" -> streams,
+          "k"       -> k,
+          "k1"      -> k1,
+          "k2"      -> k2,
+          "kCsr"    -> kCsr,
+          "k1Csr"   -> k1Csr,
+          "k2Csr"   -> k2Csr,
+          "k3"      -> k3,
+          "d"       -> d,
+          "lo"      -> lo,
+          "hi"      -> hi,
+          "k3Csr"   -> k3Csr
+        ),
+        more
       ),
       Set.empty,
-      registered = false
+      registered = more.exists(m => m._1 == "stages" && m._2.num > 0)
     )
 
   private val cases = Seq(
     simd(2, "add"),
     simd(1, "max", k          = 0),
     simd(1, "max", kCsr       = true), // the pin k
-    simd(2, "axpby", k1Csr    = true, k2Csr = true), // the pins k1 and k2
+    simd(2, "axpby", k1Csr    = true, k2Csr   = true), // the pins k1 and k2
     simd(2, "axpby", k1       = 3), // no pin
-    simd(3, "axpbypcz", k2    = 2, d        = 4, k3Csr = true), // the port c and the pin k3
-    simd(1, "requant", d      = 1024, lo    = 0, hi    = 127),
-    simd(1, "threshold", kCsr = true, hi    = 255)
-  ) ++ Seq(false, true).map { seed => // seeded, the port seed
-    Case(
+    simd(3, "axpbypcz", k2    = 2, d          = 4, k3Csr = true), // the port c and the pin k3
+    simd(1, "requant", d      = 1024, lo      = 0, hi    = 127),
+    simd(1, "threshold", kCsr = true, hi      = 255),
+    simd(2, "iexp", k1        = 11, k2        = 21, k3   = 245),
+    simd(1, "recip", k        = 8388608, more = Seq("stages" -> 4)), // the pin adv
+    simd(1, "recip", kCsr     = true, more    = Seq("stages" -> 1)),
+    simd(2, "qmul", d         = 1024, lo      = -128, hi = 127),
+    simd(2, "rqadd", more     = Seq("dCsr" -> true, "loCsr" -> true, "hiCsr" -> true)), // the pins d, lo and hi
+    simd(1, "requant", lo     = 0, more       = Seq("stages" -> 2, "dCsr" -> true, "hiCsr" -> true)),
+    simd(2, "add", more       = Seq("stages" -> 3))
+  ) ++ Seq((false, "add"), (true, "add"), (false, "max"), (true, "max")).map { case (seed, op) =>
+    Case( // seeded, the port seed
       "TreeAccumulate",
-      ujson.Obj("inType" -> "int64", "outType" -> "int64", "lanes" -> Lanes, "op" -> "add", "seed" -> seed),
+      ujson.Obj("inType" -> "int64", "outType" -> "int64", "lanes" -> Lanes, "op" -> op, "seed" -> seed),
       Set.empty,
       registered = true
     )
@@ -113,13 +130,17 @@ class BlockEmitSpec extends AnyFlatSpec {
       Set.empty,
       registered
     )
-  } ++ Seq((1, false), (Lanes, false), (Lanes, true)).map { case (n, seed) =>
-    Case(
-      "SerialAccumulate",
-      ujson.Obj("inType" -> "int64", "outType" -> "int64", "lanes" -> n, "seed" -> seed),
-      if (n == 1) Set("lane") else Set.empty,
-      registered = true
-    )
+  } ++ Seq((1, false, None), (Lanes, false, None), (Lanes, true, None), (Lanes, true, Some("max"))).map {
+    case (n, seed, op) =>
+      Case(
+        "SerialAccumulate",
+        plus(
+          ujson.Obj("inType" -> "int64", "outType" -> "int64", "lanes" -> n, "seed" -> seed),
+          op.map(x => "op" -> ujson.Str(x)).toSeq
+        ),
+        if (n == 1) Set("lane") else Set.empty,
+        registered = true
+      )
   } ++ Seq(
     Case(
       "LaneAccumulate",

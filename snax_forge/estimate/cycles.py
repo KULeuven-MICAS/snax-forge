@@ -35,12 +35,14 @@ from snax_forge.design.streamers import (
     halo_held,
     halo_taps,
     halos,
+    hold_beats,
+    hold_loops,
     instance_nodes,
     instances,
     is_held,
     port_copies,
-    port_dtype,
     port_per_word,
+    port_types,
     seed_load,
     stream_lanes,
 )
@@ -225,12 +227,14 @@ def _ins(inst: Any) -> list[str]:
 
 
 def _bank(graph: Graph, inst: Any, node: Node, outer: list[str]) -> dict[str, Any]:
-    """A banked unit's ``rows`` and ``hold`` as the group rule takes them: its rows
-    R and the places of its held inputs among its outer ones; nothing without a bank."""
-    if bank_rows(inst) == 1:
-        return {}
+    """A unit's ``rows``, ``hold_beats`` and ``hold`` as the group rule takes them: a bank's
+    rows R, a unit's H without one, and the places of its held inputs among its outer
+    ones; nothing for a unit that holds nothing."""
     loops = firing_loops(graph, node)
     held = [i for i, p in enumerate(outer) if is_held(inst, p, node.inputs[p], loops)]
+    if bank_rows(inst) == 1:
+        h = hold_beats(inst, dict(node.inputs), loops)
+        return {"hold_beats": h, "hold": held} if held else {}
     return {"rows": bank_rows(inst)} | ({"hold": held} if held else {})
 
 
@@ -280,10 +284,9 @@ def _datapath_blocks(graph: Graph, insts: dict[str, Any], members: list[str],
     per = _switches(insts, members, ends, firings)
     units = {u: replace(b, switches=per[u]) for u, b in units.items()}
     bits = {u: flops(b.datapath, b.params, cat) for u, b in units.items() if u in filled}
-    for u, unit in filled.items():
-        if bank_rows(insts[u]) > 1:
-            bits[u] = _bank_bits(graph, insts[u], nodes[u], unit, bits[u])
-        bits[u] += seed_load(graph, nodes[u], insts[u])[0] * 64  # a held seed's register
+    for u, unit in filled.items():  # a bank's rows, every unit's held registers, a held seed's
+        bits[u] = _bank_bits(graph, insts[u], nodes[u], unit, bits[u])
+        bits[u] += seed_load(graph, nodes[u], insts[u])[0] * 64
     for k, frm, _ in ends:
         unit, port = frm.split(".", 1)
         if unit not in filled:
@@ -327,8 +330,21 @@ def _datapath_blocks(graph: Graph, insts: dict[str, Any], members: list[str],
                 bits[f"{u}.{p}"] = packer_bits(d_out, port.lanes, port.dtype)
     for k, b in _slicers(graph, insts, members, ends).items():  # a sliced outer input's
         u, p = k.split(".", 1)
+        node = nodes[u]  # NB (D227): a held input of a unit without a bank pops once every H
+        # firings; a bank's is still priced a pop a firing, though the model pops it once a row
+        held = (
+            1
+            if bank_rows(insts[u]) > 1
+            else prod(
+                lp.count
+                for lp in hold_loops(insts[u], p, node.inputs[p], firing_loops(graph, node))
+            )
+        )
         links[k] = Block(
-            "FifoSlicer", b.params, gives[u] if p == SEED else firings[u], copies=b.copies
+            "FifoSlicer",
+            b.params,
+            gives[u] if p == SEED else firings[u] // held,
+            copies=b.copies,
         )  # one a channel of a distributed port's copies
         bits[k] = slicer_bits(b.params["d_in"])
     return units, links, bits
@@ -358,9 +374,9 @@ def _switches(insts: dict[str, Any], members: list[str], ends: list[tuple[Node, 
 
 
 def _bank_bits(graph: Graph, inst: Any, node: Node, unit: Any, flops: int) -> int:
-    """A banked unit's register bits: its rows of sums, ``flops`` (the catalogue's,
-    counting its ``rows``), and a register of the element's width per held input; its
-    read muxes are its lookup's comb."""
+    """A unit's register bits: ``flops`` (the catalogue's, a bank's counting its ``rows`` of
+    sums) and a register of the element's width per held input; a bank's read
+    muxes are its lookup's comb."""
     from snax_forge.gen.blocks import port_dtype as width_of
 
     loops = firing_loops(graph, node)
@@ -381,7 +397,7 @@ def _slicers(graph: Graph, insts: dict[str, Any], members: list[str],
         for p in _ins(insts[u]):
             if f"{u}.{p}" in fed:
                 continue
-            dtype = port_dtype(graph, nodes[u], p)
+            dtype = port_types(graph, u, p)[0]  # the widest
             lanes = stream_lanes(graph, nodes[u][0], insts[u], p)  # one for a broadcast
             d_in = port_per_word(graph, nodes[u][0], p, lanes, dtype, WORD_BITS)
             if d_in > 1:  # one a distributed port's copy

@@ -17,7 +17,7 @@ and the idle floor) are taken over the program window, the run's ``cycles``, at 
 clock with its factors (``clock_ns``); ``total_nj`` is the whole cluster's, the dynamic
 energy by ``k_dyn_design`` and the background lines, and ``static_total_nj`` the estimate's.
 ``run_cycles``, ``run_dynamic_nj`` and ``run_total_nj`` are the same over the run side alone, the
-configuration and run windows (D227), what the paper's workload figures count.
+configuration and run windows (D235), what the paper's workload figures count.
 """
 
 from __future__ import annotations
@@ -155,7 +155,7 @@ def run_row(point: Point, platform: Path) -> dict[str, Any]:
            "passed": True, "dynamic_nj": sum(energy.program[p] for p in PARTS)}  # fmt: skip
     for p in PARTS:
         row[f"dynamic_{p}_nj"] = energy.program[p]
-    if energy.run_side is not None:  # NB (D227): the configuration and run windows alone
+    if energy.run_side is not None:  # NB (D235): the configuration and run windows alone
         row |= {"run_cycles": energy.run_side_cycles,
                 "run_dynamic_nj": sum(energy.run_side[p] for p in PARTS)}  # fmt: skip
     return row

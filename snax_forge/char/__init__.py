@@ -51,7 +51,7 @@ CTRL_COMB_PER_FLOP = 1.0
 _IGNORED = ("lanes", "depth")
 # SimdLanes' ops keyed at their own types: a shift keeps a sum's high bits (gray's [15:8]), a
 # clamp or a compare reads all of opType, and the signedness picks the shift
-EXACT_OPS = ("axpbypcz", "requant", "threshold")
+EXACT_OPS = ("axpbypcz", "requant", "threshold", "iexp", "recip", "qmul", "rqadd")
 WORD_BITS = 64
 
 

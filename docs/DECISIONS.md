@@ -7,7 +7,7 @@ Rules (D117):
 - An entry is a choice with a real alternative that someone may want to reverse: direction, ownership, the interfaces between components, the order of work. Implementation details live in the module's docstring and its tests.
 - An entry says what was decided, why, and where the detail lives, in a few short bullets; an edge case only when there is one. A change is written into the entry, not chained after it.
 - Entries merged into one keep all their numbers in its heading, so a cite of any of them still finds it. A number is never changed or reused; the text of a removed entry is in git history.
-- A new decision gets the next free number, under the area it belongs to. Next free number: **D228** (D212–D214 left to E2E1's image pipeline).
+- A new decision gets the next free number, under the area it belongs to. Next free number: **D236** (D212–D214 left to E2E1's image pipeline).
 
 Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29–D45, D47–D50, D53, D54, D56, D58–D63, D65–D67, D69, D74, D76–D78, D80, D81, D83, D88–D97, D100, D101, D103, D104, D106, D107, D109, D110, D114, D115, D119, D124, D127, D128, D132, D133, D138–D141, D151, D156, D159, D160, D181.
 
@@ -105,6 +105,12 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Why:** a bias over the whole int32 range would swamp the sums (σ of 24k–85k), so every requantized activation would sit at 0 or 127.
 - **Where:** `sdfg/spec.py`, `dfg/reference.py` (`full_range`); CONTRACTS, "Memory plan and design point".
 
+### D228 — A right shift by a value
+
+- **Decided:** the expression grammar takes `a >> b`, a right shift by a value, beside `+ - * //`: a floor, as `//` by a power of two, so every constant shift stays written as `// 2**s`. It is not affine (`linear` refuses a variable under it); `bounds` gives its range, monotone in each operand, unbounded for a shift that may be negative. The importer reads DaCe's sympy text in the grammar's terms: `L**2` as `L * L`, `int_floor(D, 4)` and `floor(D/4)` as `D // 4` (a 3-D array's strides, a head's width).
+- **Why:** I-BERT's exp, `((p + 21)^2 + 245) >> z`, shifts by a value the data gives; `**` and a power table would be a wider grammar for one use (Ryan, 4 Dec).
+- **Where:** `expr.py` (`_BINOPS`, `bounds`), `dfg/import_sdfg.py` (`_from_sympy`); CONTRACTS, "SNAX-DFG"; `kernels/dl/encoder_int.py`.
+
 ## BRMs and blocks
 
 ### D68 · D70 · D129 — A BRM is a hand-written JSON file
@@ -152,9 +158,15 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 
 ### D186 — A broadcast input: one lane given to all
 
-- **Decided:** an input of a lane-wise datapath (`SimdLanes`, `Mac`) whose memlet lacks the spatial variable is read as one lane a beat and wired to all W lanes (`ShellWrapper`'s `<unit>_<port>_bcast`, `SnaxGroup` beside `SnaxSlicer`). `bind` derives it from the memlet and refuses it where lanes do not compute alone, or on a linked port (but a held one, D197), seed or output. `accelerator.json` marks `"broadcast": true`; channels and d_in follow from one lane (D180); kept for a row it is also a hold (D190). Priced as wires.
+- **Decided:** an input of a lane-wise datapath (`SimdLanes`, `Mac`) whose memlet lacks the spatial variable is read as one lane a beat and wired to all W lanes (`ShellWrapper`'s `<unit>_<port>_bcast`, `SnaxGroup` beside `SnaxSlicer`). `bind` derives it from the memlet and refuses it where lanes do not compute alone, or on a linked port (but a held one, D197), seed or output. `accelerator.json` marks `"broadcast": true`; channels and d_in follow from one lane (D180); kept for a row it is also a hold (D190, D227). Priced as wires.
 - **Why:** the column form reads y₂[i] once a beat for all lanes; a W-lane stream would cost W times the reads and a copy.
 - **Where:** `sandbox/transforms.py`, `design/streamers.py` (`is_broadcast`); CONTRACTS, "Accelerator RTL spec".
+
+### D229 — A pipelined SIMD option is its own implementation
+
+- **Decided:** a `simd` op whose datapath needs pipeline stages (`recip`, a divider) is bound through its own implementation, `chisel_pipelined`, whose `supports` lists those ops and whose timing gives their latency; it passes `SimdLanes` the arg `stages`, its pipeline depth, which `gen` puts in the unit's params when it is not 0 and reads as the unit's latency. `chisel_tiled_spatial` supports every other op, at latency 0. `recip` takes 8 stages, the smallest depth whose slack at the paper's clock (2.5 ns) is not negative: synthesized alone at 2.5 ns, S = 4 misses by 0.053 ns and S = 8 meets with 0.001 ns (snax-forge-experiments X132). A divide has II 1: one result a cycle, as every other lane op.
+- **Why:** a design param `stages` would put `stages: 0` into every bound `simd`'s params and so into every recipe's output; a second implementation keeps the existing ones as they were, and a later pipelined op joins its `supports`. A latency per option was agreed with Ryan on 4 Dec; the encoder's softmax needs it.
+- **Where:** `brm/library/simd.json`, `gen/blocks.py` (`STAGES`, `Datapath.timing`); CONTRACTS, "Block runtime model".
 
 ## Sandbox and recipes
 
@@ -181,6 +193,18 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Decided:** two nests run on one set of hardware by binding them to one instance (mvt's variant 1: both halves on one `vmul`, `vsum` and `vadd`), chosen in `bind`'s form ("share with") or by `share` for a linked group. LOWER runs the group once per nest on the same streamers; the estimate counts the area once.
 - **Why:** reuse of hardware is a mapping choice, not a new block.
 - **Where:** CONTRACTS, "SNAX-DFG", "Recipe" and "Estimate".
+
+### D232 — A group may run on a prefix of another group's chain
+
+- **Decided:** `share(group, with)` also takes a group whose units and links match, unit by unit, the first units of a chain of `with` (from its sources) when every unit after them has an identity setting by its CSRs; today one: `requant` with d, lo and hi all by CSR (d 1, lo and hi the limits of its op type). The group's nodes are renamed onto those units; its last node records the units its output runs on through, with their identity literals (`sandbox.tail`), and its last output goes out through the chain's sink writer at its own element type (D231), the units after the prefix set to identity for its tasks by LOWER. No memlet changes, so the reference check is unchanged; `unshare` gives the group back. Refused, naming the unit, when a unit past the prefix has no identity setting or not all of its slots by CSR.
+- **Why:** T2's array keeps its requant linked for Q, K, V, S and W1 and still runs Wo, W2 and U, whose tails are other units (rqadd, qmul) reached through L1. A bypass mux would need the sum's own 32-channel writer; passing through the requant at identity costs its firings only (Ryan, 6 Dec).
+- **Where:** `sandbox/share.py` (`IDENTITY`), `design/streamers.py` (`tail_nodes`, `group_runs`), `lower/`, `estimate/`; CONTRACTS, "Recipe" (`share`) and "Task list"; `recipes/dl/mm_tail_int_v2`.
+
+### D230 — A literal slot may go into a CSR, written per task
+
+- **Decided:** `bind` takes `csr`, a list of slots the matched code fills with a literal; each leaves the params, goes onto the accelerated node as `csrs` `{slot: value}`, and is read from an R/W CSR (`Instance.read`) as a kernel's scalar is (D161). LOWER writes the node's own literal per task (`{"value": v}`), so binds that differ only in those literals share one unit (D165). `requant`, `qmul` and `rqadd` take d, lo and hi from CSRs; d stays a power of two, checked at `bind`, and the unit shifts by its trailing zeros. axpbypcz's d stays wired.
+- **Why:** the encoder's tails differ in their constants (Q, K, V shift 10, the scores 8, W1 clamps at 0); one shared `requant` and a linked one behind the array serve them all only with the constants in registers (Ryan, 4 Dec).
+- **Where:** `sandbox/transforms.py` (`_bind_csrs`), `dfg/kinds.py` (`csrs`), `design/streamers.py` (`instance_of`), `lower/derive.py`, `lower/c.py`, `gen/blocks.py` (`NAMED_OPS`); CONTRACTS, "Block runtime model", "Recipe" and "Task list".
 
 ### D166 — A recipe is the unit of reuse
 
@@ -222,9 +246,15 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 
 ### D190 — A held input: read once a row, kept for the row
 
-- **Decided:** a banked unit's input whose memlet uses none of the bank's row loops (bicg's r[i] across s's row) is read once every R firings and kept in a register of its element's width: its streamer skips the row loops, taken on a row's first firing when `row` wraps, so no CSR. `bind` derives it from the memlet, as the broadcast (D186); `accelerator.json` marks `"hold": true`. Only a broadcast input of a banked `Mac` for now; it may come over a link instead of a streamer (D197).
+- **Decided:** a banked unit's input whose memlet uses none of the bank's row loops (bicg's r[i] across s's row) is read once every R firings and kept in a register of its element's width: its streamer skips the row loops, taken on a row's first firing when `row` wraps, so no CSR. `bind` derives it from the memlet, as the broadcast (D186); `accelerator.json` marks `"hold": true`. A broadcast input of a banked `Mac`; it may come over a link instead of a streamer (D197). A lane-wise unit without a bank holds by D227.
 - **Why:** r[i] is the same for the N/W beats of row i; read every beat it costs N/W times the reads and the slicer's pops.
 - **Where:** `design/streamers.py` (`is_held`); CONTRACTS, "Accelerator RTL spec"; snax-gvsoc's `snax/snax_group_rule.py`.
+
+### D227 — A held broadcast on a unit without a bank, for HOLD_BEATS firings
+
+- **Decided:** a broadcast input (D186) of a lane-wise unit without a bank (`SimdLanes`; every port at rate 1) whose memlet uses none of the innermost firing loops is held: its streamer skips those loops (one beat for every H firings), the unit takes the beat on firing d where d mod H = 0 and keeps it in a register of its element's width for the H firings, as D190's bank does with its rows. H is the product of the counts of the innermost firing loops that every held input of the unit skips; all of a unit's held inputs share one H, and the design check `connect.hold` refuses held inputs that would need different H, or a held input of such a unit that comes over a link. H is a per-task CSR, `HOLD_BEATS` (rw, the job counter's width, the unit's last CSR), written by LOWER from the task's loops (`hold`); a bank's held inputs keep D190's rows, so a unit has either a bank or HOLD_BEATS, not both. The unit is not a sink: it gives one result a firing as before; its control counts its firings mod HOLD_BEATS in a register of its own (`<unit>_hold_count`).
+- **Why:** the softmax's row max and its reciprocal are one value a row, read for every beat of the row; read every beat they cost H times the reads and the slicer's pops, and the slicer cannot re-read a slice. Holding them keeps the beats of a row in order, so the exp can feed the row sum over a link (T2). Any per-row value (a layer norm's mean and scale) takes the same path. A CSR costs the counter a job-width register where a bank's row is log₂ R bits; agreed with Ryan on 5 Dec.
+- **Where:** `design/streamers.py` (`is_held`, `hold_loops`, `hold_beats`), `design/check.py` (`connect.hold`), `lower/derive.py`, `lower/c.py`, `gen/accelerator.py`, `gen/rtl.py`, `estimate/cycles.py`; snax-gvsoc's `snax/snax_group_rule.py`, `snax/snax_group.hpp` and its group cases `hold_beats_*`; Chisel's `ctrl.GroupRule` and `ShellWrapper`; CONTRACTS, "Accelerator RTL spec" and "Task list"; `recipes/dl/softmax_exp_int_v1`.
 
 ### D191 — A fold's unfinished outputs stay in a bank inside the unit
 
@@ -320,7 +350,7 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 
 ### D222 — A shared mover takes ports of other shapes as runs of words
 
-- **Decided:** a shared mover's spatial bounds are those of its user with most dimensions past 1 (on a tie the widest), the slowest raised until the mover has as many channels as its widest user. A user of its bounds but a smaller slowest takes its first channels as before (D169); a user whose bounds have one dimension past 1, a run of words at that dimension's stride t, is laid on the mover's dimensions with nested strides (s_k = t times the bounds before k), so mover channel c is its c-th word, and `ENABLED_CHANNEL` switches its first channels on (with more than 32 channels the first CSR holds the highest word, as snax_cluster's streamer concatenates them). Any other shape stays `share.shape`. Sets whose ports all share one shape come out as before.
+- **Decided:** a shared mover's spatial bounds are those of its user with most dimensions past 1 (on a tie the widest), the slowest raised until the mover has as many channels as its widest user. A user of its bounds but a smaller slowest takes its first channels as before (D169); a user whose bounds have one dimension past 1, a run of words at that dimension's stride t, is laid on the mover's dimensions with nested strides (s_k = t times the bounds before k), so mover channel c is its c-th word, and `ENABLED_CHANNEL` switches its first channels on (with more than 32 channels the first CSR holds the highest word, as snax_cluster's streamer concatenates them). Any other shape stays `share.shape`. The tasks of one shared instance (D165) whose lanes run over another number of maps (D220) lay theirs the same way in LOWER, a run on the first task's dimensions. Sets whose ports all share one shape come out as before.
 - **Why:** a model's units differ in shape (keyword spotting's depthwise reads 3 × 3 words, its pointwise 8, its conv's bias 32 in a row), so with D169 alone no two of them could share a mover; laid as runs, all five layer types share one set of movers (102 crossbar inputs down to 56). The streamer already takes its spatial strides and channel enables per task, so only the program's strides change.
 - **Where:** `design/streamers.py` (`mover_bounds`, `mover_strides`, `shared_movers`), `lower/c.py`; CONTRACTS, "Recipe" (`share_ports`) and "Accelerator RTL spec"; `recipes/dl/ds_cnn_v1_1`.
 
@@ -342,6 +372,18 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Why:** each pass is one choice; the only wait between accelerators is a real dependence; masks would cost hardware in every block.
 - **Where:** CONTRACTS, "Memory plan and design point"; `lower/layout.py`, `dfg/pad.py`.
 
+### D231 — A port's element type may differ per task
+
+- **Decided:** an instance's port may take containers of several element types over its tasks when all are signed or all unsigned ints. The unit is built at the widest (the array's mul at int16 × int8 into int32; the requant tail's output at int32); a narrower input is sign- or zero-extended into the lanes, a narrower output takes each lane's low bytes (its task's own bounded body bounds the values, D203 judged at each node's literals, D230). The streamer is sized for the widest type (the A port 16 channels at int16, the tail's writer 32 at int32); a task of a narrower type switches on its first channels (`ENABLED_CHANNEL`, as D222's runs) and its strides are its own, its words one run on the widest's dimensions. Per element type the port has its own beat map (`beat_map`, D217), all of a type's tasks agreeing as today; a per-task CSR `<UNIT>_<PORT>_TYPE` (rw, ceil(log2 n) bits, after the unit's other CSRs) picks the map, its value the type's index in the port's `dtypes` (widest first). A port of one type is as before, with no CSR. `connect.dtype` refuses a mix of signedness, a port on a link, fork or halo, a seed, broadcast or held port, a type that is not whole words (no slicer or packer), and a narrower beat that is not one run of words.
+- **Why:** E V is the only int16 product of the layer; one array that takes it costs the wider multipliers (about +150 000 µm² over 512 int8 multipliers) and one mux per port, where a second array costs as much area plus 32 to 56 crossbar inputs. The same mux lets the tail write int8 or int32 (Ryan, 6 Dec).
+- **Where:** `design/check.py` (`connect.dtype`), `design/streamers.py` (`port_types`, `unit_dtypes`, `type_bounds`, the streamer's `dtypes`), `lower/derive.py`, `lower/c.py`, `gen/accelerator.py`, `gen/gvsoc.py`, `estimate/`; snax-gvsoc's `snax/snax_group.cpp` and `snax_cfg.py`; Chisel's `ShellWrapper` and `AccCsr`; CONTRACTS, "Accelerator RTL spec", "Task list" and "Design checks"; `recipes/dl/mm_tail_int_v1`, `mm_tail_int_v2`.
+
+### D233 — A placement that reuses a dead container's bytes
+
+- **Decided:** a placement pass, `reuse`, chosen by `--set memory.passes.placement=reuse` (never a recipe, as D86's passes), numbers the program's steps in the body's order (an accelerator task, a linked group's run as one, a DMA copy) and gives each container the steps from its first task to its last (`lifetimes`). In the order of their first steps, each container takes the lowest aligned base clear of every container placed so far whose steps meet its own; a pin keeps its bytes throughout. `memory.overlap` passes two containers that share no step, whatever placed them. LOWER makes the first task on a container wait for every task on a container whose bytes it takes over (its loads, streamers and store), so a pipelined schedule cannot write them early.
+- **Why:** with every container apart, a layer that keeps each intermediate in L1 (E2E3's T1: 179 KiB) does not fit the 128 KiB every other workload runs on, though at most a few of its containers live at once; a compiler reuses them. The pass is opt-in, so every other design's plan and task list stay as they are.
+- **Where:** `design/memory.py` (`lifetimes`, `reuse_placement`), `design/check.py` (`memory.overlap`), `lower/derive.py` (`taken_over`); CONTRACTS, "Memory plan and design point", "Design checks" and "Task list".
+
 ### D218 — A tiled layout for an array's operands
 
 - **Decided:** a layout pass, `tiled`, chosen by `--set memory.passes.layout=tiled` (never a recipe, as D86's `padded_rows`), stores a container in tiles of the block a beat takes when every node touching it takes the same block of two or more dimensions (the inner array's 8 × 8 of A, B and C): row-major inside a tile, the tiles row-major, GeMMX's layout. A layout is then affine in a tile's index and the index inside it; LOWER splits each step into whole tiles or a step inside one, and refuses a beat or loop that runs across tiles. The same layout in L2 and L1, so the DMA moves one block and data.h writes the data tile by tile; the reference and the kernels stay on the logical arrays.
@@ -354,6 +396,13 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Decided:** a layout pass, `interleaved` (`--set memory.passes.layout=interleaved`), is `tiled` (D218) but gives the p tiled inputs a node reads together, their tiles whole DMA beats, a slot of p times the largest tile in L1, when p slots fit a whole number of times in a row of banks; placement then puts input j's tiles in the gaps j tiles after the first's. Two operands' tiles then never share a bank, whatever tiles a firing reads. L2 keeps the tiles packed (data.h as D218), and the DMA moves a gapped container as a 2-D copy, a tile a row.
 - **Why:** tiled, an 8 × 8 int8 tile is one bank group of four, and A's tile (m_t, k_t) is on group k_t mod 4 while B's (k_t, n_t) is on n_t mod 4: in a quarter of the firings both read one group, which cost the inner array at 64³ 128 of its 164 stall cycles on SNAX-GVSoC. Interleaved, A's tiles are on the even groups and B's on the odd ones. It costs no L1 (the gaps are each other's tiles), but its 2-D copy, a burst a tile, costs time: at 64³ on SNAX-GVSoC A's and B's copies take 338 and 311 cycles against tiled's 1-D 112 and 85, more than the group's 162 cycles saved (1482 against 1251 in the window), and the RTL takes longer still (open item 196). Tiles smaller than a beat (A at M_u = 4) stay packed; C, which the array writes a whole row of banks at a time, is left alone.
 - **Where:** `design/memory.py` (`interleaved_layout`, `contiguous_placement`), `lower/layout.py` (`Layout.tiled`'s slot, `tile_slot`, `dma_side`), `lower/derive.py` (`dma`), `design/check.py` (`memory.align`, `memory.overlap`); CONTRACTS, "Memory plan and design point".
+
+### D234 — A staggered pitch for a beat that meets itself in a bank
+
+- **Decided:** a layout pass, `staggered` (`--set memory.passes.layout=staggered`, never a recipe, as D86's `padded_rows`), takes each container's beats from every streamed port on it (copies and lanes, D217; lanes alone without copies) and gives its rows the pitch, in whole words from the row's up to a row of banks more, that brings its worst beat to the fewest words on one bank, the smallest such; a container whose beats already meet in no bank, or no better, stays contiguous. The pitch is L1's, the same in L2, so the DMA copies one block.
+- **Why:** an inner array's int32 C block is 8 rows of 4 words; at rows of 256 bytes, the 32 banks' span, contiguous puts the 8 rows on 4 banks and `padded_rows`' odd pitch (one bank a row) leaves 4 words a bank, which held the transformer layer's array tasks 15–22 % over the estimate on SNAX-GVSoC. A pitch one block row longer puts the block on the 32 banks once. `tiled` (D218) would too, but only where every node takes the same block, and the requant, rqadd and qmul read those outputs along a row.
+- **Where:** `design/memory.py` (`staggered_layout`, `_beat_offsets`); CONTRACTS, "Memory plan and design point".
+
 ### D87 — The design point is LOWER's only input
 
 - **Decided:** `design_point.json` holds the bound graph, the platform, the resolved streamers and the memory plan; it is checked again on load and is SNAX-LOWER's and the generator's only input.
@@ -468,11 +517,11 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Why:** energy without leakage favours designs that run longer, and the paper compares clusters whose baselines (GeMMX, the Snitch clusters) are priced whole at gate level. At 2.5 ns the 512 array, synthesized for 2 ns, reaches 392 MHz, and the 10 ns netlists corrected by its factors give the same winners (X128 · X130). Quiet windows are what the gate level measures, so Atelier and the netlist compare on the same cycles.
 - **Where:** CONTRACTS, "Platform", "Cost model" and "The energy run"; `char/tables.py` (`Clock`, `clock_at`), `estimate/__init__.py` (`clock`, `leakage`, `energy`), `flow/energy.py` (`Background`), `paper/run.py`.
 
-### D227 — The workload figures count the run side
+### D235 — The workload figures count the run side
 
 - **Decided:** a `paper/` row also carries the run side, the quiet build's `streamer_config`, `acc_config` and `run` windows alone, without the DMA's and the check's (`run_cycles`, `run_dynamic_nj`, `run_total_nj`, the whole cluster over its cycles as D224 counts it); the workload figures use it, the program's columns stay beside. A program of one window (a default build's, a pipelined schedule's, D202) has no run side. Amends D224 for what the figures count.
 - **Why:** the run side tells about the accelerators, and it is what OpenGeMM's run window counts (its configuration and border copies in, its DMA out); the quiet build's run side comes within 0.3 % of the default build's whole window, which overlaps the DMA but not the configuration.
-- **Where:** `flow/energy.py` (`RUN_SIDE`, `run_side`), `paper/run.py`; CONTRACTS, "Profile and trace" (its energy run); snax-forge-experiments X132.
+- **Where:** `flow/energy.py` (`RUN_SIDE`, `run_side`), `paper/run.py`; CONTRACTS, "Profile and trace" (its energy run); snax-forge-experiments X134.
 
 ### D210 — A refused request costs a fraction of a granted one
 

@@ -356,8 +356,8 @@ def test_axpys_unit_fills_k1_from_its_csr_and_k1_is_a_live_pin(tmp_path):
         )
         assert list(live(sig["pins"], params)) == (["k1"] if "k1Csr" in slots else [])
         check_unit(acc, u, catalogue())
-    with pytest.raises(GenError, match=r"scalar lo is no pin of SimdLanes here \(\[\]\)"):
-        check_unit(acc, replace(u, scalars={"lo": "int32"}), catalogue())
+    with pytest.raises(GenError, match=r"scalar z is no pin of SimdLanes here \(\[\]\)"):
+        check_unit(acc, replace(u, scalars={"z": "int32"}), catalogue())
 
 
 def test_a_three_stream_unit_fills_axpbypcz_with_the_port_c_and_the_pin_k3(tmp_path):
@@ -402,3 +402,47 @@ def test_a_three_stream_unit_fills_axpbypcz_with_the_port_c_and_the_pin_k3(tmp_p
     with pytest.raises(GenError) as e:
         check_params("E", {**params, "d": 4.0}, sig["params"])
     assert e.value.code == "gen.params"
+
+
+def test_a_pipelined_unit_reads_stages_and_a_clamp_takes_its_bounds_from_pins(tmp_path):
+    """SimdLanes' ``stages`` is its latency and the pin adv, absent at its default 0; recip's
+    register bits are its divider's case of ``flops``; requant's d, lo and hi from CSRs fill dCsr,
+    loCsr and hiCsr, the pins d, lo and hi, each left out where false; SerialAccumulate's
+    op is left out at add, its default."""
+    from .test_axpy import axpy
+
+    cat = catalogue()
+    sig = cat["SimdLanes"]
+    acc = accelerator_spec(point(tmp_path / "axpy", name="axpy", graph=axpy()), tmp_path / "axpy")
+    (u,) = acc.groups[0].units
+    a = next(p for p in u.ports.values() if p.port == "a")
+    out = next(p for p in u.ports.values() if p.port == "out")
+    one = {"x": a, "out": out}
+    recip = replace(u, ports=one, params={"op": "recip", "k": 2**23, "stages": 4}, latency=4,
+                    scalars={})  # fmt: skip
+    params = fill(acc, recip, sig)
+    assert params["stages"] == 4 and "dCsr" not in params
+    assert list(live(sig["pins"], params)) == ["adv"]
+    check_unit(acc, recip, cat)
+    # per lane, w = 32 signed: 3 boundaries of 2 w + 1 bits, the quotient's 8 + 16 + 24, the output
+    assert flops("SimdLanes", params, cat) == 2 * (3 * 65 + 48 + 32)
+    with pytest.raises(GenError) as e:
+        check_unit(acc, replace(recip, latency=0), cat)
+    assert e.value.code == "gen.timing"
+    plain = fill(acc, u, sig)
+    assert "stages" not in plain and flops("SimdLanes", plain, cat) == 0
+    check_unit(acc, u, cat)  # latency 0: stages at its default
+    staged = replace(u, params={**u.params, "stages": 2}, latency=2)
+    assert flops("SimdLanes", fill(acc, staged, sig), cat) == 2 * 2 * 32
+    check_unit(acc, staged, cat)
+    rq = replace(u, ports=one, params={"op": "requant", "hi": 127}, scalars={"d": "int32",
+                                                                          "lo": "int32"})  # fmt: skip
+    params = fill(acc, rq, sig)
+    assert (params["dCsr"], params["loCsr"], "hiCsr" in params) == (True, True, False)
+    assert list(live(sig["pins"], params)) == ["d", "lo"]
+    check_unit(acc, rq, cat)
+    serial = cat["SerialAccumulate"]
+    fold = replace(u, datapath="SerialAccumulate", ports={"x": replace(a, port="in"), "out": out},
+                   params={})  # fmt: skip
+    assert "op" not in fill(acc, fold, serial)
+    assert fill(acc, replace(fold, params={"op": "max"}), serial)["op"] == "max"

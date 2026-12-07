@@ -217,3 +217,64 @@ def test_a_halo_container_is_refused_with_pitched_rows(spec, want):
     assert [p.code for p in problems] == want
     if want:
         assert problems[0].fix == "--set memory.passes.layout=contiguous"
+
+
+# =============================================================================
+# 4. Reusing a dead container's bytes
+# =============================================================================
+
+REUSE = MemorySpec().with_changes([("passes.placement", "reuse")])
+
+
+def mlp(spec: MemorySpec):
+    """mlp_int_v1 (both layers' z and a through L1) as a Design under ``spec``; its checks run."""
+    from snax_forge.design import Design, Platform, run_checks
+    from snax_forge.sandbox import Recipe, apply_recipe
+    from tests.helpers import imported, recipe_path
+
+    from .helpers import SNAX_FORGE
+
+    r = Recipe.load(recipe_path("mlp_int_v1"))
+    g = apply_recipe(r, imported("mlp_int"), check="last")[-1].graph
+    d = Design(Platform.load(SNAX_FORGE), g, memory_spec=spec)
+    return d, run_checks(d)
+
+
+def test_a_container_s_steps_run_from_its_first_task_to_its_last():
+    """Three layers, each a matvec then a requant, on five steps: z1 lives on steps 0 and 1, a1
+    on 1 and 2 (the next matvec reads it), w2 on step 2 only, the output on the last."""
+    from snax_forge.design.memory import apart, lifetimes
+
+    d, _ = mlp(MemorySpec())
+    life = lifetimes(d.graph)
+    assert [life[c] for c in ("x", "z1", "a1", "w2", "z2", "a2", "out")] == [
+        (0, 0), (0, 1), (1, 2), (2, 2), (2, 3), (3, 4), (4, 4)]  # fmt: skip
+    assert apart(life["z1"], life["z2"]) and not apart(life["z1"], life["a1"])
+
+
+def test_reuse_places_a_container_over_one_whose_steps_ended_and_the_checks_pass():
+    from snax_forge.design.memory import apart, lifetimes
+
+    d, problems = mlp(REUSE)
+    assert problems == []
+    life, lays, ctx = lifetimes(d.graph), d.memory.layouts, d.context()
+    span = {
+        c: ctx.block(c, m["l1"]).extent(ctx.elem_bytes(c)) for c, m in lays.items() if "l1" in m
+    }
+    shared = [(a, b) for a in span for b in span if a < b
+              and span[a][0] < span[b][1] and span[b][0] < span[a][1]]  # fmt: skip
+    assert shared and all(apart(life[a], life[b]) for a, b in shared)
+    top = max(hi for _, hi in span.values())
+    d0, _ = mlp(MemorySpec())
+    ctx0 = d0.context()
+    assert top < max(ctx0.block(c, m["l1"]).extent(ctx0.elem_bytes(c))[1]
+                     for c, m in d0.memory.layouts.items() if "l1" in m)  # fmt: skip
+
+
+def test_two_live_containers_on_the_same_bytes_are_still_refused():
+    """z1 and a1 both pinned on one base: the first requant reads one and writes the other."""
+    base = 0x10004000
+    _, problems = mlp(MemorySpec().with_changes([("z1.l1.base", base), ("a1.l1.base", base)]))
+    assert [p.where for p in problems if p.code == "memory.overlap"] == ["z1 and a1 in l1"]
+    _, problems = mlp(MemorySpec().with_changes([("z1.l1.base", base), ("z2.l1.base", base)]))
+    assert "memory.overlap" not in [p.code for p in problems]

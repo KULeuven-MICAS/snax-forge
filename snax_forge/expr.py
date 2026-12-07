@@ -1,7 +1,7 @@
 """Values: an int, or a small integer expression over names.
 
 Shared by SNAX-BRM and SNAX-DFG. A value is a plain int or a string expression: names, ints,
-``+ - * //``, parentheses, ``max(a, b)``, ``min(a, b)``, ``width(t)`` (a dtype's bits) and,
+``+ - * //``, ``>>`` (a right shift by a value), parentheses, ``max(a, b)``, ``min(a, b)``, ``width(t)`` (a dtype's bits) and,
 in tasklet code, a value cast ``int8(x)`` ... ``uint64(x)`` wrapping as NumPy's ``astype``.
 Expressions are parsed with ``ast`` and walked, never passed to ``eval``. The arithmetic works
 on Python ints, NumPy integer scalars and arrays (``max``, ``min`` elementwise), so the
@@ -34,6 +34,7 @@ _BINOPS = {
     ast.Sub: lambda a, b: a - b,
     ast.Mult: lambda a, b: a * b,
     ast.FloorDiv: lambda a, b: a // b,
+    ast.RShift: lambda a, b: a >> b,  # NB (D228): by a value; a floor, as // by its power of two
 }
 # the grammar's calls, two arguments each, elementwise on index arrays
 CALLS = {"max": np.maximum, "min": np.minimum}
@@ -144,15 +145,6 @@ def ordered_names(v: Value) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-def occurrences(v: Value, name: str) -> int:
-    """How many times ``v`` reads ``name``."""
-    if type(v) is int:
-        return 0
-    funcs = {id(n.func) for n in ast.walk(_parsed(v)) if isinstance(n, ast.Call)}
-    return sum(1 for n in ast.walk(_parsed(v))
-               if isinstance(n, ast.Name) and n.id == name and id(n) not in funcs)  # fmt: skip
-
-
 def outside(v: Any, allowed: Iterable[str], what: str) -> list[str]:
     """``check`` of ``v``, then the names it uses that are not ``allowed``, sorted."""
     check(v, what)
@@ -218,6 +210,23 @@ def evaluate(v: Value, env: Mapping[str, Any]) -> Any:
     return walk(_parsed(v))
 
 
+def _shift_bounds(a: tuple[float, float], b: tuple[float, float]) -> tuple[float, float]:
+    """The range of ``x >> y`` for x in ``a`` and y in ``b``: monotone in each, a floor."""
+    inf = float("inf")
+    if b[0] < 0:
+        return -inf, inf  # a negative shift raises at run time
+
+    def sh(x: float, y: float) -> float:
+        if x in (inf, -inf):
+            return x
+        if y == inf:
+            return 0 if x >= 0 else -1
+        return int(x) >> int(y)
+
+    corners = [sh(x, y) for x in a for y in b]
+    return min(corners), max(corners)
+
+
 def bounds(v: Value, ranges: Mapping[str, tuple[int, int]]) -> tuple[float, float]:
     """The smallest and largest value of ``v`` when each name lies in its ``ranges`` entry
     (both ends included), a name without one unbounded (``-inf``, ``inf``). Exact for one use
@@ -254,6 +263,8 @@ def bounds(v: Value, ranges: Mapping[str, tuple[int, int]]) -> tuple[float, floa
                 return a0 + b0, a1 + b1
             if isinstance(node.op, ast.Sub):
                 return a0 - b1, a1 - b0
+            if isinstance(node.op, ast.RShift):
+                return _shift_bounds((a0, a1), (b0, b1))
             if isinstance(node.op, ast.FloorDiv) and (b0 <= 0 <= b1 or inf in (-b0, b1)):
                 return -inf, inf  # a divisor that may be 0, or is unbounded
             f = mul if isinstance(node.op, ast.Mult) else div
@@ -357,8 +368,9 @@ def linear(v: Value, variables: Iterable[str]) -> tuple[Value, dict[str, int]]:
                 var_side, k_side = (left, right) if has_vars(left) else (right, left)
                 return scale(var_side, factor(k_side))
             return ast.BinOp(zero(left[0]), node.op, zero(right[0])), {}
-        if has_vars(left) or has_vars(right):  # FloorDiv
-            raise ExprError(f"{v!r}: not affine, a variable under //")
+        if has_vars(left) or has_vars(right):  # FloorDiv, RShift
+            op = ">>" if isinstance(node.op, ast.RShift) else "//"
+            raise ExprError(f"{v!r}: not affine, a variable under {op}")
         return ast.BinOp(zero(left[0]), node.op, zero(right[0])), {}
 
     if type(v) is int:

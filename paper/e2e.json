@@ -1,6 +1,6 @@
 {
  "name": "e2e",
- "about": "The int8 MLP at 256-256-128-16, batch 1: its three sets of accelerators (M1 shared, M2 per layer, M3 chained); and the image pipeline at 128 x 128: I1 per stage and I2 chained (I1 at W = 1 is I3); each at W = 1 to 32",
+ "about": "The int8 MLP at 256-256-128-16, batch 1: its three sets of accelerators (M1 shared, M2 per layer, M3 chained); and the image pipeline at 128 x 128: I1 per stage and I2 chained (I1 at W = 1 is I3); each at W = 1 to 32; and one transformer encoder layer at L 32, D 64, 4 heads, F 256: T1 shared through L1 and T2 with the requant linked, at W = 8, 16, 32",
  "platform": "platforms/snax_forge.json",
  "sets": ["design.data=full"],
  "check": "last",
@@ -34,6 +34,12 @@
   {"id": "img_chain_w4", "kernel": "gray_blur_threshold", "branch": "I2 chained", "label": "W = 4", "recipe": "recipes/image/gray_blur_threshold_v2.json", "sets": ["ROWS=128", "COLS=128", "W_a=4", "W_b=4"]},
   {"id": "img_chain_w8", "kernel": "gray_blur_threshold", "branch": "I2 chained", "label": "W = 8", "recipe": "recipes/image/gray_blur_threshold_v2.json", "sets": ["ROWS=128", "COLS=128", "W_a=8", "W_b=8"]},
   {"id": "img_chain_w16", "kernel": "gray_blur_threshold", "branch": "I2 chained", "label": "W = 16", "recipe": "recipes/image/gray_blur_threshold_v2.json", "sets": ["ROWS=128", "COLS=128", "W_a=16", "W_b=16"]},
-  {"id": "img_chain_w32", "kernel": "gray_blur_threshold", "branch": "I2 chained", "label": "W = 32", "recipe": "recipes/image/gray_blur_threshold_v2.json", "sets": ["ROWS=128", "COLS=128", "W_a=32", "W_b=32"]}
+  {"id": "img_chain_w32", "kernel": "gray_blur_threshold", "branch": "I2 chained", "label": "W = 32", "recipe": "recipes/image/gray_blur_threshold_v2.json", "sets": ["ROWS=128", "COLS=128", "W_a=32", "W_b=32"]},
+  {"id": "enc_shared_w8", "kernel": "encoder_int", "branch": "T1 shared", "label": "W = 8", "recipe": "recipes/dl/encoder_int_v1.json", "sets": ["L=32", "D=64", "F=256", "W=8", "W_r=1", "W_c=8", "W_q=8", "memory.passes.layout=staggered", "memory.passes.placement=reuse"]},
+  {"id": "enc_shared_w16", "kernel": "encoder_int", "branch": "T1 shared", "label": "W = 16", "recipe": "recipes/dl/encoder_int_v1.json", "sets": ["L=32", "D=64", "F=256", "W=16", "W_r=1", "W_c=16", "W_q=16", "memory.passes.layout=staggered", "memory.passes.placement=reuse"]},
+  {"id": "enc_shared_w32", "kernel": "encoder_int", "branch": "T1 shared", "label": "W = 32", "recipe": "recipes/dl/encoder_int_v1.json", "sets": ["L=32", "D=64", "F=256", "W=32", "W_r=2", "W_c=16", "W_q=16", "memory.passes.layout=staggered", "memory.passes.placement=reuse"]},
+  {"id": "enc_linked_w8", "kernel": "encoder_int", "branch": "T2 linked", "label": "W = 8", "recipe": "recipes/dl/encoder_int_v2.json", "sets": ["L=32", "D=64", "F=256", "W=8", "W_q=8", "memory.passes.layout=staggered"]},
+  {"id": "enc_linked_w16", "kernel": "encoder_int", "branch": "T2 linked", "label": "W = 16", "recipe": "recipes/dl/encoder_int_v2.json", "sets": ["L=32", "D=64", "F=256", "W=16", "W_q=16", "memory.passes.layout=staggered"]},
+  {"id": "enc_linked_w32", "kernel": "encoder_int", "branch": "T2 linked", "label": "W = 32", "recipe": "recipes/dl/encoder_int_v2.json", "sets": ["L=32", "D=64", "F=256", "W=32", "W_q=16", "memory.passes.layout=staggered"]}
  ]
 }

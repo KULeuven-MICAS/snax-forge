@@ -10,10 +10,11 @@ import snax.forge.datapath.SimdLanes
 import snax.forge.elementwise.ElementwiseOp
 
 /** `flops` (`blocks.json`, the registry's `Datapath.flops`): per seed of `Seeds`, a block of every datapath at random
-  * params (the Mac in its three forms, seeded and banked, a bank seeded too) emitted alone through one `Emit --block`
-  * call, and the register bits its SystemVerilog declares (`reg [n:0] name;` lines of every file, firtool's form for a
-  * flop, a Vec register one per element) equal to the expression evaluated on the params (`FlopsExpr`,
-  * `snax_forge/expr.py`'s grammar as Python evaluates it).
+  * params (the Mac in its three forms, seeded and banked, a bank seeded too; SimdLanes at every form, pipelined over
+  * random stages, recip's divider among them; the folds at add or max) emitted alone through one `Emit --block` call,
+  * and the register bits its SystemVerilog declares (`reg [n:0] name;` lines of every file, firtool's form for a flop,
+  * a Vec register one per element) equal to the expression evaluated on the params (`Datapath.flopsOn`, a case's when
+  * it holds, then `FlopsExpr`, `snax_forge/expr.py`'s grammar as Python evaluates it).
   */
 class BlockFlopsSpec extends AnyFlatSpec {
 
@@ -25,22 +26,29 @@ class BlockFlopsSpec extends AnyFlatSpec {
     val elementwise = {
       // two streams at an ElementwiseOp; one stream with k baked or from its CSR; axpby, k1 baked or from its CSR and
       // k2 baked, from its CSR or neither; axpbypcz (three streams), each k baked, from its CSR or neither, d baked;
-      // requant, d, lo and hi baked; or threshold, k baked or from its CSR, hi baked. A baked value is in 0..100, which
-      // every type holds, and d is 1, 2, 4, ... 64.
-      val form                = r.between(0, 5)
-      val op                  = Seq("", "", SimdLanes.AxpbyName, "axpbypcz", "requant", "threshold")(form)
-      val n                   = Seq(2, 1, 2, 3, 1, 1)(form)
+      // requant, d, lo and hi each baked or from its CSR; threshold, k baked or from its CSR, hi baked; iexp, k1, k2 and
+      // k3 baked; recip, k baked or from its CSR; qmul or rqadd as requant. A baked value is in 0..100, which every type
+      // holds (k1 from 1), and d is 1, 2, 4, ... 64. Any form at stages 0 to 3, recip at 0, 1, 2, 4 or 8.
+      val form                = r.between(0, 9)
+      val op                  =
+        Seq("", "", SimdLanes.AxpbyName, "axpbypcz", "requant", "threshold", "iexp", "recip", "qmul", "rqadd")(form)
+      val n                   = Seq(2, 1, 2, 3, 1, 1, 2, 1, 2, 2)(form)
+      val clamps              = Set(4, 8, 9)(form)
       val ins                 = Seq.fill(n)(dtype(r))
       def baked               = ujson.Num(r.between(0, 100))
       def slot                = r.between(0, 2) // 0 none, 1 baked, 2 from its CSR
       val (kS, k1S, k2S, k3S) = form match {
-        case 1 | 5 => (1 + r.between(0, 1), 0, 0, 0)
-        case 2     => (0, 1 + r.between(0, 1), slot, 0)
-        case 3     => (0, slot, slot, slot)
-        case _     => (0, 0, 0, 0)
+        case 1 | 5 | 7 => (1 + r.between(0, 1), 0, 0, 0)
+        case 2         => (0, 1 + r.between(0, 1), slot, 0)
+        case 3         => (0, slot, slot, slot)
+        case 6         => (0, 1, 1, 1)
+        case _         => (0, 0, 0, 0)
       }
       def value(s: Int): ujson.Value = if (s == 1) baked else ujson.Null
-      val dS                  = form == 3 || form == 4
+      val dS                  = if (form == 3 || clamps) 1 + (if (clamps) r.between(0, 1) else 0) else 0
+      val loS                 = if (clamps) 1 + r.between(0, 1) else 0
+      val hiS                 = if (clamps) 1 + r.between(0, 1) else if (form == 5) 1 else 0
+      val stages              = if (form == 7) r.pick(Seq(0, 1, 2, 4, 8)) else r.between(0, 3)
       ujson.Obj(
         "inTypes" -> ujson.Arr.from(ins),
         "opType"  -> dtype(r, ins.map(IntType(_).width).max),
@@ -49,16 +57,20 @@ class BlockFlopsSpec extends AnyFlatSpec {
         "op"      -> (if (op.isEmpty) r.pick(ElementwiseOp.all.map(ElementwiseOp.name)) else op),
         "streams" -> n,
         "k"       -> value(kS),
-        "k1"      -> value(k1S),
+        "k1"      -> (if (form == 6) ujson.Num(r.between(1, 100)) else value(k1S)),
         "k2"      -> value(k2S),
         "kCsr"    -> (kS == 2),
         "k1Csr"   -> (k1S == 2),
         "k2Csr"   -> (k2S == 2),
         "k3"      -> value(k3S),
-        "d"       -> (if (dS) ujson.Num(1 << r.between(0, 6)) else ujson.Null),
-        "lo"      -> (if (form == 4) baked else ujson.Null),
-        "hi"      -> (if (form >= 4) baked else ujson.Null),
-        "k3Csr"   -> (k3S == 2)
+        "d"       -> (if (dS == 1) ujson.Num(1 << r.between(0, 6)) else ujson.Null),
+        "lo"      -> value(loS),
+        "hi"      -> value(hiS),
+        "k3Csr"   -> (k3S == 2),
+        "stages"  -> stages,
+        "dCsr"    -> (dS == 2),
+        "loCsr"   -> (loS == 2),
+        "hiCsr"   -> (hiS == 2)
       )
     }
     val tree        = {
@@ -67,7 +79,7 @@ class BlockFlopsSpec extends AnyFlatSpec {
         "inType"  -> in,
         "outType" -> dtype(r, IntType(in).width),
         "lanes"   -> lanes,
-        "op"      -> "add",
+        "op"      -> r.pick(Seq("add", "max")),
         "seed"    -> r.chance(0.5)
       )
     }
@@ -93,7 +105,13 @@ class BlockFlopsSpec extends AnyFlatSpec {
     }
     val serial      = {
       val in = dtype(r)
-      ujson.Obj("inType" -> in, "outType" -> dtype(r, IntType(in).width), "lanes" -> lanes, "seed" -> r.chance(0.5))
+      ujson.Obj(
+        "inType"  -> in,
+        "outType" -> dtype(r, IntType(in).width),
+        "lanes"   -> lanes,
+        "seed"    -> r.chance(0.5),
+        "op"      -> r.pick(Seq("add", "max"))
+      )
     }
     val lane        = { // LaneAccumulate: its output at least as wide as its input
       val in = dtype(r)
@@ -125,7 +143,7 @@ class BlockFlopsSpec extends AnyFlatSpec {
   behavior of "flops"
 
   it should "be a value for every catalogue datapath" in {
-    for (d <- Datapaths.all) assert(FlopsExpr(d.flops, d.example) >= 0, d.name)
+    for (d <- Datapaths.all) assert(FlopsExpr(d.flopsOn(d.example), d.withDefaults(d.example)) >= 0, d.name)
   }
 
   for (seed <- Seeds())
@@ -143,7 +161,8 @@ class BlockFlopsSpec extends AnyFlatSpec {
           .toArray
       )
       for (((name, p), d) <- cases.zip(dirs)) {
-        val want = FlopsExpr(Datapaths(name).flops, p.value.toMap)
+        val dp   = Datapaths(name)
+        val want = FlopsExpr(dp.flopsOn(p.value.toMap), dp.withDefaults(p.value.toMap))
         assert(regBits(d) == want, s"$name ${ujson.write(p)}: the SV declares ${regBits(d)} bits, flops is $want")
       }
     }

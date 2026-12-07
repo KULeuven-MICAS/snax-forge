@@ -14,7 +14,9 @@
   "snax_forge_mixed": "90e9fba98c080676b22e7c95137d26a0faa9636d",
   "snax_forge_scalar": "8d9128c4452542956aeb715c24a3b0f9742040bf",
   "snax_forge_e2e1": "aac5c2115f841032c869f09ea4694ad3b3de2769",
-  "snax_forge_experiments": "75efb5f7893389d3af042e543024496e28872a19",
+  "snax_forge_e2e3": "a55c0e4348c6fa23d4ffee236942dd0fec145c7e",
+  "snax_forge_e2e3b": "3346cabf2aeb1afbd2c6b83fe40557428cd43d8b",
+  "snax_forge_experiments": "8637d54f039c963460cebf8664e8a828bcc91634",
   "stimulus": "rand64 seed 0",
   "clk_gate": "1"
  },
@@ -170,6 +172,34 @@
    {"params": {"inTypes": ["uint8"], "opType": "int16", "outType": "uint8", "op": "threshold", "streams": 1, "k": null, "k1": null, "k2": null, "kCsr": true, "k1Csr": false, "k2Csr": false, "k3": null, "d": null, "lo": null, "hi": 255, "k3Csr": false}, "lanes_rule": "copy",
     "points": [
      {"lanes": 1, "comb_um2": 59.85, "e_comb_pj": 0.1210451, "leak_comb_uw": 1.466047}
+    ]},
+   {"params": {"inTypes": ["int8", "int8"], "opType": "int32", "outType": "int16", "op": "iexp", "streams": 2, "k": null, "k1": 11, "k2": 21, "kCsr": false, "k1Csr": false, "k2Csr": false, "k3": 245, "d": null, "lo": null, "hi": null, "k3Csr": false}, "lanes_rule": "copy",
+    "points": [
+     {"lanes": 1, "comb_um2": 263.074, "e_comb_pj": 0.4428803, "leak_comb_uw": 6.179464}
+    ]},
+   {"params": {"inTypes": ["int32"], "opType": "int32", "outType": "int32", "op": "recip", "streams": 1, "k": 8388608, "k1": null, "k2": null, "kCsr": false, "k1Csr": false, "k2Csr": false, "k3": null, "d": null, "lo": null, "hi": null, "k3Csr": false, "stages": 8}, "lanes_rule": "copy",
+    "points": [
+     {"lanes": 1, "comb_um2": 6085.281962, "e_comb_pj": 2.222416, "leak_comb_uw": 156.169}
+    ]},
+   {"params": {"inTypes": ["int32", "int32"], "opType": "int32", "outType": "int8", "op": "qmul", "streams": 2, "k": null, "k1": null, "k2": null, "kCsr": false, "k1Csr": false, "k2Csr": false, "k3": null, "d": 8388608, "lo": -128, "hi": 127, "k3Csr": false}, "lanes_rule": "copy",
+    "points": [
+     {"lanes": 1, "comb_um2": 1785.658009, "e_comb_pj": 2.706433, "leak_comb_uw": 38.0037}
+    ]},
+   {"params": {"inTypes": ["int32", "int8"], "opType": "int32", "outType": "int8", "op": "rqadd", "streams": 2, "k": null, "k1": null, "k2": null, "kCsr": false, "k1Csr": false, "k2Csr": false, "k3": null, "d": null, "lo": -128, "hi": 127, "k3Csr": false, "dCsr": true}, "lanes_rule": "copy",
+    "points": [
+     {"lanes": 1, "comb_um2": 492.632006, "e_comb_pj": 0.5850903, "leak_comb_uw": 11.35038}
+    ]},
+   {"params": {"inTypes": ["int32"], "opType": "int32", "outType": "int8", "op": "requant", "streams": 1, "k": null, "k1": null, "k2": null, "kCsr": false, "k1Csr": false, "k2Csr": false, "k3": null, "d": null, "lo": null, "hi": 127, "k3Csr": false, "dCsr": true, "loCsr": true}, "lanes_rule": "copy",
+    "points": [
+     {"lanes": 1, "comb_um2": 462.574006, "e_comb_pj": 0.4968399, "leak_comb_uw": 11.38993}
+    ]},
+   {"params": {"inTypes": ["int16", "int8"], "opType": "int32", "outType": "int32", "op": "mul", "streams": 2, "k": null, "k1": null, "k2": null, "kCsr": false, "k1Csr": false, "k2Csr": false, "k3": null, "d": null, "lo": null, "hi": null, "k3Csr": false}, "lanes_rule": "copy",
+    "points": [
+     {"lanes": 1, "comb_um2": 693.994001, "e_comb_pj": 1.305048, "leak_comb_uw": 15.1027}
+    ]},
+   {"params": {"inTypes": ["int32"], "opType": "int32", "outType": "int32", "op": "requant", "streams": 1, "k": null, "k1": null, "k2": null, "kCsr": false, "k1Csr": false, "k2Csr": false, "k3": null, "d": null, "lo": null, "hi": null, "k3Csr": false, "dCsr": true, "loCsr": true, "hiCsr": true}, "lanes_rule": "copy",
+    "points": [
+     {"lanes": 1, "comb_um2": 645.050006, "e_comb_pj": 0.751268, "leak_comb_uw": 15.88572}
     ]}
   ],
   "Mac": [
@@ -218,6 +248,10 @@
    {"params": {"inTypes": ["int8", "int32"], "opType": "int32", "outType": "int32", "accumulate": true, "regOut": false}, "lanes_rule": "copy",
     "points": [
      {"lanes": 8, "comb_um2": 7690.060041, "e_comb_pj": 11.0557, "leak_comb_uw": 170.0373}
+    ]},
+   {"params": {"inTypes": ["int16", "int8"], "opType": "int32", "outType": "int32", "accumulate": true, "regOut": false}, "lanes_rule": "copy",
+    "points": [
+     {"lanes": 8, "comb_um2": 5167.316032, "e_comb_pj": 7.07093, "leak_comb_uw": 112.7027}
     ]}
   ],
   "TreeAccumulate": [
@@ -265,6 +299,11 @@
    {"params": {"inType": "int32", "outType": "int32", "op": "add", "seed": false}, "lanes_rule": "slope", "slope": {"comb_um2": 133.532001, "e_comb_pj": 0.176922, "leak_comb_uw": 2.381784},
     "points": [
      {"lanes": 8, "comb_um2": 1084.48201, "e_comb_pj": 1.428735, "leak_comb_uw": 19.39774}
+    ]},
+   {"params": {"inType": "int8", "outType": "int8", "op": "max", "seed": false}, "lanes_rule": "slope", "slope": {"comb_um2": 32.030834, "e_comb_pj": 0.052507, "leak_comb_uw": 0.73182},
+    "points": [
+     {"lanes": 8, "comb_um2": 238.602003, "e_comb_pj": 0.377235, "leak_comb_uw": 5.484253},
+     {"lanes": 32, "comb_um2": 1007.342009, "e_comb_pj": 1.637402, "leak_comb_uw": 23.04794}
     ]}
   ],
   "SerialAccumulate": [
@@ -311,6 +350,11 @@
    {"params": {"inType": "int32", "outType": "int32", "seed": false}, "lanes_rule": "slope", "slope": {"comb_um2": 29.453959, "e_comb_pj": 0.005468, "leak_comb_uw": 0.838423},
     "points": [
      {"lanes": 8, "comb_um2": 414.694005, "e_comb_pj": 0.5141757, "leak_comb_uw": 9.403584}
+    ]},
+   {"params": {"inType": "int8", "outType": "int8", "seed": false, "op": "max"}, "lanes_rule": "slope", "slope": {"comb_um2": 7.536667, "e_comb_pj": 1e-05, "leak_comb_uw": 0.184806},
+    "points": [
+     {"lanes": 8, "comb_um2": 109.592001, "e_comb_pj": 0.1207683, "leak_comb_uw": 2.731218},
+     {"lanes": 32, "comb_um2": 290.472007, "e_comb_pj": 0.1210091, "leak_comb_uw": 7.166564}
     ]}
   ],
   "LinkBuffer": [
