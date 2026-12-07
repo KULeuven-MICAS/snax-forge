@@ -98,6 +98,7 @@
     "broadcast": {"description": "An input whose stream carries one lane, given to all its lanes; absent when false.", "const": true},
     "hold": {"description": "A banked unit's input read once a row and kept; absent when false.", "const": true},
     "carry": {"description": "A seed that is the unit's own output, carried across strips, 0 on its first CARRY jobs; absent when false.", "const": true},
+    "seed_parts": {"description": "A held seed's parts: the beats its streamer brings the seed's beat in, kept in a register for SEED_JOBS jobs; absent when not held.", "type": "integer", "minimum": 1},
     "beat": {
      "description": "A copied unit's map from (copy, lane) to an element of the port's beat: lane l of the copy with indices c_i (outermost first) is l * lane + sum c_i * copies[i]; 0 for a shared level, a broadcast or a lane of one.",
      "type": "object",

@@ -23,14 +23,13 @@ from snax_forge.design.streamers import (
 )
 from snax_forge.dfg.reference import kernel_spec, reference_check
 from snax_forge.lower import task_list
-from snax_forge.lower.derive import LowerError
 from snax_forge.lower.tasks import Configure
 from snax_forge.sandbox.transforms import _accelerated
 from snax_forge.viz.dfg.api import Entry, graph_view
 from tests.design.helpers import SNAX_FORGE
 from tests.viz.test_drawing import problems
 
-from .helpers import HELD_MODELS, MODELS, recipe_graphs
+from .helpers import MODELS, recipe_graphs
 from .test_sites import _refusals_match
 
 GROUPS = ("conv", "dw1", "pw1", "pool", "fc")
@@ -110,16 +109,33 @@ def test_the_last_graph_draws_well_formed(name):
 
 @pytest.mark.parametrize("held, plain, fewer", [
     pytest.param(h, p, k, marks=pytest.mark.xdist_group(f"recipe-{h}"))
-    for (h, p), k in zip(zip(HELD_MODELS, MODELS, strict=True), (4, 0), strict=True)])  # fmt: skip
-def test_a_held_bias_takes_fewer_crossbar_inputs_and_lower_waits_for_the_model(held, plain, fewer):
+    for h, p, k in (("ds_cnn_v1_2", "ds_cnn_v1", 4), ("ds_cnn_v1_3", "ds_cnn_v1_1", 0))])  # fmt: skip
+def test_a_held_bias_takes_fewer_crossbar_inputs_and_lowers_once_a_tile(held, plain, fewer):
     """ds_cnn_v1_2 and _v1_3: the conv's 16 int32 bias (8 words) held, read in parts of 4
     words, so the separate conv takes 4 inputs fewer; on the shared movers its 8 words rode
     the depthwise's 9-channel reader already at this size (at KWS's, 32 words raised it to 33);
-    LOWER refuses a held seed, with the fix."""
+    LOWER reads it once and gives the conv's 6 jobs (a pixel each) to its one load."""
     d, e = (Design(Platform.load(SNAX_FORGE), last(n)) for n in (held, plain))
     assert run_checks(d) == [] and run_checks(e) == []
     found = set_channels(d.graph, resolve(d.platform, d.graph, instances(d.graph)))
     before = set_channels(e.graph, resolve(e.platform, e.graph, instances(e.graph)))
     assert sum(found.values()) == sum(before.values()) - fewer
-    with pytest.raises(LowerError, match="unhold_seed"):
-        task_list(DesignPoint.of(d, held))
+    steps = task_list(DesignPoint.of(d, held)).steps
+    conv = next(s for s in steps if isinstance(s, Configure) and s.component == "conv")
+    assert conv.values["mac"]["seed_jobs"] == 6
+
+
+@pytest.mark.xdist_group("recipe-ds_cnn_v1_4")
+def test_the_pointwise_apart_keeps_its_own_movers_and_the_rest_share_theirs():
+    """ds_cnn_v1_4: the conv, depthwise, pool and classifier on one accelerator whose movers
+    they share (``share_ports`` on a9 marks it), as ds_cnn_v1_3's; the pointwise its own
+    accelerator, so its ports keep their own shape."""
+    g = last("ds_cnn_v1_4")
+    by = {group_of(n): accelerator_of(n) for n in _accelerated(g)}
+    assert by == {"conv": "kws", "dw1": "kws", "pw1": "pw1", "pool": "kws", "fc": "kws"}
+    d = Design(Platform.load(SNAX_FORGE), g)
+    assert run_checks(d) == []
+    shell = resolve(d.platform, g, instances(g))
+    assert set_channels(g, shell) == {"pw1": 16, "kws": 24}
+    (movers,) = shared_movers(g, shell).values()
+    assert {u.group for m in movers for u in m.users} == {"conv", "dw1", "pool", "fc"}

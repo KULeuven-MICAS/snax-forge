@@ -165,6 +165,25 @@ def test_the_program_leaves_out_boot_and_the_result_check():
     assert e.to_dict()["program"] == e.program
 
 
+def test_the_run_side_counts_the_configuration_and_the_runs_alone():
+    """``run_side``: the configuration and run windows, not boot, the DMA or the check; the
+    whole cluster over its cycles as ``program_whole`` over the program's; none in one window of
+    the whole run."""
+    e = run(stalls=1)
+    side = [(w, x) for w, x in zip(e.windows, e.energies, strict=True)
+            if w.kind in ("acc_config", "run")]  # fmt: skip
+    assert e.run_side_cycles == sum(w.cycles for w, _ in side) == 50 < e.program_cycles
+    assert e.run_side == pytest.approx(
+        {k: sum(x.parts[k] for _, x in side) for k in e.static.parts}
+    )
+    b = e.background
+    whole = sum(e.run_side.values()) * b.k["dyn_design"] + sum(b.over(50).values())
+    assert e.run_side_whole == pytest.approx(whole)
+    assert e.to_dict()["run_side_cycles"] == 50
+    one = replace(e, windows=[replace(w, kind="whole") for w in e.windows])
+    assert one.run_side is None and one.run_side_cycles is None and one.run_side_whole is None
+
+
 def test_every_window_pays_the_leakage_and_the_idle_floor_beside_its_dynamic_energy():
     """The background over a window: the design's six parts' leakage (the estimate's), the core's
     and the rest's, each over its cycles at the platform's 2.5 ns by its side's factor, and the

@@ -114,15 +114,33 @@ SETS["gemm1"] = [*QUICK, *designs("matmul_v4", Design("matmul_v4", (TILED,)), "m
 SETS["conv1"] = [*QUICK, *designs("conv2d_int_v1", "conv2d_int_v2",
                                   Design("dwconv2d_int_v1", (PADDED,)), "pwconv2d_int_v2",
                                   "ds_cnn_v1", "ds_cnn_v1_1")]  # fmt: skip
+# One width for every unit, as each recipe names its units' widths
+WIDTHS = {"mlp_int_v1": ("W", "W_rq"), "mlp_int_v2": ("W1", "W2", "W3"),
+          "gray_blur_threshold_v1": ("W_g", "W_r", "W_c", "W_t"),
+          "gray_blur_threshold_v2": ("W_a", "W_b")}  # fmt: skip
+
+
+def widths(recipe: str, w: int) -> tuple[str, ...]:
+    """``--set``s giving every unit of ``recipe`` the same ``w`` lanes."""
+    return tuple(f"{k}={w}" for k in WIDTHS[recipe])
+
+
 SETS["e2e1"] = [
     Design("mlp_int_col3_v1"),
-    *(Design(r, (*MLP_LARGE, f"W={w}")) for r in ("mlp_int_v1", "mlp_int_v2") for w in (8, 32)),
+    *(
+        Design(r, (*MLP_LARGE, *widths(r, w)))
+        for r in ("mlp_int_v1", "mlp_int_v2")
+        for w in (8, 32)
+    ),
     *(Design("mlp_int_col3_v1", (*MLP_LARGE, f"W={w}", "W3=8", "R3=2")) for w in (8, 32)),
     # The image pipeline at its defaults (16 x 16, W = 8), then its picks at 128 x 128 on
     # full-range data: I1 at W = 1, 8 and 32, I2 at W = 8 and 32
     Design("gray_blur_threshold_v2"),
-    *(Design("gray_blur_threshold_v1", (*IMAGE_LARGE, f"W={w}")) for w in (1, 8, 32)),
-    *(Design("gray_blur_threshold_v2", (*IMAGE_LARGE, f"W={w}")) for w in (8, 32)),
+    *(
+        Design(r, (*IMAGE_LARGE, *widths(r, w)))
+        for r, ws in (("gray_blur_threshold_v1", (1, 8, 32)), ("gray_blur_threshold_v2", (8, 32)))
+        for w in ws
+    ),
 ]
 
 

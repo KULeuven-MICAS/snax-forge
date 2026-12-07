@@ -33,6 +33,8 @@ def test_the_sets_load_with_unique_ids_and_full_range_data():
         ("gemm", 16),
         ("kws", 15),
         ("kws_grid", 48),
+        ("mlp_grid", 72),
+        ("ip_grid", 194),
     ):
         _, points = paper.load_set(name)
         assert len(points) == n
@@ -69,6 +71,18 @@ def test_the_chained_image_pipeline_takes_half_the_cycles_and_less_design():
         "img_stage_w32": 2033, "img_chain_w32": 1019}  # fmt: skip
     assert rows["img_stage_w32"]["area_design_um2"] == pytest.approx(387.1e3, rel=1e-3)
     assert rows["img_chain_w32"]["area_design_um2"] == pytest.approx(268.6e3, rel=1e-3)
+
+
+def test_the_grids_give_each_unit_its_own_width():
+    """mlp_grid's M1 at W = 64 with a requant of 4 lanes and M2 at 64, 32, 8: the layers in turn,
+    65536 / W1 + 32768 / W2 + 2048 / W3 and the requant's 384 values over its lanes."""
+    rows = {pid: paper.row_of(*point("mlp_grid", pid), run=False)
+            for pid in ("m1_w64_rq4_contiguous", "m2_64_32_8_contiguous")}  # fmt: skip
+    assert {pid: r["est_cycles"] for pid, r in rows.items()} == {
+        "m1_w64_rq4_contiguous": 1670, "m2_64_32_8_contiguous": 2312}  # fmt: skip
+    groups = {pid: r["xbar_groups"] for pid, r in rows.items()}
+    assert groups == {"m1_w64_rq4_contiguous": "layer2:18 requant2:3",
+                      "m2_64_32_8_contiguous": "layer1:18 layer2:10 layer3:4"}  # fmt: skip
 
 
 def test_the_estimate_does_not_see_the_layout_and_flags_the_bank_bound():

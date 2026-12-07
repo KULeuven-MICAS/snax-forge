@@ -16,6 +16,8 @@ and sets are unchanged. The background lines (the leakage of the design, the cor
 and the idle floor) are taken over the program window, the run's ``cycles``, at the platform's
 clock with its factors (``clock_ns``); ``total_nj`` is the whole cluster's, the dynamic
 energy by ``k_dyn_design`` and the background lines, and ``static_total_nj`` the estimate's.
+``run_cycles``, ``run_dynamic_nj`` and ``run_total_nj`` are the same over the run side alone, the
+configuration and run windows (D227), what the paper's workload figures count.
 """
 
 from __future__ import annotations
@@ -56,7 +58,8 @@ STATIC = ("est_cycles", "est_accelerator_cycles", "est_copy_cycles", "est_bank_b
           "leak_uw", *(f"leak_{p}_uw" for p in (*PARTS, *FIXED)), "static_leak_nj",
           "static_fixed_leak_nj", "static_idle_nj", "static_total_nj")  # fmt: skip
 RUN = ("cycles", "default_cycles", *(f"dynamic_{p}_nj" for p in PARTS), "dynamic_nj",
-       *(f"{b}_nj" for b in BACKGROUND), "total_nj", "passed")  # fmt: skip
+       *(f"{b}_nj" for b in BACKGROUND), "total_nj", "run_cycles", "run_dynamic_nj",
+       "run_total_nj", "passed")  # fmt: skip
 COLUMNS = (*LABELS, *STATIC, *RUN, "status")
 
 
@@ -152,6 +155,9 @@ def run_row(point: Point, platform: Path) -> dict[str, Any]:
            "passed": True, "dynamic_nj": sum(energy.program[p] for p in PARTS)}  # fmt: skip
     for p in PARTS:
         row[f"dynamic_{p}_nj"] = energy.program[p]
+    if energy.run_side is not None:  # NB (D227): the configuration and run windows alone
+        row |= {"run_cycles": energy.run_side_cycles,
+                "run_dynamic_nj": sum(energy.run_side[p] for p in PARTS)}  # fmt: skip
     return row
 
 
@@ -235,6 +241,9 @@ def main(argv: list[str] | None = None) -> int:
             if r.get("dynamic_nj", "") != "":
                 r["total_nj"] = (float(r["dynamic_nj"]) * b.k["dyn_design"]
                                  + sum(r[f"{k}_nj"] for k in BACKGROUND))  # fmt: skip
+            if r.get("run_dynamic_nj", "") != "":  # the whole cluster over the run side
+                r["run_total_nj"] = (float(r["run_dynamic_nj"]) * b.k["dyn_design"]
+                                     + sum(b.over(int(r["run_cycles"])).values()))  # fmt: skip
     write_csv(out, rows)
     bad = [r for r in rows if r.get("status") != "ok"]
     shown = out.relative_to(ROOT) if out.is_relative_to(ROOT) else out

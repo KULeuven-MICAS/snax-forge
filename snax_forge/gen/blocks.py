@@ -45,7 +45,8 @@ class GenError(CodedError):
 class Port:
     """A unit's BRM port in ``accelerator.json``: the datapath's port, its direction (``in``
     or ``out``, the BRM port's), its dtype, its lanes; a packed outer output's d_out, a sliced
-    outer input's d_in; a broadcast, a held input and a carried seed marked."""
+    outer input's d_in; a broadcast, a held input and a carried seed marked; a held seed's
+    parts."""
 
     port: str
     dir: str
@@ -56,6 +57,7 @@ class Port:
     broadcast: bool = False  # an outer input whose reader moves one lane for all
     hold: bool = False  # an input read once a bank row and kept
     carry: bool = False  # a seed that is its unit's own output, 0 before CARRY jobs
+    seed_parts: int = 0  # a held seed: the parts its beat comes in, kept for SEED_JOBS jobs
     # a copied unit's beat map: (copy strides, outermost level first; lane stride)
     beat: tuple[tuple[int, ...], int] | None = None
 
@@ -71,6 +73,7 @@ class Port:
         d |= {"broadcast": True} if self.broadcast else {}
         d |= {"hold": True} if self.hold else {}
         d |= {"carry": True} if self.carry else {}
+        d |= {"seed_parts": self.seed_parts} if self.seed_parts else {}
         if self.beat is not None:
             d["beat"] = {"copies": list(self.beat[0]), "lane": self.beat[1]}
         return d
@@ -79,7 +82,7 @@ class Port:
     def from_dict(cls, d: dict[str, Any]) -> Port:
         return cls(d["port"], d["dir"], d["dtype"], d["lanes"], d.get("d_out", 1),
                    d.get("d_in", 1), d.get("broadcast", False), d.get("hold", False),
-                   d.get("carry", False),
+                   d.get("carry", False), d.get("seed_parts", 0),
                    (tuple(d["beat"]["copies"]), d["beat"]["lane"]) if "beat" in d else None)  # fmt: skip
 
     def beat_positions(self, copies: list[int]) -> list[int]:

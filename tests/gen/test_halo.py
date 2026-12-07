@@ -29,7 +29,9 @@ SIZE = 16  # ROWS = COLS
 def generated(request, tmp_path_factory) -> tuple[Path, str, int]:
     w = request.param
     tmp = tmp_path_factory.mktemp(f"image_w{w}")
-    path = designed(tmp, "gray_blur_threshold_v1", "image", [f"W={w}"])
+    path = designed(
+        tmp, "gray_blur_threshold_v1", "image", [f"{k}={w}" for k in ("W_g", "W_r", "W_c", "W_t")]
+    )
     with pytest.MonkeyPatch.context() as mp:
         mp.chdir(tmp)
         generate(path, tmp / "gvsoc", tmp)

@@ -192,11 +192,6 @@ def addresses(values: dict[str, Any], spatial_bounds: list[int]) -> np.ndarray:
 def task_list(point: DesignPoint) -> TaskList:
     """The task list of a design point under its schedule; see the module doc. Raises
     LowerError."""
-    held = sorted({n.attrs["instance"] for n, _ in point.graph.walk()
-                   if n.kind == "accelerated" and held_seed(n)})  # fmt: skip
-    if held:  # the estimate prices a held seed; SNAX-GVSoC and the RTL do not take one yet
-        raise LowerError(f"{', '.join(held)}: a held seed (hold_seed) is priced by the estimate "
-                         "but not yet built in SNAX-GVSoC or the RTL; unhold_seed to run it")  # fmt: skip
     tasks = _Derivation(point).run()
     if point.schedule == "serial":
         return serial_syncs(tasks, point)
@@ -404,7 +399,47 @@ def unit_firings(g: Graph, node: Node, inst: Instance) -> tuple[dict[str, Any], 
     out = {"n": prod(lp.count for lp in loops)} | rates
     if node.attrs.get("carry"):  # the jobs before the first revisit
         out["carry"] = carry_jobs(node, inst, loops, out, what)
+    if held_seed(node):  # the jobs one load of a held seed starts
+        out["seed_jobs"] = seed_jobs(node, inst, loops, out, what)
     return out, loops
+
+
+# NB (D226): the unit takes its held seed's parts on the first job of every SEED_JOBS jobs,
+# so the loads its streamer makes must split its jobs evenly.
+def seed_jobs(node: Node, inst: Instance, loops: list[Loop], values: dict[str, Any],
+              what: str) -> int:  # fmt: skip
+    """A held seed's jobs per load: the unit's jobs over the loads its streamer makes, one per
+    value of the loops it is read under (``port_loops``)."""
+    rate = fold_rate(inst)
+    jobs = values["n"] // (values[rate] if rate else 1)
+    mine = port_loops(inst, SEED, node.inputs[SEED], loops, False, seed_fold(node), True)
+    loads = prod(lp.count for lp in mine)
+    if not loads or jobs % loads:
+        raise LowerError(f"{what}: its held seed loads {loads} times over {jobs} jobs; a load "
+                         "must start whole jobs: interchange_map the seed's loops outermost")  # fmt: skip
+    return jobs // loads
+
+
+def held_values(values: dict[str, Any], sb: list[int], parts: int, itemsize: int, num_slc: int,
+                what: str) -> tuple[dict[str, Any], list[int]]:  # fmt: skip
+    """A held seed's streamer values: its beat of ``sb`` elements, one run of whole words
+    in L1, read in ``parts`` parts, an innermost loop of ``parts`` steps of one part each
+    (CONTRACTS, "Task list")."""
+    n = int(np.prod(sb)) if sb else 1
+    if len([b for b in sb if b > 1]) > 1 or (
+        n > num_slc and values["spatial_strides"][0] != num_slc * itemsize
+    ):
+        raise LowerError(f"{what}: a held seed's beat must be one run of words in L1, got "
+                         f"bounds {sb} at strides {values['spatial_strides']}")  # fmt: skip
+    if n % parts:
+        raise LowerError(f"{what}: a held seed's beat of {n} elements does not split into "
+                         f"{parts} parts; hold_seed with words that divide its beat")  # fmt: skip
+    k = n // parts
+    tb, ts = values["temporal_bounds"], values["temporal_strides"]
+    if tb == [1]:  # read under no loop: the parts alone
+        tb, ts = [], []
+    return {**values, "temporal_bounds": [parts, *tb], "temporal_strides": [k * itemsize, *ts],
+            "spatial_strides": values["spatial_strides"][:1]}, [k]  # fmt: skip
 
 
 def carry_jobs(node: Node, inst: Instance, loops: list[Loop], values: dict[str, Any],
@@ -682,17 +717,24 @@ class _Derivation:
                 lay = self.layout(m.data, "l1")
                 if lay is None:
                     raise LowerError(f"{what}.{p}: container {m.data} has no L1 layout")
-                mine = port_loops(inst, p, m, loops, p in carried_ports(un), seed_fold(un))
+                hold = p == SEED and held_seed(un) > 0
+                mine = port_loops(inst, p, m, loops, p in carried_ports(un), seed_fold(un), hold)
                 cl = copy_loops(self.g, un)
                 size = np.dtype(s.dtype).itemsize
-                values, sb = memlet_values(m, mine, lay, self.symbols, f"{what}.{p}", s.num_slc,
-                                           cl, size)  # fmt: skip
+                syms = self.symbols  # a held seed's loops of one pass, dropped, at their value
+                if hold:
+                    syms = {**syms, **{lp.var: lp.begin for lp in loops if lp not in mine}}
+                values, sb = memlet_values(m, mine, lay, syms, f"{what}.{p}", s.num_slc, cl,
+                                           size)  # fmt: skip
+                if hold:  # NB (D226): its beat in parts, a loop more, as the streamer's shape
+                    parts = int(np.prod(sb)) // int(np.prod(s.spatial_bounds))
+                    values, sb = held_values(values, sb, parts, size, s.num_slc, f"{what}.{p}")
                 if sb != list(s.spatial_bounds):
                     raise LowerError(
                         f"{what}.{p}: the memlet gives spatial bounds {sb}, streamer {s.name} has "
                         f"{list(s.spatial_bounds)}"
                     )
-                if not memlet_ordered(inst.brm):  # affine: the nest must give the same order
+                if not memlet_ordered(inst.brm) and not hold:  # affine: the nest's order too
                     one, osb = values, sb  # with copies, the first copy's against the nest
                     flat = lay  # the order is the layout's to keep: judged row-major
                     if lay.tile:
