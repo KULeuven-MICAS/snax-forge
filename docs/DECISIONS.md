@@ -472,7 +472,7 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 
 - **Decided:** a `paper/` row also carries the run side, the quiet build's `streamer_config`, `acc_config` and `run` windows alone, without the DMA's and the check's (`run_cycles`, `run_dynamic_nj`, `run_total_nj`, the whole cluster over its cycles as D224 counts it); the workload figures use it, the program's columns stay beside. A program of one window (a default build's, a pipelined schedule's, D202) has no run side. Amends D224 for what the figures count.
 - **Why:** the run side tells about the accelerators, and it is what OpenGeMM's run window counts (its configuration and border copies in, its DMA out); the quiet build's run side comes within 0.3 % of the default build's whole window, which overlaps the DMA but not the configuration.
-- **Where:** `flow/energy.py` (`RUN_SIDE`, `run_side`), `paper/run.py`; CONTRACTS, "The energy run"; snax-forge-experiments X132.
+- **Where:** `flow/energy.py` (`RUN_SIDE`, `run_side`), `paper/run.py`; CONTRACTS, "Profile and trace" (its energy run); snax-forge-experiments X132.
 
 ### D210 — A refused request costs a fraction of a granted one
 

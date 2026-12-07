@@ -76,7 +76,7 @@ def job_values(inst: Instance, values: Mapping[str, int], fixed: bool = False) -
     ``JOBS`` = n / T and, for a fold, ``JOB_BEATS`` = T, none when its T is ``fixed``
     (the description's ``params.T``), then a bank's ``ROWS``; T is 1 for a unit without a
     fold, and T = 0 is an empty run (JOBS 0); a carried unit's ``CARRY``, its jobs before its first
-    revisit; a held seed's ``SEED_JOBS``, the jobs one load of it starts (D226)."""
+    revisit; a held seed's ``SEED_JOBS``, the jobs one load of its parts starts."""
     rate = fold_rate(inst)
     t = 1 if rate is None else values[rate]
     out = {"JOBS": values["n"] // t if t else 0}

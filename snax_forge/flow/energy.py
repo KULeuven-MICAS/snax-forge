@@ -16,8 +16,8 @@ factors. ``program`` is the six parts over the program's windows, those between 
 result check (all of a default build's one window), ``program_cycles`` their cycles,
 ``program_background`` the background over them and ``program_whole`` the whole cluster: the six
 parts by the design's dynamic factor and the background. ``run_side``, ``run_side_cycles`` and
-``run_side_whole`` are the same over the run side, the configuration and run windows alone
-(D227); None in a run without them (a default build's or a pipelined program's one window).
+``run_side_whole`` are the same over the run side, the configuration and run windows alone,
+the span Fig. 14 counts; None in a run without them (a default build's or a pipelined program's one window).
 ``EnergyRun`` round-trips through ``to_dict`` / ``from_dict``.
 """
 
