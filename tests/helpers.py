@@ -78,6 +78,12 @@ FORGE_FIXTURES: dict[str, tuple[str, tuple[str, ...]]] = {
     "pwconv2d_int_v2": ("pwconv2d_int_v2", ()),
     "ds_cnn_v1": ("ds_cnn_v1", ()),  # five accelerators, one unit for four layers
     "ds_cnn_v1_1": ("ds_cnn_v1_1", ()),  # one shared set of five groups, ports as runs of words
+    # a held seed: the conv's bias in 4 parts, one load of 6 jobs (SEED_JOBS)
+    "conv2d_int_v1_1": ("conv2d_int_v1_1", ()),
+    # the held bias at 8 lanes in two lane tiles: 2 parts a load, two loads
+    "ds_cnn_v1_2_held": ("ds_cnn_v1_2", ("C_d=2", "B_w=2")),
+    # the held bias on the shared movers, a run of words: 2 parts, one load
+    "ds_cnn_v1_3": ("ds_cnn_v1_3", ()),
 }
 
 

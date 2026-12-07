@@ -50,7 +50,7 @@ RTL_FIXTURES = REPO / "hw" / "chisel" / "src" / "test" / "resources" / "rtl"
 FORGE = SUB / "forge"
 # forge/'s designs that the specs driving every fixture have no model for: axpby's CSR scalar
 # (ShellScalarSpec checks it through ShellCasesSpec; gesummv_v4's axpby too, its join
-# ShellJoinSpec with an add), padded rows and a halo (ShellCasesSpec's halo cases)
+# ShellJoinSpec with an add), padded rows and a halo (ShellCasesSpec's halo cases); a held seed
 NOT_RTL = {
     "axpy_v1",
     "rowsum_v2_padded",
@@ -60,6 +60,10 @@ NOT_RTL = {
     # a tiled or interleaved layout changes no accelerator.json: matmul_v4's fixture serves it
     "matmul_v4_tiled",
     "matmul_v4_interleaved",
+    # a held seed: gen-rtl refuses it until the Chisel builds one
+    "conv2d_int_v1_1",
+    "ds_cnn_v1_2_held",
+    "ds_cnn_v1_3",
 }
 # Each fixture: its recipe and --set values; forge/'s designs at forge/'s sizes, then the ones a
 # Chisel spec needs that forge/ does not hold (their accelerator.json and streamer hjsons beside)
