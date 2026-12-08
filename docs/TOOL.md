@@ -292,7 +292,7 @@ The Makefile names the image's Python, CMake and host compilers, so it runs the 
 
 ## 9. Make the paper's data: `paper`
 
-`pixi run paper SET` puts every point of `paper/<SET>.json` (a recipe and its `--set`s) through the design step and the ideal estimate and writes `paper/data/<SET>.csv`, one row per point; `--run` also runs each point through `flow --energy` (in the image, `-j` at once, into `out/paper/<SET>/<id>/`); `--only ID ...` replaces those rows in the file as it is. Without `--run` a row keeps its run columns while its recipe and sets are unchanged. `paper/README.md` lists the sets and the columns.
+`pixi run paper SET` puts every point of `paper/<SET>.json` (a recipe and its `--set`s) through the design step and the ideal estimate and writes `paper/data/<SET>.csv`, one row per point; `--run` also runs each point through `flow --energy` (in the image, `-j` at once, into `out/paper/<SET>/<id>/`); `--only ID ...` replaces those rows in the file as it is; `--run --reuse` reads a point's finished run in `out/paper/<SET>/<id>/` again instead of running it (for a change in how a run is counted). Without `--run` a row keeps its run columns while its recipe and sets are unchanged. `paper/README.md` lists the sets and the columns.
 
 ```bash
 pixi run paper limits

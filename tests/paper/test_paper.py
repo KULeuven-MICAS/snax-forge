@@ -137,6 +137,24 @@ def test_the_estimate_alone_keeps_the_run_columns(tmp_path, monkeypatch):
     assert (row["passed"], row["status"]) == ("False", "flow failed: check FAILED")
 
 
+def test_reuse_reads_a_finished_run_again_without_the_flow(tmp_path, monkeypatch):
+    monkeypatch.setattr(paper, "OUT", tmp_path)
+    p, platform = point("forms", "mvt_column")
+    for f in ("energy/energy.json", "run/profile.json"):
+        (tmp_path / "forms" / "mvt_column" / f).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "forms" / "mvt_column" / f).write_text("{}")
+
+    def no_flow(*args, **kwargs):
+        raise AssertionError("the flow ran")
+
+    monkeypatch.setattr(paper.subprocess, "run", no_flow)
+    monkeypatch.setattr(paper, "counted", lambda out: {"run_cycles": 1, "out": out})
+    row = paper.run_row(p, platform, reuse=True)
+    assert row == {"run_cycles": 1, "out": tmp_path / "forms" / "mvt_column"}
+    with pytest.raises(AssertionError, match="the flow ran"):
+        paper.run_row(p, platform)
+
+
 @pytest.mark.slow  # the inner arrays' reference checks at 64³ take about a minute each
 def test_the_inner_array_at_128_beats_the_outer_one():
     """The README's matmul line: the estimate of the column form and both arrays at 64³."""
