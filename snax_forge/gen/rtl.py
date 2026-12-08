@@ -251,10 +251,6 @@ def check_unit(acc: Description, unit: Unit, cat: Mapping[str, Any]) -> None:
     if unit.datapath not in cat:
         raise GenError("gen.catalogue", f"unit {unit.name}: datapath {unit.datapath!r} is not in "
                        f"the catalogue {sorted(cat)}")  # fmt: skip
-    held = [b for b, p in unit.ports.items() if p.seed_parts]
-    if held:  # SNAX-GVSoC takes a held seed, the Chisel not yet
-        raise GenError("gen.hold_seed", f"unit {unit.name}: seed {held[0]} is held (hold_seed), "
-                       "which the Chisel does not build yet; unhold_seed for the RTL")  # fmt: skip
     sig = cat[unit.datapath]
     params = fill(acc, unit, sig)
     check_params(unit.datapath, params, sig["params"])

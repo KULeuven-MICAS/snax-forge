@@ -1,11 +1,12 @@
 """A held seed on KWS's conv, ``conv2d_int_v1`` at its defaults (3 × 2 pixels, 16 output
 channels): the bias b[co], the same for every pixel, read once into the unit in parts of a
 narrower streamer; the crossbar inputs, the beats and the cycles the estimate gives, LOWER's
-streamer and SEED_JOBS, and the description SNAX-GVSoC reads; the RTL refuses it until the Chisel
-takes one."""
+streamer and SEED_JOBS, and the description SNAX-GVSoC reads and the Chisel builds."""
 
 from __future__ import annotations
 
+import re
+import shutil
 from functools import cache
 
 import pytest
@@ -16,8 +17,7 @@ from snax_forge.design.streamers import resolve
 from snax_forge.estimate import estimate
 from snax_forge.estimate.data import ports
 from snax_forge.gen.accelerator import describe
-from snax_forge.gen.blocks import GenError
-from snax_forge.gen.rtl import catalogue, check_unit
+from snax_forge.gen.rtl import catalogue, check_unit, elaborate
 from snax_forge.lower import task_list
 from snax_forge.lower.tasks import Configure
 from snax_forge.sandbox import SandboxError, hold_seed, unhold_seed
@@ -92,14 +92,30 @@ def test_lower_reads_the_parts_once_and_writes_the_jobs_a_load_starts():
     assert all("seed_jobs" not in str(s.values) for s in plain if isinstance(s, Configure))
 
 
-def test_the_description_holds_its_parts_and_the_rtl_waits_for_the_chisel(tmp_path):
+def test_the_description_holds_its_parts_and_the_rtl_takes_it(tmp_path):
     """accelerator.json: the seed port's parts and the unit's SEED_JOBS CSR, which SNAX-GVSoC
-    reads; gen-rtl refuses it until the Chisel builds a held seed."""
+    reads and gen-rtl's checks take."""
     point = DesignPoint.of(design(held()), "conv")
     acc = describe(point, str(tmp_path / "design_point.json"))
     (mac,) = [u for g in acc.groups for u in g.units if u.name == "mac"]
     assert mac.ports["seed"].seed_parts == 4
     assert "SEED_JOBS" in [c.name for c in mac.csrs]
     validate("accelerator", acc.to_dict())
-    with pytest.raises(GenError, match="unhold_seed for the RTL"):
-        check_unit(acc, mac, catalogue())
+    check_unit(acc, mac, catalogue())
+
+
+@pytest.mark.skipif(shutil.which("sbt") is None, reason="no sbt: the hw environment's")
+def test_a_held_seed_emits(tmp_path):
+    """Emit builds the held conv: the seed's reader a part wide (WORDS of its 8 words), the
+    register of its 4 parts in the wrapper, the load state in the group's control unit."""
+    acc = describe(DesignPoint.of(design(held()), "conv"), str(tmp_path / "design_point.json"))
+    spec = tmp_path / "accelerator.json"
+    spec.write_text(acc.to_json())
+    elaborate(spec, tmp_path / "rtl")
+    sv = {p.stem: p.read_text() for p in (tmp_path / "rtl" / "sv").glob("*.sv")}
+    (wrapper,) = [t for n, t in sv.items() if n.endswith("_shell_wrapper")]
+    (ctrl,) = [t for n, t in sv.items() if n.endswith("_ctrl") and n != f"{acc.tag}_ctrl"]
+    seed = acc.accelerators[0].inputs.index("mac.seed")
+    assert re.search(rf"input\s+\[{WORDS * 64 - 1}:0\]\s+stream2acc_{seed}_data_i\b", wrapper)
+    assert all(f"mac_seed_reg_{p}" in wrapper for p in range(4))
+    assert all(f"mac_seed_{r}" in ctrl for r in ("jobs_counter", "loaded", "part"))
