@@ -36,6 +36,7 @@ def test_the_sets_load_with_unique_ids_and_full_range_data():
         ("mlp_grid", 72),
         ("ip_grid", 113),
         ("tf_grid", 15),
+        ("mlp_array_grid", 57),
     ):
         _, points = paper.load_set(name)
         assert len(points) == n
