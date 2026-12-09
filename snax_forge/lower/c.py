@@ -76,7 +76,8 @@ def job_values(inst: Instance, values: Mapping[str, int], fixed: bool = False) -
     ``JOBS`` = n / T and, for a fold, ``JOB_BEATS`` = T, none when its T is ``fixed``
     (the description's ``params.T``), then a bank's ``ROWS``; T is 1 for a unit without a
     fold, and T = 0 is an empty run (JOBS 0); a carried unit's ``CARRY``, its jobs before its first
-    revisit; a holding unit's ``HOLD_BEATS``, its H; each typed port's ``<PORT>_TYPE``."""
+    revisit; a held seed's ``SEED_JOBS``, the jobs one load of its parts starts; a holding
+    unit's ``HOLD_BEATS``, its H; each typed port's ``<PORT>_TYPE``."""
     rate = fold_rate(inst)
     t = 1 if rate is None else values[rate]
     out = {"JOBS": values["n"] // t if t else 0}
@@ -84,6 +85,7 @@ def job_values(inst: Instance, values: Mapping[str, int], fixed: bool = False) -
         out["JOB_BEATS"] = t
     out |= {"ROWS": rows} if (rows := bank_rows(inst)) > 1 else {}
     out |= {"CARRY": values["carry"]} if "carry" in values else {}
+    out |= {"SEED_JOBS": values["seed_jobs"]} if "seed_jobs" in values else {}
     out |= {"HOLD_BEATS": values["hold"]} if "hold" in values else {}
     return out | {f"{p.upper()}_TYPE": t for p, t in values.get("types", {}).items()}
 
@@ -100,7 +102,7 @@ def job_writes(units: Mapping[str, Instance], values: Mapping[str, Any], fixed: 
     by unit, the group's units in order) JOBS = n_s / T_s of its last unit s (its firings, T 1
     unless a fold: n_u / ∏ T_v over its first unit u and its folds v, but for a bank fed over a
     held link), then each fold's JOB_BEATS but those in ``fixed`` (CONTRACTS, "Task
-    list"), then each bank's ROWS, each carried unit's CARRY and each holding unit's
+    list"), then each bank's ROWS, each carried unit's CARRY, each held seed's SEED_JOBS and each holding unit's
     HOLD_BEATS, then each typed port's ``<PORT>_TYPE``. A group of several ``chains`` (each head to sink) writes
     one JOBS per chain, ``JOBS_<SINK>``, at its sink."""
     if "n" in values:
@@ -117,6 +119,7 @@ def job_writes(units: Mapping[str, Instance], values: Mapping[str, Any], fixed: 
     out += [(u, "JOB_BEATS", v) for u, v in folds.items() if u not in fixed]
     out += [(u, "ROWS", r) for u in values if (r := bank_rows(units[u])) > 1]
     out += [(u, "CARRY", v["carry"]) for u, v in values.items() if "carry" in v]
+    out += [(u, "SEED_JOBS", v["seed_jobs"]) for u, v in values.items() if "seed_jobs" in v]
     out += [(u, "HOLD_BEATS", v["hold"]) for u, v in values.items() if "hold" in v]
     return out + [(u, f"{p.upper()}_TYPE", t) for u, v in values.items()
                   for p, t in v.get("types", {}).items()]  # fmt: skip

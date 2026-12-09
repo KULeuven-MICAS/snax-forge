@@ -1,0 +1,24 @@
+{
+  "name": "tf_grid",
+  "about": "One transformer encoder layer (encoder_int) at L 32, D 64, 4 heads, F 256 over the inner array's shape (M_u rows x N_u column copies x K_u reduction lanes) and the SIMD units' W, in two branches: T1 shared, every product on one array and every tail and softmax step a task through L1 (encoder_int_v1, its containers placed by reuse), and T2 linked, the requant linked behind the array and the row sum into recip (encoder_int_v2); 4 x 16 x 8 left out (8 x 8 x 8's cycles, inputs and area), every point past 128 crossbar inputs left out; staggered; the last graph checked",
+  "platform": "platforms/snax_forge.json",
+  "sets": ["design.data=full", "memory.passes.layout=staggered", "L=32", "D=64", "F=256"],
+  "check": "last",
+  "points": [
+  {"id": "t1_4x8x8_w8", "kernel": "encoder_int", "branch": "T1 shared", "label": "4 × 8 × 8, W = 8", "recipe": "recipes/dl/encoder_int_v1.json", "sets": ["M_u=4", "N_u=8", "K_u=8", "W=8", "W_r=1", "W_c=8", "W_q=8", "memory.passes.placement=reuse"]},
+  {"id": "t1_4x8x8_w16", "kernel": "encoder_int", "branch": "T1 shared", "label": "4 × 8 × 8, W = 16", "recipe": "recipes/dl/encoder_int_v1.json", "sets": ["M_u=4", "N_u=8", "K_u=8", "W=16", "W_r=1", "W_c=16", "W_q=16", "memory.passes.placement=reuse"]},
+  {"id": "t1_4x8x8_w32", "kernel": "encoder_int", "branch": "T1 shared", "label": "4 × 8 × 8, W = 32", "recipe": "recipes/dl/encoder_int_v1.json", "sets": ["M_u=4", "N_u=8", "K_u=8", "W=32", "W_r=2", "W_c=16", "W_q=16", "memory.passes.placement=reuse"]},
+  {"id": "t1_8x8x8_w8", "kernel": "encoder_int", "branch": "T1 shared", "label": "8 × 8 × 8, W = 8", "recipe": "recipes/dl/encoder_int_v1.json", "sets": ["M_u=8", "N_u=8", "K_u=8", "W=8", "W_r=1", "W_c=8", "W_q=8", "memory.passes.placement=reuse"]},
+  {"id": "t1_8x8x8_w16", "kernel": "encoder_int", "branch": "T1 shared", "label": "8 × 8 × 8, W = 16", "recipe": "recipes/dl/encoder_int_v1.json", "sets": ["M_u=8", "N_u=8", "K_u=8", "W=16", "W_r=1", "W_c=16", "W_q=16", "memory.passes.placement=reuse"]},
+  {"id": "t1_8x8x8_w32", "kernel": "encoder_int", "branch": "T1 shared", "label": "8 × 8 × 8, W = 32", "recipe": "recipes/dl/encoder_int_v1.json", "sets": ["M_u=8", "N_u=8", "K_u=8", "W=32", "W_r=2", "W_c=16", "W_q=16", "memory.passes.placement=reuse"]},
+  {"id": "t1_8x16x8_w8", "kernel": "encoder_int", "branch": "T1 shared", "label": "8 × 16 × 8, W = 8", "recipe": "recipes/dl/encoder_int_v1.json", "sets": ["M_u=8", "N_u=16", "K_u=8", "W=8", "W_r=1", "W_c=8", "W_q=8", "memory.passes.placement=reuse"]},
+  {"id": "t1_16x8x8_w8", "kernel": "encoder_int", "branch": "T1 shared", "label": "16 × 8 × 8, W = 8", "recipe": "recipes/dl/encoder_int_v1.json", "sets": ["M_u=16", "N_u=8", "K_u=8", "W=8", "W_r=1", "W_c=8", "W_q=8", "memory.passes.placement=reuse"]},
+  {"id": "t2_4x8x8_w8", "kernel": "encoder_int", "branch": "T2 linked", "label": "4 × 8 × 8, W = 8", "recipe": "recipes/dl/encoder_int_v2.json", "sets": ["M_u=4", "N_u=8", "K_u=8", "W=8", "W_q=8"]},
+  {"id": "t2_4x8x8_w16", "kernel": "encoder_int", "branch": "T2 linked", "label": "4 × 8 × 8, W = 16", "recipe": "recipes/dl/encoder_int_v2.json", "sets": ["M_u=4", "N_u=8", "K_u=8", "W=16", "W_q=16"]},
+  {"id": "t2_4x8x8_w32", "kernel": "encoder_int", "branch": "T2 linked", "label": "4 × 8 × 8, W = 32", "recipe": "recipes/dl/encoder_int_v2.json", "sets": ["M_u=4", "N_u=8", "K_u=8", "W=32", "W_q=16"]},
+  {"id": "t2_8x8x8_w8", "kernel": "encoder_int", "branch": "T2 linked", "label": "8 × 8 × 8, W = 8", "recipe": "recipes/dl/encoder_int_v2.json", "sets": ["M_u=8", "N_u=8", "K_u=8", "W=8", "W_q=8"]},
+  {"id": "t2_8x8x8_w16", "kernel": "encoder_int", "branch": "T2 linked", "label": "8 × 8 × 8, W = 16", "recipe": "recipes/dl/encoder_int_v2.json", "sets": ["M_u=8", "N_u=8", "K_u=8", "W=16", "W_q=16"]},
+  {"id": "t2_8x8x8_w32", "kernel": "encoder_int", "branch": "T2 linked", "label": "8 × 8 × 8, W = 32", "recipe": "recipes/dl/encoder_int_v2.json", "sets": ["M_u=8", "N_u=8", "K_u=8", "W=32", "W_q=16"]},
+  {"id": "t2_16x8x8_w8", "kernel": "encoder_int", "branch": "T2 linked", "label": "16 × 8 × 8, W = 8", "recipe": "recipes/dl/encoder_int_v2.json", "sets": ["M_u=16", "N_u=8", "K_u=8", "W=8", "W_q=8"]}
+  ]
+}

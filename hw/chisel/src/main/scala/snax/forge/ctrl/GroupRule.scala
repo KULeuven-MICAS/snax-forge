@@ -9,7 +9,8 @@ import chisel3.util._
   * each fed by one link (snax_group.cpp's inputs left ""); `seeded`, its last outer input a fold's seed, one beat per
   * job; `rows`, a bank's rows R (1 without one); `hold`, its outer inputs read once a row and kept; `carry`, its seed
   * carried, 0 on its first CARRY jobs; `holdBeats`, a unit without a bank whose held inputs are kept for its HOLD_BEATS
-  * firings (the csr's).
+  * firings (the csr's); `seedParts`, its seed held (0: not held), a register loaded in that many parts once every
+  * SEED_JOBS jobs (the csr's).
   */
 case class UnitDesc(
   name:      String,
@@ -23,25 +24,30 @@ case class UnitDesc(
   rows:      Int      = 1,
   hold:      Seq[Int] = Nil,
   carry:     Boolean  = false,
-  holdBeats: Boolean  = false
+  holdBeats: Boolean  = false,
+  seedParts: Int      = 0
 ) {
-  require(latency                  >= 0, s"$name: latency must be 0 or more, got $latency")
-  require(ii                       >= 1, s"$name: ii must be 1 or more, got $ii")
-  require(span                     >= 1, s"$name: span must be 1 or more, got $span")
-  require(inputs                   >= 0, s"$name: inputs must be 0 or more, got $inputs")
-  require(!seeded || inputs        >= 1, s"$name: a seeded unit's seed is one of its outer inputs")
-  require(rows                     >= 1, s"$name: rows must be 1 or more, got $rows")
+  require(latency                    >= 0, s"$name: latency must be 0 or more, got $latency")
+  require(ii                         >= 1, s"$name: ii must be 1 or more, got $ii")
+  require(span                       >= 1, s"$name: span must be 1 or more, got $span")
+  require(inputs                     >= 0, s"$name: inputs must be 0 or more, got $inputs")
+  require(!seeded || inputs          >= 1, s"$name: a seeded unit's seed is one of its outer inputs")
+  require(rows                       >= 1, s"$name: rows must be 1 or more, got $rows")
   require(rows == 1 || !fixedT.contains(1), s"$name: a bank of $rows rows has T above 1")
   require(
     hold.isEmpty || rows > 1 || holdBeats,
     s"$name: inputs $hold held, but it has neither a bank nor HOLD_BEATS; a hold counts the bank's rows or H"
   )
-  require(!holdBeats || (rows == 1 && hold.nonEmpty), s"$name: HOLD_BEATS is a unit's without a bank that holds")
+  require(!holdBeats || (rows == 1   && hold.nonEmpty), s"$name: HOLD_BEATS is a unit's without a bank that holds")
   require(
     hold.forall(j => 0 <= j && j < inputs - (if (seeded) 1 else 0)),
     s"$name: inputs $hold held are not outer inputs of its own (not its seed)"
   )
   require(!carry || seeded, s"$name: a carried seed is a seeded unit's")
+  require(
+    seedParts == 0 || (seedParts > 0 && seeded && rows == 1 && !carry),
+    s"$name: seed_parts $seedParts; a held seed is a seeded unit's, not a bank's nor carried, in one part or more"
+  )
 }
 
 /** A link of a group, by unit index (SnaxGroupRule's Link): unit `from`'s output into input `toInput` of unit `to` (its
@@ -232,16 +238,25 @@ case class GroupDesc(
       s"group $name: ${u.name}, ${if (u.carry) "its seed carried" else s"a bank of ${u.rows} rows"}, is a chain's sink"
     )
 
-  /** The banked units, the units with a carried seed and those holding without a bank, in unit order: their ROWS, CARRY
-    * and HOLD_BEATS in the settings.
+  /** The banked units, the units with a carried seed, those with a held seed and those holding without a bank, in unit
+    * order: their ROWS, CARRY, SEED_JOBS and HOLD_BEATS in the settings.
     */
-  val banks:   Seq[Int] = units.indices.filter(units(_).rows > 1)
-  val carried: Seq[Int] = units.indices.filter(units(_).carry)
-  val holders: Seq[Int] = units.indices.filter(units(_).holdBeats)
+  val banks:     Seq[Int] = units.indices.filter(units(_).rows > 1)
+  val carried:   Seq[Int] = units.indices.filter(units(_).carry)
+  val heldSeeds: Seq[Int] = units.indices.filter(units(_).seedParts > 0)
+  val holders:   Seq[Int] = units.indices.filter(units(_).holdBeats)
 
   /** The settings its control unit reads from the csr, `bits` the job_width. */
   def settings(bits: Int): GroupSettings =
-    new GroupSettings(open.size, bits, outputs.size, banks.map(units(_).rows), carried.size, holders.size)
+    new GroupSettings(
+      open.size,
+      bits,
+      outputs.size,
+      banks.map(units(_).rows),
+      carried.size,
+      holders.size,
+      heldSeeds.size
+    )
 
   /** The units whose T is a JOB_BEATS (the csr's, read live), in unit order. */
   def open: Seq[UnitDesc] = units.filter(_.fixedT.isEmpty)
@@ -250,7 +265,8 @@ case class GroupDesc(
   def buffers: Seq[Int] = links.indices.filter(links(_).depth > 0)
 
   /** Unit k's enables to its datapath. */
-  def enables(k: Int): UnitEnables = new UnitEnables(units(k).span, units(k).rows, units(k).carry, holding(k))
+  def enables(k: Int): UnitEnables =
+    new UnitEnables(units(k).span, units(k).rows, units(k).carry, holding(k), units(k).seedParts)
 }
 
 /** A Decoupled port split in two: its data goes to the datapath, its valid and ready to the controller. */
@@ -265,9 +281,11 @@ class Handshake extends Bundle {
   * the firing), `adv` (its pipeline advances: not frozen) and `give` (a result pushed into its link or the outer
   * output); a bank's (`rows` > 1) `row`, the row its firing adds into, and `drain`, the row its output shows; a carried
   * seed's `useSeed`, its seed given to the datapath, else 0; with a held link into it (`held`), `take`, its held link's
-  * beat taken into the hold register (a firing at row 0).
+  * beat taken into the hold register (a firing at row 0); with a held seed of P `seedParts`, `pop`, a part of its seed
+  * taken from its reader into the seed's register, and `part`, which (0 to P − 1).
   */
-class UnitEnables(span: Int, rows: Int = 1, carry: Boolean = false, held: Boolean = false) extends Bundle {
+class UnitEnables(span: Int, rows: Int = 1, carry: Boolean = false, held: Boolean = false, seedParts: Int = 0)
+    extends Bundle {
   val fire    = Output(Bool())
   val first   = Output(Bool())
   val read    = Output(Bool())
@@ -278,6 +296,8 @@ class UnitEnables(span: Int, rows: Int = 1, carry: Boolean = false, held: Boolea
   val drain   = Option.when(rows > 1)(Output(UInt(log2Ceil(rows).W)))
   val useSeed = Option.when(carry)(Output(Bool()))
   val take    = Option.when(held)(Output(Bool()))
+  val pop     = Option.when(seedParts > 0)(Output(Bool()))
+  val part    = Option.when(seedParts > 0)(Output(UInt((log2Ceil(seedParts) max 1).W)))
 }
 
 /** A halo's enables: `load` (`HaloLink`'s pin: a fill, steady or flush load) and `zero` (a flush load, its input zeros
@@ -339,6 +359,16 @@ class LinkEnables(depth: Int) extends Bundle {
   *
   * A unit without a bank that holds (`holdBeats`): its count (`<unit>_hold_count`, its firings mod HOLD_BEATS, the
   * csr's) is a register of its own; a held input needs its beat, and is ready, only at count 0, as a bank's at ρ = 0.
+  *
+  * A held seed (`seedParts` P > 0): the wrapper keeps the seed's beat in a register, filled a part a pop, and the
+  * datapath takes it on every job's first firing. The unit loads it at the first beat (d = 0) of every SEED_JOBS-th job
+  * from the run's start: there it pops the P parts (`pop` and `part`, the seed's ready), one a cycle while the seed's
+  * reader has a beat and the unit has results left, busy whether or not the unit is frozen, then fires in a later
+  * cycle; its other jobs fire with no pop. Its load state is three registers: `<unit>_seed_jobs_counter`, its jobs mod
+  * SEED_JOBS (stepped on its giving firing, wrapping when + 1 reaches SEED_JOBS, so a SEED_JOBS of 0 is 1),
+  * `<unit>_seed_loaded`, the load at that counter's 0 in (set by the last part's pop, cleared by the giving firing),
+  * and `<unit>_seed_part`, the part to pop (at P > 1): SnaxGroupRule's seed_loads ≤ job / SEED_JOBS is a load wanted at
+  * counter 0 and not loaded.
   *
   * A held link into a bank is the same: its buffer's beat is needed and popped only at ρ = 0 (`take`, for the wrapper's
   * hold register), so a result of its producer feeds ROWS of the bank's firings and the producer's digit for the bank
@@ -421,9 +451,10 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
   private def live(k: Int): Option[UInt] = Some(open.indexOf(k)).filter(_ >= 0).map(io.settings.beats(_))
 
   /** A bank's ROWS and a carried seed's CARRY, the csr's, live. */
-  private def rowsOf(k:  Int): UInt = io.settings.rows.get(desc.banks.indexOf(k))
-  private def carryOf(k: Int): UInt = io.settings.carry.get(desc.carried.indexOf(k))
-  private def holdOf(k:  Int): UInt = io.settings.hold.get(desc.holders.indexOf(k))
+  private def rowsOf(k:     Int): UInt = io.settings.rows.get(desc.banks.indexOf(k))
+  private def carryOf(k:    Int): UInt = io.settings.carry.get(desc.carried.indexOf(k))
+  private def holdOf(k:     Int): UInt = io.settings.hold.get(desc.holders.indexOf(k))
+  private def seedJobsOf(k: Int): UInt = io.settings.seedJobs.get(desc.heldSeeds.indexOf(k))
 
   /** Unit k's T: its JOB_BEATS, or its fixed T. */
   private def tOf(k: Int): UInt = live(k).getOrElse(descs(k).fixedT.get.U)
@@ -455,27 +486,32 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
   // after it with T != 1, then its jobs digit g); the II gap (has_fired and last_fire; none at II 1), the pipeline
   // (slots, v(L-1) the head), the lane
   private class UnitState(val k: Int) {
-    val u      = descs(k)
-    val d      = u.fixedT match {
+    val u          = descs(k)
+    val d          = u.fixedT match {
       case Some(1) => 0.U(1.W)
       case t       => counter(t, s"${u.name}_job_beats_counter")
     }
-    val digits =
+    val digits     =
       if (borrows(k)) Nil
       else
         after(k).filter(descs(_).fixedT != Some(1)).map { j =>
           j -> counter(descs(j).fixedT, s"${u.name}_${descs(j).name}_job_beats_counter")
         }
-    val dInc   = d + 1.U
-    val g      = if (borrows(k)) None else Some(RegInit(0.U(jobWidth.W)).suggestName(s"${u.name}_jobs_counter"))
-    val gInc   = g.map(_ + 1.U)
-    val gap    = if (u.ii == 1) 0.U(1.W) else RegInit(0.U(log2Ceil(u.ii + 1).W)).suggestName(s"${u.name}_gap")
-    val v      = RegInit(VecInit(Seq.fill(u.latency max 1)(false.B))).suggestName(s"${u.name}_v")
-    val lane   = RegInit(0.U(log2Ceil(u.span).W)).suggestName(s"${u.name}_lane")
+    val dInc       = d + 1.U
+    val g          = if (borrows(k)) None else Some(RegInit(0.U(jobWidth.W)).suggestName(s"${u.name}_jobs_counter"))
+    val gInc       = g.map(_ + 1.U)
+    val gap        = if (u.ii == 1) 0.U(1.W) else RegInit(0.U(log2Ceil(u.ii + 1).W)).suggestName(s"${u.name}_gap")
+    val v          = RegInit(VecInit(Seq.fill(u.latency max 1)(false.B))).suggestName(s"${u.name}_v")
+    val lane       = RegInit(0.U(log2Ceil(u.span).W)).suggestName(s"${u.name}_lane")
     // A bank's row, the beat mod ROWS, the only register a bank adds to the control
-    val row    = Option.when(u.rows > 1)(RegInit(0.U(log2Ceil(u.rows).W)).suggestName(s"${u.name}_row"))
+    val row        = Option.when(u.rows > 1)(RegInit(0.U(log2Ceil(u.rows).W)).suggestName(s"${u.name}_row"))
     // NB (D227): without a bank, its firings mod HOLD_BEATS, a counter of its own
-    val held   = Option.when(u.holdBeats)(RegInit(0.U(jobWidth.W)).suggestName(s"${u.name}_hold_count"))
+    val held       = Option.when(u.holdBeats)(RegInit(0.U(jobWidth.W)).suggestName(s"${u.name}_hold_count"))
+    // NB (D226): a held seed's load state: its jobs mod SEED_JOBS, the load at 0 in, the part to pop
+    val seedJob    = Option.when(u.seedParts > 0)(RegInit(0.U(jobWidth.W)).suggestName(s"${u.name}_seed_jobs_counter"))
+    val seedLoaded = Option.when(u.seedParts > 0)(RegInit(false.B).suggestName(s"${u.name}_seed_loaded"))
+    val seedPart   =
+      Option.when(u.seedParts > 1)(RegInit(0.U(log2Ceil(u.seedParts).W)).suggestName(s"${u.name}_seed_part"))
   }
   private val st = descs.indices.map(new UnitState(_))
 
@@ -520,6 +556,21 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
 
   /** Whether unit k has results left to give (g_k != R_k): its own jobs digit's, or its consumer's test. */
   private def left(k: Int): Bool = st(k).g.map(_ =/= jobsOf(k)).getOrElse(left(succ(k).get))
+
+  // NB (D226): a held seed's load comes before the job it seeds: wanted at that job's first beat, never before (no
+  // prefetch), its P pops one a cycle while the seed's reader has a beat, so a load adds P cycles; SNAX-GVSoC's
+  // SnaxGroupRule must time it the same
+  private val loading = descs.indices.map { k =>
+    val s = st(k)
+    Option.when(descs(k).seedParts > 0)(
+      WireDefault(s.d === 0.U && s.seedJob.get === 0.U && !s.seedLoaded.get).suggestName(s"${descs(k).name}_loading")
+    )
+  }
+  private val seedPop = descs.indices.map { k =>
+    loading(k).map(l =>
+      WireDefault(busy && l && left(k) && io.in(k).last.valid).suggestName(s"${descs(k).name}_seed_pop")
+    )
+  }
 
   // Per buffer (SnaxGroupRule's LinkState): occupancy and the ring's write and read pointers, named after the link's
   // ends, `<from>_<to>_...` (a wire's are unused)
@@ -569,6 +620,8 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
       inputs(k) := (if (u.hold.nonEmpty && !u.seeded) // NB (D190): a held input's beat only on a row's first firing
                       io.in(k).zipWithIndex.map { case (p, j) => p.valid || heldOff(k, j) }.reduce(_ && _)
                     else if (!u.seeded) io.in(k).indices.map(valid(k, _)).foldLeft(true.B)(_ && _)
+                    else if (u.rows == 1 && u.seedParts > 0) // NB (D226): a held seed's job waits for its load
+                      io.in(k).indices.init.map(valid(k, _)).foldLeft(true.B)(_ && _) && !loading(k).get
                     else if (u.rows == 1) // the seed only on the job's first beat
                       io.in(k).indices.init.map(valid(k, _)).foldLeft(true.B)(_ && _) &&
                       (s.d =/= 0.U || io.in(k).last.valid)
@@ -660,6 +713,7 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
     k      <- 0 until n
     (p, j) <- io.in(k).zipWithIndex
   } p.ready := (if (source(k, j).nonEmpty) pass.pop(hs.indexOf(source(k, j).get)) // NB (D211): the halo's pop
+                else if (descs(k).seeded && j == descs(k).inputs - 1 && descs(k).seedParts > 0) seedPop(k).get
                 else if (descs(k).seeded && j == descs(k).inputs - 1 && descs(k).rows > 1) fire(k) && first(k)
                 else if (descs(k).seeded && j == descs(k).inputs - 1) fire(k) && st(k).d === 0.U
                 else if (descs(k).hold.contains(j)) fire(k) && !heldOff(k, j)
@@ -686,6 +740,8 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
     // NB (D192): the carried seed's value is the datapath's only from the CARRY-th job on, its jobs counter
     for (u <- e.useSeed) u := WireDefault(st(k).g.get >= carryOf(k)).suggestName(s"${descs(k).name}_use_seed")
     for (t <- e.take) t    := WireDefault(pass.taken(k)).suggestName(s"${descs(k).name}_take")
+    for (p <- e.pop) p     := seedPop(k).get
+    for (p <- e.part) p    := st(k).seedPart.getOrElse(0.U)
   }
 
   /** A buffer's take: its consumer's firing, a held link's on a row's first, a halo's pop. */
@@ -720,8 +776,9 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
 
   // The class, judged at the sinks (step()'s busy and waits, then its cls)
   // NB (D211): a fill load is busy; a fill waiting on its reader (its source with beats left) is stall_in
+  // NB (D226): a held seed's pop is busy, frozen or not
   private val isBusy = ((0 until n).map(k => !frozen(k) && (fire(k) || read(k) || st(k).gap =/= 0.U)) ++
-    pass.fills).reduce(_ || _)
+    pass.fills ++ seedPop.flatten).reduce(_ || _)
   private val waits  = ((0 until n).map(k => !frozen(k) && wants(k) && !inputs(k)) ++
     hs.collect { case x if x.h.input.nonEmpty => busy && x.filling && x.left && !io.in(x.k)(x.h.input.get).valid })
     .reduce(_ || _)
@@ -801,6 +858,9 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
       s.lane                         := 0.U
       s.row.foreach(_ := 0.U)
       s.held.foreach(_ := 0.U)
+      s.seedJob.foreach(_ := 0.U)
+      s.seedLoaded.foreach(_ := false.B)
+      s.seedPart.foreach(_ := 0.U)
     }
     for (x <- hs) {
       x.fill                                := 0.U
@@ -837,6 +897,14 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
       } else {
         for (h <- s.held) h := Mux(h +& 1.U === holdOf(k), 0.U, h + 1.U)
         if (descs(k).fixedT != Some(1)) s.d := Mux(gives(k), 0.U, s.dInc)
+        // a held seed's job done: the next job's load is wanted when its jobs counter wraps
+        for {
+          j <- s.seedJob
+          l <- s.seedLoaded
+        } when(gives(k)) {
+          j := Mux(j +& 1.U >= seedJobsOf(k), 0.U, j + 1.U)
+          l := false.B
+        }
         // A giving firing counts in mixed radix: each digit wraps at its unit's T and carries into the next, the last
         // into the jobs digit
         when(gives(k)) {
@@ -853,6 +921,16 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
           } when(carry) { g := inc }
         }
       }
+    }
+    // A held seed's pop: the part counter steps, the last part's pop marks the load in
+    for {
+      (k, p)    <- descs.indices.zip(seedPop)
+      pop       <- p
+    } when(pop) {
+      val s    = st(k)
+      val last = s.seedPart.map(_ === (descs(k).seedParts - 1).U).getOrElse(true.B)
+      for (x <- s.seedPart) x := Mux(last, 0.U, x + 1.U)
+      when(last) { s.seedLoaded.get := true.B }
     }
     when(done) { busy := false.B }
   }

@@ -1,0 +1,268 @@
+{
+ "name": "kws_grid_draft",
+ "about": "Keyword spotting's held-bias designs over the conv's lanes (16, 32, 64), the depthwise's channels a beat (8, 16) and the pointwise's input and output channels a beat (8, 16 each), the pool and classifier at 8: separate accelerators (ds_cnn_v1_2) and shared movers sharing what fits (ds_cnn_v1_3 with the pointwise on them at 8 x 8, ds_cnn_v1_4 with the pointwise apart when wider); padded_rows; the last graph checked",
+ "platform": "platforms/snax_forge.json",
+ "sets": [
+  "design.data=full",
+  "memory.passes.layout=padded_rows",
+  "H=25",
+  "W=5",
+  "C=64",
+  "N=12"
+ ],
+ "check": false,
+ "points": [
+  {
+   "id": "shr_c16_dw8_pw8x16",
+   "kernel": "ds_cnn",
+   "branch": "shared",
+   "label": "conv 16 lanes, DW 8 channels, PW 16 in \u00d7 8 out, PW apart",
+   "W": 744,
+   "recipe": "recipes/dl/ds_cnn_v1_4.json",
+   "sets": [
+    "C_d=4",
+    "C_u=8",
+    "N_u=8",
+    "K_u=16"
+   ]
+  },
+  {
+   "id": "shr_c16_dw8_pw16x8",
+   "kernel": "ds_cnn",
+   "branch": "shared",
+   "label": "conv 16 lanes, DW 8 channels, PW 8 in \u00d7 16 out, PW apart",
+   "W": 744,
+   "recipe": "recipes/dl/ds_cnn_v1_4.json",
+   "sets": [
+    "C_d=4",
+    "C_u=8",
+    "N_u=16",
+    "K_u=8"
+   ]
+  },
+  {
+   "id": "shr_c16_dw8_pw16x16",
+   "kernel": "ds_cnn",
+   "branch": "shared",
+   "label": "conv 16 lanes, DW 8 channels, PW 16 in \u00d7 16 out, PW apart",
+   "W": 1384,
+   "recipe": "recipes/dl/ds_cnn_v1_4.json",
+   "sets": [
+    "C_d=4",
+    "C_u=8",
+    "N_u=16",
+    "K_u=16"
+   ]
+  },
+  {
+   "id": "shr_c16_dw16_pw8x16",
+   "kernel": "ds_cnn",
+   "branch": "shared",
+   "label": "conv 16 lanes, DW 16 channels, PW 16 in \u00d7 8 out, PW apart",
+   "W": 816,
+   "recipe": "recipes/dl/ds_cnn_v1_4.json",
+   "sets": [
+    "C_d=4",
+    "C_u=16",
+    "N_u=8",
+    "K_u=16"
+   ]
+  },
+  {
+   "id": "shr_c16_dw16_pw16x8",
+   "kernel": "ds_cnn",
+   "branch": "shared",
+   "label": "conv 16 lanes, DW 16 channels, PW 8 in \u00d7 16 out, PW apart",
+   "W": 816,
+   "recipe": "recipes/dl/ds_cnn_v1_4.json",
+   "sets": [
+    "C_d=4",
+    "C_u=16",
+    "N_u=16",
+    "K_u=8"
+   ]
+  },
+  {
+   "id": "shr_c16_dw16_pw16x16",
+   "kernel": "ds_cnn",
+   "branch": "shared",
+   "label": "conv 16 lanes, DW 16 channels, PW 16 in \u00d7 16 out, PW apart",
+   "W": 1456,
+   "recipe": "recipes/dl/ds_cnn_v1_4.json",
+   "sets": [
+    "C_d=4",
+    "C_u=16",
+    "N_u=16",
+    "K_u=16"
+   ]
+  },
+  {
+   "id": "shr_c32_dw8_pw8x16",
+   "kernel": "ds_cnn",
+   "branch": "shared",
+   "label": "conv 32 lanes, DW 8 channels, PW 16 in \u00d7 8 out, PW apart",
+   "W": 760,
+   "recipe": "recipes/dl/ds_cnn_v1_4.json",
+   "sets": [
+    "C_d=2",
+    "C_u=8",
+    "N_u=8",
+    "K_u=16"
+   ]
+  },
+  {
+   "id": "shr_c32_dw8_pw16x8",
+   "kernel": "ds_cnn",
+   "branch": "shared",
+   "label": "conv 32 lanes, DW 8 channels, PW 8 in \u00d7 16 out, PW apart",
+   "W": 760,
+   "recipe": "recipes/dl/ds_cnn_v1_4.json",
+   "sets": [
+    "C_d=2",
+    "C_u=8",
+    "N_u=16",
+    "K_u=8"
+   ]
+  },
+  {
+   "id": "shr_c32_dw8_pw16x16",
+   "kernel": "ds_cnn",
+   "branch": "shared",
+   "label": "conv 32 lanes, DW 8 channels, PW 16 in \u00d7 16 out, PW apart",
+   "W": 1400,
+   "recipe": "recipes/dl/ds_cnn_v1_4.json",
+   "sets": [
+    "C_d=2",
+    "C_u=8",
+    "N_u=16",
+    "K_u=16"
+   ]
+  },
+  {
+   "id": "shr_c32_dw16_pw8x16",
+   "kernel": "ds_cnn",
+   "branch": "shared",
+   "label": "conv 32 lanes, DW 16 channels, PW 16 in \u00d7 8 out, PW apart",
+   "W": 832,
+   "recipe": "recipes/dl/ds_cnn_v1_4.json",
+   "sets": [
+    "C_d=2",
+    "C_u=16",
+    "N_u=8",
+    "K_u=16"
+   ]
+  },
+  {
+   "id": "shr_c32_dw16_pw16x8",
+   "kernel": "ds_cnn",
+   "branch": "shared",
+   "label": "conv 32 lanes, DW 16 channels, PW 8 in \u00d7 16 out, PW apart",
+   "W": 832,
+   "recipe": "recipes/dl/ds_cnn_v1_4.json",
+   "sets": [
+    "C_d=2",
+    "C_u=16",
+    "N_u=16",
+    "K_u=8"
+   ]
+  },
+  {
+   "id": "shr_c32_dw16_pw16x16",
+   "kernel": "ds_cnn",
+   "branch": "shared",
+   "label": "conv 32 lanes, DW 16 channels, PW 16 in \u00d7 16 out, PW apart",
+   "W": 1472,
+   "recipe": "recipes/dl/ds_cnn_v1_4.json",
+   "sets": [
+    "C_d=2",
+    "C_u=16",
+    "N_u=16",
+    "K_u=16"
+   ]
+  },
+  {
+   "id": "shr_c64_dw8_pw8x16",
+   "kernel": "ds_cnn",
+   "branch": "shared",
+   "label": "conv 64 lanes, DW 8 channels, PW 16 in \u00d7 8 out, PW apart",
+   "W": 792,
+   "recipe": "recipes/dl/ds_cnn_v1_4.json",
+   "sets": [
+    "C_d=1",
+    "C_u=8",
+    "N_u=8",
+    "K_u=16"
+   ]
+  },
+  {
+   "id": "shr_c64_dw8_pw16x8",
+   "kernel": "ds_cnn",
+   "branch": "shared",
+   "label": "conv 64 lanes, DW 8 channels, PW 8 in \u00d7 16 out, PW apart",
+   "W": 792,
+   "recipe": "recipes/dl/ds_cnn_v1_4.json",
+   "sets": [
+    "C_d=1",
+    "C_u=8",
+    "N_u=16",
+    "K_u=8"
+   ]
+  },
+  {
+   "id": "shr_c64_dw8_pw16x16",
+   "kernel": "ds_cnn",
+   "branch": "shared",
+   "label": "conv 64 lanes, DW 8 channels, PW 16 in \u00d7 16 out, PW apart",
+   "W": 1432,
+   "recipe": "recipes/dl/ds_cnn_v1_4.json",
+   "sets": [
+    "C_d=1",
+    "C_u=8",
+    "N_u=16",
+    "K_u=16"
+   ]
+  },
+  {
+   "id": "shr_c64_dw16_pw8x16",
+   "kernel": "ds_cnn",
+   "branch": "shared",
+   "label": "conv 64 lanes, DW 16 channels, PW 16 in \u00d7 8 out, PW apart",
+   "W": 864,
+   "recipe": "recipes/dl/ds_cnn_v1_4.json",
+   "sets": [
+    "C_d=1",
+    "C_u=16",
+    "N_u=8",
+    "K_u=16"
+   ]
+  },
+  {
+   "id": "shr_c64_dw16_pw16x8",
+   "kernel": "ds_cnn",
+   "branch": "shared",
+   "label": "conv 64 lanes, DW 16 channels, PW 8 in \u00d7 16 out, PW apart",
+   "W": 864,
+   "recipe": "recipes/dl/ds_cnn_v1_4.json",
+   "sets": [
+    "C_d=1",
+    "C_u=16",
+    "N_u=16",
+    "K_u=8"
+   ]
+  },
+  {
+   "id": "shr_c64_dw16_pw16x16",
+   "kernel": "ds_cnn",
+   "branch": "shared",
+   "label": "conv 64 lanes, DW 16 channels, PW 16 in \u00d7 16 out, PW apart",
+   "W": 1504,
+   "recipe": "recipes/dl/ds_cnn_v1_4.json",
+   "sets": [
+    "C_d=1",
+    "C_u=16",
+    "N_u=16",
+    "K_u=16"
+   ]
+  }
+ ]
+}

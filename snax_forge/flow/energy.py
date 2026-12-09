@@ -15,8 +15,12 @@ floor (the DMA's is in its part), each over the window's cycles at the estimate'
 factors. ``program`` is the six parts over the program's windows, those between boot and the
 result check (all of a default build's one window), ``program_cycles`` their cycles,
 ``program_background`` the background over them and ``program_whole`` the whole cluster: the six
-parts by the design's dynamic factor and the background. ``EnergyRun`` round-trips through
-``to_dict`` / ``from_dict``.
+parts by the design's dynamic factor and the background. ``run_side``, ``run_side_cycles`` and
+``run_side_whole`` are the same over the run side, the configuration and run windows alone,
+the span Fig. 14 counts; None in a run without them (a default build's or a pipelined program's one window).
+``run_side_cycles`` leaves out ``hidden_config``, the configuration the default build writes
+while the run before it still goes (``hidden_config_of``); its energy stays in ``run_side``.
+``EnergyRun`` round-trips through ``to_dict`` / ``from_dict``.
 """
 
 from __future__ import annotations
@@ -42,6 +46,9 @@ from snax_forge.run.snapshots import BOOT, WHOLE, Window, snapshots, windows
 
 # The windows outside the program: boot and the result check (lower/c.py's last mark)
 OUTSIDE = (BOOT[0], "check")
+# The run side's windows: the accelerators' runs and the core's configuration between them
+RUN_SIDE = ("streamer_config", "acc_config", "run")
+CONFIG = ("streamer_config", "acc_config")
 
 if TYPE_CHECKING:
     from snax_forge.dfg import Graph
@@ -99,6 +106,23 @@ def background_of(est: Estimate) -> Background:
                       clock.ns, dict(clock.k))  # fmt: skip
 
 
+def hidden_config_of(windows: Sequence[tuple[str, int]]) -> int:
+    """The configuration cycles the default build hides: a run's configuration windows, up to the
+    cycles of the run before it, since the serial schedule configures before its sync and the
+    CSR managers take the next task's values while a run goes. The first run's are never hidden.
+    ``windows`` are (kind, cycles) in program order."""
+    # NB (D235): the quiet build waits on every start, so it shows each configuration apart
+    hidden, pending, before = 0, 0, None
+    for kind, cycles in windows:
+        if kind in CONFIG:
+            pending += cycles
+        elif kind == "run":
+            if before is not None:
+                hidden += min(pending, before)
+            pending, before = 0, cycles
+    return hidden
+
+
 @dataclass
 class EnergyRun(JsonFile):
     """A run's windows, each with its energy, and the static estimate's (module doc)."""
@@ -144,6 +168,35 @@ class EnergyRun(JsonFile):
         dyn = sum(self.program.values()) * self.background.k["dyn_design"]
         return dyn + sum(self.program_background.values())
 
+    @property
+    def run_side(self) -> dict[str, float] | None:
+        """nJ per part over the run side's windows (module doc); None without them."""
+        es = [e for w, e in zip(self.windows, self.energies, strict=True) if w.kind in RUN_SIDE]
+        return {k: sum(e.parts[k] for e in es) for k in self.static.parts} if es else None
+
+    @property
+    def hidden_config(self) -> int | None:
+        """The configuration cycles the default build hides behind the runs before them
+        (``hidden_config_of``); None without a run side."""
+        if not any(w.kind in RUN_SIDE for w in self.windows):
+            return None
+        return hidden_config_of([(w.kind, w.cycles) for w in self.windows])
+
+    @property
+    def run_side_cycles(self) -> int | None:
+        """The run side's windows' cycles less ``hidden_config`` (module doc); None without them."""
+        cs = [w.cycles for w in self.windows if w.kind in RUN_SIDE]
+        return sum(cs) - (self.hidden_config or 0) if cs else None
+
+    @property
+    def run_side_whole(self) -> float | None:
+        """nJ, the whole cluster over the run side's windows, as ``program_whole``; None without
+        a background or a run side."""
+        if self.background is None or self.run_side is None or self.run_side_cycles is None:
+            return None
+        dyn = sum(self.run_side.values()) * self.background.k["dyn_design"]
+        return dyn + sum(self.background.over(self.run_side_cycles).values())
+
     def background_of(self, w: Window) -> dict[str, float]:
         """nJ per background line over the window's cycles; empty without a background."""
         return {} if self.background is None else self.background.over(w.cycles)
@@ -169,6 +222,9 @@ class EnergyRun(JsonFile):
                          for w, e in zip(self.windows, self.energies, strict=True)],
              "total": self.total, "program": self.program,
              "static": self.static.to_dict()}  # fmt: skip
+        if self.run_side is not None:
+            d |= {"run_side": self.run_side, "run_side_cycles": self.run_side_cycles,
+                  "hidden_config": self.hidden_config}  # fmt: skip
         if self.background is not None:
             d |= {"background": self.background.to_dict(),
                   "background_total": self.background_total}  # fmt: skip

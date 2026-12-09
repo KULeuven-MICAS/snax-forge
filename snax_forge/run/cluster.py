@@ -533,9 +533,17 @@ def cluster_from(cluster: dict[str, Any], templates: dict[str, dict[str, Any]],
     names = list(dict.fromkeys(s["instance"] for s in streamers.values()))
     units = units_of(templates, description)
     members = [u["name"] for g in _groups(description) for u in g["units"]]
-    if names != [m for m in members if m in names] or not set(names) <= set(members):
+    if not set(names) <= set(members):
         raise RunError("cluster.instances", f"streamers of instances {names}, accelerator.json's "
                        f"units {members}")  # fmt: skip
+    # each accelerator's streamers in its units' order, as its streamer file lays its movers; the
+    # accelerators may interleave in the design point (one split off after later units)
+    for a in description["accelerators"]:
+        mine = [u["name"] for g in a["groups"] for u in g["units"]]
+        got = [n for n in names if n in mine]
+        if got != [m for m in mine if m in got]:
+            raise RunError("cluster.instances", f"accelerator {a['name']}: streamers of instances "
+                           f"{got}, its units {mine}")  # fmt: skip
     movers = []
     for a in description["accelerators"]:
         mine_units = {u["name"] for g in a["groups"] for u in g["units"]}

@@ -38,11 +38,13 @@ from snax_forge.design.streamers import (
     forked_ports,
     group_chains,
     halo_taps,
+    held_seed,
     instance_nodes,
     is_broadcast,
     is_held,
     jobs_csr,
     linked_ports,
+    seed_load,
     shared_movers,
     streamer_name,
     type_node,
@@ -902,7 +904,10 @@ def _unit(point: DesignPoint, name: str, inst: Instance, offsets: Iterator[int])
     if node.attrs.get("carry"):  # the jobs before the seed is used, its own output
         unit_csrs.append(Csr("CARRY", "rw", next(offsets), point.platform.acc_csr.job_width))
         ports[SEED] = replace(ports[SEED], carry=True)
-    for slot, dtype in fill.scalars.items():  # after JOB_BEATS, ROWS and CARRY, in slot order
+    if held_seed(node):  # NB (D226): the jobs one load of the held seed starts
+        unit_csrs.append(Csr("SEED_JOBS", "rw", next(offsets), point.platform.acc_csr.job_width))
+        ports[SEED] = replace(ports[SEED], seed_parts=seed_load(point.graph, node, inst)[1])
+    for slot, dtype in fill.scalars.items():  # after JOB_BEATS, ROWS, CARRY and SEED_JOBS
         width = min(port_dtype(dtype, f"{what}.{slot}")[0], 32)
         unit_csrs += [Csr(c, "rw", next(offsets), width, slot) for c in scalar_csrs(slot, dtype)]
     if rows == 1 and any(p.hold for p in ports.values()):  # NB (D227): H, the task's, last

@@ -16,6 +16,11 @@ and sets are unchanged. The background lines (the leakage of the design, the cor
 and the idle floor) are taken over the program window, the run's ``cycles``, at the platform's
 clock with its factors (``clock_ns``); ``total_nj`` is the whole cluster's, the dynamic
 energy by ``k_dyn_design`` and the background lines, and ``static_total_nj`` the estimate's.
+``run_cycles``, ``run_dynamic_nj`` and ``run_total_nj`` are the same over the run side alone, the
+configuration and run windows (D235), what the paper's workload figures count; ``run_cycles``
+leaves out ``run_hidden_cycles``, the configuration the default build writes while the run
+before it goes. ``--reuse`` reads a point's finished run in ``out/paper/<set>/<id>/`` again
+instead of running it, for a change in how a run is counted.
 """
 
 from __future__ import annotations
@@ -56,7 +61,8 @@ STATIC = ("est_cycles", "est_accelerator_cycles", "est_copy_cycles", "est_bank_b
           "leak_uw", *(f"leak_{p}_uw" for p in (*PARTS, *FIXED)), "static_leak_nj",
           "static_fixed_leak_nj", "static_idle_nj", "static_total_nj")  # fmt: skip
 RUN = ("cycles", "default_cycles", *(f"dynamic_{p}_nj" for p in PARTS), "dynamic_nj",
-       *(f"{b}_nj" for b in BACKGROUND), "total_nj", "passed")  # fmt: skip
+       *(f"{b}_nj" for b in BACKGROUND), "total_nj", "run_cycles", "run_dynamic_nj",
+       "run_total_nj", "run_hidden_cycles", "passed")  # fmt: skip
 COLUMNS = (*LABELS, *STATIC, *RUN, "status")
 
 
@@ -129,9 +135,16 @@ def static_row(point: Point, platform: Path) -> dict[str, Any]:
     return row
 
 
-def run_row(point: Point, platform: Path) -> dict[str, Any]:
-    """The flow with ``--energy``: the window and the dynamic energy by part."""
+def run_row(point: Point, platform: Path, reuse: bool = False) -> dict[str, Any]:
+    """The flow with ``--energy``: the window and the dynamic energy by part; with ``reuse`` a
+    finished run in the point's folder is read again instead."""
     out = OUT / point.set / point.id
+    if (
+        reuse
+        and (out / "energy" / "energy.json").is_file()
+        and (out / "run" / "profile.json").is_file()
+    ):
+        return counted(out)
     cmd = [sys.executable, "-m", "snax_forge.flow", str(point.recipe), "--platform",
            str(platform), "--name", point.id, "--out", str(out), "--energy"]  # fmt: skip
     for s in point.sets:
@@ -144,6 +157,11 @@ def run_row(point: Point, platform: Path) -> dict[str, Any]:
             "passed": False,
             "status": f"flow failed: {failure(done.stdout, done.stderr)[:200]}",
         }
+    return counted(out)
+
+
+def counted(out: Path) -> dict[str, Any]:
+    """A finished run's row: its program window, its run side and their dynamic energy."""
     profile = json.loads((out / "run" / "profile.json").read_text())
     energy = EnergyRun.from_dict(json.loads((out / "energy" / "energy.json").read_text()))
     # NB (D224): the quiet build's program windows, as the gate level counts them; the default
@@ -152,6 +170,10 @@ def run_row(point: Point, platform: Path) -> dict[str, Any]:
            "passed": True, "dynamic_nj": sum(energy.program[p] for p in PARTS)}  # fmt: skip
     for p in PARTS:
         row[f"dynamic_{p}_nj"] = energy.program[p]
+    if energy.run_side is not None:  # NB (D235): the configuration and run windows alone
+        row |= {"run_cycles": energy.run_side_cycles,
+                "run_dynamic_nj": sum(energy.run_side[p] for p in PARTS),
+                "run_hidden_cycles": energy.hidden_config}  # fmt: skip
     return row
 
 
@@ -169,7 +191,7 @@ def failure(stdout: str, stderr: str) -> str:
     return lines[-1] if lines else "no output"
 
 
-def row_of(point: Point, platform: Path, run: bool) -> dict[str, Any]:
+def row_of(point: Point, platform: Path, run: bool, reuse: bool = False) -> dict[str, Any]:
     """One CSV row; a failing stage is the row's ``status``, never an exception."""
     row: dict[str, Any] = {"set": point.set, "id": point.id, "recipe":
                            str(point.recipe.relative_to(ROOT)), "sets": " ".join(point.sets)}  # fmt: skip
@@ -184,7 +206,7 @@ def row_of(point: Point, platform: Path, run: bool) -> dict[str, Any]:
         row["status"] = f"refused: {str(e).splitlines()[0][:300]}"
         return row
     if run:
-        row |= run_row(point, platform)
+        row |= run_row(point, platform, reuse)
         row.setdefault("status", "ok")
     return row
 
@@ -205,6 +227,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--run", action="store_true", help="also run each point on SNAX-GVSoC")
     ap.add_argument("-j", type=int, default=4, help="flows at a time with --run (default 4)")
     ap.add_argument("--only", nargs="+", metavar="ID", help="these points only")
+    ap.add_argument(
+        "--reuse",
+        action="store_true",
+        help="with --run, read a point's finished run in out/paper again instead",
+    )
     args = ap.parse_args(argv)
     platform, points = load_set(args.set)
     if args.only:
@@ -213,7 +240,7 @@ def main(argv: list[str] | None = None) -> int:
             ap.error(f"no such point in paper/{args.set}.json: {', '.join(sorted(unknown))}")
         points = [p for p in points if p.id in args.only]
     with ThreadPoolExecutor(max_workers=args.j if args.run else 1) as pool:
-        rows = list(pool.map(lambda p: row_of(p, platform, args.run), points))
+        rows = list(pool.map(lambda p: row_of(p, platform, args.run, args.reuse), points))
     failed = sum(r.get("status") != "ok" for r in rows)
     out = PAPER / "data" / f"{args.set}.csv"
     old = list(csv.DictReader(out.open())) if out.is_file() else []
@@ -235,6 +262,9 @@ def main(argv: list[str] | None = None) -> int:
             if r.get("dynamic_nj", "") != "":
                 r["total_nj"] = (float(r["dynamic_nj"]) * b.k["dyn_design"]
                                  + sum(r[f"{k}_nj"] for k in BACKGROUND))  # fmt: skip
+            if r.get("run_dynamic_nj", "") != "":  # the whole cluster over the run side
+                r["run_total_nj"] = (float(r["run_dynamic_nj"]) * b.k["dyn_design"]
+                                     + sum(b.over(int(r["run_cycles"])).values()))  # fmt: skip
     write_csv(out, rows)
     bad = [r for r in rows if r.get("status") != "ok"]
     shown = out.relative_to(ROOT) if out.is_relative_to(ROOT) else out

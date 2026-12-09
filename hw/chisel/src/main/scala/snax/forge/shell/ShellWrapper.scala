@@ -97,6 +97,10 @@ class ShellPorts(val readers: Seq[Int], val writers: Seq[Int], val groups: Seq[S
   * other units' and its control unit holds it while the buffer is full. A carried seed (`carry`) reaches the datapath
   * ANDed with its control unit's `<unit>_use_seed`, so 0 on the unit's first CARRY jobs; its reader runs every job.
   *
+  * A held seed (`seed_parts` P) is kept in `<unit>_seed_reg`, P registers of a part each (its beat's 64-bit words / P,
+  * its port that wide), part p the beat's bits `[p b, (p + 1) b)` for a part of b bits: its control unit's `pop` loads
+  * part `part` from the reader, and the datapath's seed is the whole register, which every job's first firing takes.
+  *
   * A halo (`halos`) takes its first tap's beat from its reader (or slicer) as an outer input, its ready the halo's pop
   * from the control unit, so a slicer pops on the fill's and the steady loads, never in the flush; the datapath cuts
   * the beat into the taps (`<tag>_datapath`), its `load` and `zero` from the control unit.
@@ -122,14 +126,14 @@ class ShellWrapper(spec: AcceleratorSpec) extends RawModule {
   val clk_i  = IO(Input(Clock()))
   val rst_ni = IO(Input(Bool()))
 
-  /** A port's data width: its stream's lanes (one for a broadcast) at its dtype's width, at least one 64-bit word; a
-    * copied unit's its beat's elements, or its channels' words when sliced or packed.
+  /** A port's data width: its stream's lanes (one for a broadcast) at its dtype's width, at least one 64-bit word, a
+    * held seed's a part of them; a copied unit's its beat's elements, or its channels' words when sliced or packed.
     */
   private def width(unit: String, brm: String): Int = {
     val u = spec.unit(unit)
     val p = u.port(brm)
     val w = snax.forge.IntType(p.dtype).width
-    if (u.copies.isEmpty) math.max(64, p.streamLanes * w)
+    if (u.copies.isEmpty) math.max(64, p.streamLanes * w / (p.seedParts max 1))
     else if (p.dIn > 1 || p.dOut > 1) channels(u, p) * 64
     else math.max(64, p.elements(u.copies) * w)
   }
@@ -281,7 +285,13 @@ class ShellWrapper(spec: AcceleratorSpec) extends RawModule {
             into(brm, Mux(t, lane, RegEnable(lane, 0.U(bits.W), t).suggestName(s"${u.name}_${brm}_hold")))
           } else if (p.carry) // NB (D192): 0 in the seed's place until the unit's CARRY-th job
             into(brm, (x.asUInt & Fill(x.getWidth, e.useSeed.get)).asTypeOf(x))
-          else into(brm, x)
+          else if (p.seedParts > 0) { // NB (D226): a part a pop into the register, the datapath's seed its whole
+            val b = p.lanes * snax.forge.IntType(p.dtype).width / p.seedParts
+            into(
+              brm,
+              ShellWrapper.seedRegister(s"${u.name}_${brm}_reg", p.seedParts, b, x.asUInt, e.pop.get, e.part.get)
+            )
+          } else into(brm, x)
         }
         def into(brm: String, x: Data):                                                        Unit               = {
           val p = u.port(brm)
@@ -457,6 +467,15 @@ class ShellWrapper(spec: AcceleratorSpec) extends RawModule {
 }
 
 object ShellWrapper {
+
+  /** A held seed's register, `<unit>_<port>_reg`: `parts` registers of `bits` each, part p loaded from `x`'s low bits
+    * when `pop` with `part` = p; the whole register, part 0 lowest, is the datapath's seed.
+    */
+  def seedRegister(name: String, parts: Int, bits: Int, x: UInt, pop: Bool, part: UInt): UInt = {
+    val reg = RegInit(VecInit(Seq.fill(parts)(0.U(bits.W)))).suggestName(name)
+    for (i <- 0 until parts) when(pop && part === i.U) { reg(i) := x(bits - 1, 0) }
+    reg.asUInt
+  }
 
   /** A typed port's beat `x` at the unit's side (`in`: from the stream's) or the stream's (from the unit's) under its
     * type t: as it is at t = 0, else rebuilt element by element through the two beat maps (the wrapper's doc).

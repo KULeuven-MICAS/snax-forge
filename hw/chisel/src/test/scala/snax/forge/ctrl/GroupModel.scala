@@ -28,6 +28,13 @@ package snax.forge.ctrl
   * A unit without a bank that holds (`UnitDesc.holdBeats`; its HOLD_BEATS H the start's): its held outer inputs' valid
   * is `holds(k)` in `step`, needed only where its firings mod H = 0, and taken (`UnitStep.take`) there.
   *
+  * A held seed (`UnitDesc.seedParts` P > 0; its SEED_JOBS F the start's): a register of the seed's beat, loaded in P
+  * parts. At a job's first beat whose job (firings / T, from 0 each run) is a multiple of F, while its loads this run
+  * are at most job / F, the unit pops a part a cycle while `seeds(k)` (its reader's valid) holds and it has firings
+  * left (`UnitStep.pop`, `part` the part), busy whether or not it is frozen, and cannot fire; the P-th pop completes
+  * the load, so the job fires in a later cycle. A part missing then is stall_in. `register(k)` is its parts as popped,
+  * each the `seedData` given to `step` in that cycle.
+  *
   * A halo (`halos`) on unit k counts its loads up to N + H, N the unit's firings: load i fires the unit when i >= H and
   * pops the source (its outer input, whose valid is `haloIn`, or its in-edge) when i < N. A fill load (i < H) needs the
   * source's beat (none once i >= N) and no room; a firing load is the unit's firing, which needs the source only while
@@ -50,7 +57,9 @@ class GroupModel(
     first:  Boolean,
     frozen: Boolean,
     seed:   Boolean = false,
-    take:   Boolean = false
+    take:   Boolean = false,
+    pop:    Boolean = false,
+    part:   Int     = 0
   )
   case class LinkStep(load: Boolean, take: Boolean, wslot: Int, rslot: Int, occupancy: Int)
   case class HaloStep(load: Boolean, pop: Boolean, zero: Boolean)
@@ -90,6 +99,8 @@ class GroupModel(
     var lastFire = 0L
     var firings  = 0L
     var lane     = 0
+    var loads    = 0L // a held seed's loads this run, and the parts of the next popped
+    var part     = 0
   }
   private class LinkState         { var occupancy, wptr, rptr = 0 }
 
@@ -102,8 +113,18 @@ class GroupModel(
   /** Whether link i feeds a halo's first tap; halo x's unit's N, its source's beats. */
   private def haloEdge(i: Int): Boolean = halos.exists(h => h.input.isEmpty && ins(h.to) == Seq(i))
   private def nOf(x:      Int): Long    = counts(halos(x).to)
-  private var rows = units.map(_.rows.toLong)
-  private var hold = units.map(_ => 1L)
+  private var rows     = units.map(_.rows.toLong)
+  private var hold     = units.map(_ => 1L)
+  private var seedJobs = units.map(_ => 1L)
+
+  /** Each held seed's register, its parts as popped (part p at index p). */
+  val register: Seq[Array[BigInt]] = units.map(x => Array.fill(x.seedParts)(BigInt(0)))
+
+  /** Whether held seed k wants its load: at a job's first beat with its loads at most job / SEED_JOBS. */
+  private def loading(k: Int): Boolean = {
+    val f = u(k).firings
+    units(k).seedParts > 0 && f % beats(k) == 0 && u(k).loads <= f / beats(k) / (seedJobs(k) max 1L)
+  }
 
   /** Unit k's firings a held beat is kept: its bank's ROWS, else its HOLD_BEATS, else 1. */
   private def period(k: Int): Long = if (units(k).rows > 1) rows(k) else if (units(k).holdBeats) hold(k) else 1L
@@ -136,15 +157,24 @@ class GroupModel(
 
   def start(jobs: Seq[Long], t: Seq[Long]): String = start(jobs, t, units.map(_.rows.toLong))
 
-  /** A start with each bank's ROWS (1 for a unit without a bank) and each HOLD_BEATS (1 for a unit without one). */
-  def start(jobs: Seq[Long], t: Seq[Long], bankRows: Seq[Long], holdBeats: Seq[Long] = Nil): String =
+  /** A start with each bank's ROWS (1 for a unit without a bank), each HOLD_BEATS (1 for a unit without one) and each
+    * SEED_JOBS (1 for a unit without a held seed).
+    */
+  def start(
+    jobs:      Seq[Long],
+    t:         Seq[Long],
+    bankRows:  Seq[Long],
+    holdBeats: Seq[Long] = Nil,
+    seedJobs:  Seq[Long] = Nil
+  ): String =
     if (!idle) "refused"
     else if (jobs.contains(0L) || t.contains(0L)) "ignored"
     else {
       started                  = true; startAt = cycle; endAt = -1; beats = t; rows = bankRows
       hold                     = if (holdBeats.isEmpty) units.map(_ => 1L) else holdBeats
+      this.seedJobs            = if (seedJobs.isEmpty) units.map(_ => 1L) else seedJobs
       counts                   = firings(jobs, t)
-      u.foreach { x => x.firings = 0; x.lane = 0 }
+      u.foreach { x => x.firings = 0; x.lane = 0; x.loads = 0; x.part = 0 }
       hl.indices.foreach(hl(_) = 0)
       classes                  = Array.fill(4)(0)
       "taken"
@@ -245,13 +275,24 @@ class GroupModel(
     seeds:  Seq[Boolean],
     haloIn: Seq[Boolean],
     holds:  Seq[Boolean]
+  ): Option[Step] = step(inputs, rooms, seeds, haloIn, holds, Nil)
+
+  /** A step with each held seed's reader data (`seedData`, the part a pop takes), into `register`. */
+  def step(
+    inputs:   Seq[Boolean],
+    rooms:    Seq[Boolean],
+    seeds:    Seq[Boolean],
+    haloIn:   Seq[Boolean],
+    holds:    Seq[Boolean],
+    seedData: Seq[BigInt]
   ): Option[Step] = {
     if (!busy) { cycle += 1; return None }
     val outer                      = units.indices.map { k =>
       val x      = halos.indexWhere(h => h.to == k && h.input.nonEmpty)
       val source = x < 0 || haloIn(x) || hl(x) >= nOf(x) // a halo's source only while it has beats left
-      inputs(k)                           && source   &&
-      (!units(k).seeded || u(k).firings    % beats(k) >= rows(k) || seeds.lift(k).getOrElse(true)) &&
+      inputs(k)                                                                       && source   &&
+      (!units(k).seeded || u(k).firings                                                % beats(k) >= rows(k) ||
+        (if (units(k).seedParts > 0) !loading(k) else seeds.lift(k).getOrElse(true))) &&
       (!units(k).holdBeats || u(k).firings % period(k) != 0 || holds.lift(k).getOrElse(true))
     }
     // NB (D189): a forked input's units fire together; one that would fire waits while another cannot, and a fork with
@@ -271,7 +312,15 @@ class GroupModel(
       d    = decide(outer, rooms, blocked, haloIn)
       held = split(d._1)
     }
-    val (st, isBusy, waits, fills) = d
+    val (st0, busy0, waits, fills) = d
+    // a held seed's pop: its load wanted, firings left, its reader's beat there
+    val pops                       = units.indices.map { k =>
+      loading(k) && u(k).firings < counts(k) && seeds.lift(k).getOrElse(true)
+    }
+    val st                         = st0.zipWithIndex.map { case (s, k) =>
+      if (pops(k)) s.copy(pop = true, part = u(k).part) else s
+    }
+    val isBusy                     = busy0 || pops.contains(true)
     val haloSteps                  = halos.indices.map { x =>
       val load = fills(x) || st(halos(x).to).fire
       HaloStep(load, load && hl(x) < nOf(x), load && hl(x) >= nOf(x))
@@ -284,6 +333,11 @@ class GroupModel(
       }
       if (s.fire) { us.hasFired = true; us.lastFire = cycle; us.firings += 1; us.lane = 0 }
       else if (s.read) us.lane += 1
+      if (s.pop) {
+        register(k)(us.part) = seedData.lift(k).getOrElse(BigInt(0))
+        us.part += 1
+        if (us.part == c.seedParts) { us.part = 0; us.loads += 1 }
+      }
     }
     val linkSteps                  = links.indices.map { i =>
       val d = links(i).depth; val ls = l(i)

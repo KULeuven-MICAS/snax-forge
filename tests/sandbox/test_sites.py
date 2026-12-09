@@ -45,9 +45,11 @@ FIXTURES = [
 # share_ports' accelerator and fork_read's group likewise (dot_v1_2's "dot" for "vmul_vsum",
 # mvt_v6's "mvt", its row form's group, for "mvt_types"); lift's kernel and
 # apply_recipe's recipe are the first that fit, the editor listing the others
-# (mvt_v5_1's matvec_acc and matvec_acc_v3).
+# (mvt_v5_1's matvec_acc and matvec_acc_v3); hold_seed's words is 1, the narrowest part,
+# which the form lets the user widen (conv2d_int_v1_1's B_w = 2).
 FREE_NAMES = {("link", "group"), ("share_ports", "accelerator"), ("fork_read", "group"),
-              ("lift", "kernel"), ("apply_recipe", "recipe"), ("apply_recipe", "params")}  # fmt: skip
+              ("lift", "kernel"), ("apply_recipe", "recipe"), ("apply_recipe", "params"),
+              ("hold_seed", "words")}  # fmt: skip
 
 
 def test_every_transform_has_a_site():

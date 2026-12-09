@@ -14,7 +14,8 @@ object SnaxGroupCases {
 
   /** A unit line; `seed`, its last outer input a fold's seed, one beat per job (`seed 1`); `rows`, a bank's rows (`rows
     * R`, 1 without); `holdBeats`, a unit without a bank that holds, its H (`hold_beats H`); `hold`, its outer inputs
-    * read once every `rows` (or H) firings and kept (`hold J`).
+    * read once every `rows` (or H) firings and kept (`hold J`); `parts`, its seed held in that many parts (`parts P`, 0
+    * without), loaded once every `seedJobs` jobs (`seed_jobs F`).
     */
   case class UnitLine(
     name:      String,
@@ -27,7 +28,9 @@ object SnaxGroupCases {
     seed:      Boolean     = false,
     rows:      Int         = 1,
     hold:      Seq[Int]    = Nil,
-    holdBeats: Option[Int] = None
+    holdBeats: Option[Int] = None,
+    parts:     Int         = 0,
+    seedJobs:  Int         = 1
   ) {
 
     /** The firings a held beat is kept: its bank's rows, or its H. */
@@ -37,7 +40,8 @@ object SnaxGroupCases {
   /** A cycle line: the outer inputs' valids (unit by unit; a sliced input's its reader's; a forked input's once, at its
     * first unit's place), each output's ready (`readies`, `ready` the first's); per unit fire and give; per buffer its
     * occupancy after the cycle; with `din`, per sliced input whether its slicer took a word (`took`); with `dout`,
-    * whether the packer sent a word to the writer (`sent`); per halo whether its link loaded (`loads`); busy.
+    * whether the packer sent a word to the writer (`sent`); per halo whether its link loaded (`loads`); with `parts`,
+    * per held seed in unit order whether it popped a part (`pops`); busy.
     */
   case class Cycle(
     valids:    Seq[Boolean],
@@ -48,7 +52,8 @@ object SnaxGroupCases {
     busy:      Boolean,
     sent:      Boolean      = false,
     took:      Seq[Boolean] = Seq.empty,
-    loads:     Seq[Boolean] = Seq.empty
+    loads:     Seq[Boolean] = Seq.empty,
+    pops:      Seq[Boolean] = Seq.empty
   ) {
     def ready: Boolean = readies.head
   }
@@ -147,8 +152,17 @@ object SnaxGroupCases {
     def columns: Int = place.flatten.distinct.size
   }
 
-  /** A unit line's options after its inputs, `[seed 0|1] [rows R] [hold_beats H] [hold J]...`, or None. */
-  private case class Options(seed: Boolean = false, rows: Int = 1, hold: Seq[Int] = Nil, beats: Option[Int] = None)
+  /** A unit line's options after its inputs, `[seed 0|1] [rows R] [hold_beats H] [hold J]... [parts P seed_jobs F]`, or
+    * None.
+    */
+  private case class Options(
+    seed:     Boolean     = false,
+    rows:     Int         = 1,
+    hold:     Seq[Int]    = Nil,
+    beats:    Option[Int] = None,
+    parts:    Int         = 0,
+    seedJobs: Int         = 1
+  )
   private def options(rest: List[String]): Option[Options] = {
     val (seed, more)   = rest match {
       case "seed" :: x :: m if x == "0" || x == "1" => (x == "1", m)
@@ -163,9 +177,12 @@ object SnaxGroupCases {
       case m                                             => (None, m)
     }
     val pairs          = holds.grouped(2).toList
-    Option.when(pairs.forall(p => p.size == 2 && p.head == "hold" && p(1).forall(_.isDigit)))(
-      Options(seed, rows, pairs.map(_(1).toInt), beats)
-    )
+    val (held, seeds)  = pairs.span(_.head == "hold")
+    def of(k: String) = seeds.find(_.head == k).map(_(1).toInt)
+    Option.when(
+      pairs.forall(p => p.size == 2 && p(1).forall(_.isDigit)) &&
+        (seeds.isEmpty || seeds.map(_.head) == List("parts", "seed_jobs"))
+    )(Options(seed, rows, held.map(_(1).toInt), beats, of("parts").getOrElse(0), of("seed_jobs").getOrElse(1)))
   }
 
   def parse(path: Path): Case = {
@@ -221,7 +238,21 @@ object SnaxGroupCases {
       case "unit" :: n :: d :: "latency" :: l :: "ii" :: ii :: "span" :: s :: "t" :: t :: "inputs" :: i :: rest
           if options(rest).nonEmpty =>
         val o = options(rest).get
-        units :+= UnitLine(n, d, l.toInt, ii.toInt, s.toInt, t.toInt, i.toInt, o.seed, o.rows, o.hold, o.beats)
+        units :+= UnitLine(
+          n,
+          d,
+          l.toInt,
+          ii.toInt,
+          s.toInt,
+          t.toInt,
+          i.toInt,
+          o.seed,
+          o.rows,
+          o.hold,
+          o.beats,
+          o.parts,
+          o.seedJobs
+        )
       case "link" :: f :: t :: "depth" :: d :: Nil              => links :+= LinkLine(f, t, d.toInt)
       case "link" :: f :: t :: "depth" :: d :: "hold" :: Nil    => links :+= LinkLine(f, t, d.toInt, hold = true)
       case "forkbuf" :: f :: t :: "depth" :: d :: Nil           => forkBufs :+= ForkBufLine(f.toInt, t, d.toInt)
@@ -255,10 +286,13 @@ object SnaxGroupCases {
       val cols   = line.split("\\|").map(_.trim.split("\\s+").filter(_.nonEmpty).map(_.toInt).toSeq).toSeq
       val sliced = if (dIn.nonEmpty) 1 else 0
       val haloed = if (halos.nonEmpty) 1 else 0
+      val held   = units.count(_.parts > 0)
+      val popped = if (held > 0) 1 else 0
       require(
-        cols.size == 2 + units.size + (if (buffers > 0) 1 else 0) + haloed + sliced + (if (packed) 1 else 0),
+        cols.size == 2 + units.size + (if (buffers > 0) 1 else 0) + haloed + sliced + popped + (if (packed) 1 else 0),
         s"$path: `$line`"
       )
+      require(held == 0 || cols(cols.size - 2 - (if (packed) 1 else 0)).size == held, s"$path: `$line`: $held pops")
       val after  = 1 + units.size + (if (buffers > 0) 1 else 0) // the load column's place
       val head   = cols.head
       val fg     = cols.slice(1, 1 + units.size)
@@ -272,7 +306,8 @@ object SnaxGroupCases {
         cols.last.head == 1,
         packed && cols(cols.size - 2).head == 1,
         if (dIn.nonEmpty) cols(after + haloed).map(_ == 1) else Seq.empty,
-        if (halos.nonEmpty) cols(after).map(_ == 1) else Seq.empty
+        if (halos.nonEmpty) cols(after).map(_ == 1) else Seq.empty,
+        if (held > 0) cols(after + haloed + sliced).map(_ == 1) else Seq.empty
       )
     }
     val own    = Option.when(lanes > 0)(Data(lanes, data("a"), data("b"), data("sums")))

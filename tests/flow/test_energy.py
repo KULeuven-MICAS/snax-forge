@@ -25,7 +25,7 @@ from snax_forge.design import Platform
 from snax_forge.estimate import estimate
 from snax_forge.estimate.dynamic import graph_counts
 from snax_forge.flow import run_flow
-from snax_forge.flow.energy import Background, EnergyRun, counts_of, energy_of
+from snax_forge.flow.energy import Background, EnergyRun, counts_of, energy_of, hidden_config_of
 from snax_forge.report.energy import render_energy
 from snax_forge.run import cluster_from, load_cluster, parse_line
 from tests.estimate.helpers import SNAX_FORGE
@@ -163,6 +163,47 @@ def test_the_program_leaves_out_boot_and_the_result_check():
     e2 = replace(e, windows=[*e.windows[:-1], check])
     assert e2.program == pytest.approx({k: v - e.energies[-1].parts[k] for k, v in want.items()})
     assert e.to_dict()["program"] == e.program
+
+
+def test_the_run_side_counts_the_configuration_and_the_runs_alone():
+    """``run_side``: the configuration and run windows, not boot, the DMA or the check; the
+    whole cluster over its cycles as ``program_whole`` over the program's; none in one window of
+    the whole run."""
+    e = run(stalls=1)
+    side = [(w, x) for w, x in zip(e.windows, e.energies, strict=True)
+            if w.kind in ("acc_config", "run")]  # fmt: skip
+    assert e.run_side_cycles == sum(w.cycles for w, _ in side) == 50 < e.program_cycles
+    assert e.run_side == pytest.approx(
+        {k: sum(x.parts[k] for _, x in side) for k in e.static.parts}
+    )
+    b = e.background
+    whole = sum(e.run_side.values()) * b.k["dyn_design"] + sum(b.over(50).values())
+    assert e.run_side_whole == pytest.approx(whole)
+    assert e.to_dict()["run_side_cycles"] == 50
+    one = replace(e, windows=[replace(w, kind="whole") for w in e.windows])
+    assert one.run_side is None and one.run_side_cycles is None and one.run_side_whole is None
+
+
+def test_a_configuration_hides_behind_the_run_before_it_up_to_that_run():
+    """The default build configures a task while the run before it goes: each run's
+    configuration windows hide up to that run's cycles, a DMA window between them changes
+    nothing, the first run's never hide; the run side's cycles leave them out, its energy not."""
+    ws = [("dma_in", 300), ("streamer_config", 40), ("acc_config", 5), ("run", 1000),
+          ("streamer_config", 40), ("acc_config", 7), ("run", 30),
+          ("dma_in", 500), ("streamer_config", 45), ("acc_config", 9), ("run", 400),
+          ("dma_out", 90)]  # fmt: skip
+    assert hidden_config_of(ws) == 47 + 30 + 0  # 47 behind 1000, 54 capped at 30
+    assert hidden_config_of([("streamer_config", 40), ("acc_config", 5), ("run", 9)]) == 0
+    e = run(stalls=1)
+    two = replace(e, windows=[*e.windows, *[replace(w, index=w.index + 100) for w in e.windows
+                                             if w.kind in ("acc_config", "run")]],
+                  energies=[*e.energies, *[x for w, x in zip(e.windows, e.energies, strict=True)
+                                           if w.kind in ("acc_config", "run")]])  # fmt: skip
+    config = sum(w.cycles for w in e.windows if w.kind == "acc_config")
+    assert two.hidden_config == min(config, max(w.cycles for w in e.windows if w.kind == "run"))
+    assert two.run_side_cycles == 2 * 50 - two.hidden_config
+    assert two.run_side == pytest.approx({k: 2 * v for k, v in e.run_side.items()})
+    assert two.to_dict()["hidden_config"] == two.hidden_config
 
 
 def test_every_window_pays_the_leakage_and_the_idle_floor_beside_its_dynamic_energy():

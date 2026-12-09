@@ -39,7 +39,9 @@ object AcceleratorSpec {
     * (c_0, ...) at element l · lane + Σ c_i · copies(i) of the port's beat; `dtypes`, a port taking several element
     * types over its tasks, all signed or all unsigned, widest first (`dtypes`, written only with 2 or more; `dtype` is
     * the first, at which the unit is built), and `beats`, on a copied unit, one beat map per type in that order, the
-    * first `beat` (an element counted in that type's elements); the task's type is its `<PORT>_TYPE` CSR.
+    * first `beat` (an element counted in that type's elements); the task's type is its `<PORT>_TYPE` CSR; `seedParts`,
+    * a held seed (`seed_parts`, written only when held, else 0): its beat comes in that many parts, kept in a register
+    * for SEED_JOBS jobs.
     */
   case class PortSpec(
     port:      String,
@@ -53,13 +55,15 @@ object AcceleratorSpec {
     carry:     Boolean                 = false,
     beat:      Option[(Seq[Int], Int)] = None,
     dtypes:    Seq[String]             = Seq.empty,
-    beats:     Seq[(Seq[Int], Int)]    = Seq.empty
+    beats:     Seq[(Seq[Int], Int)]    = Seq.empty,
+    seedParts: Int                     = 0
   ) {
-    require(dOut >= 1, s"port $port: d_out $dOut, must be 1 or more")
-    require(dIn  >= 1, s"port $port: d_in $dIn, must be 1 or more")
+    require(dOut      >= 1, s"port $port: d_out $dOut, must be 1 or more")
+    require(dIn       >= 1, s"port $port: d_in $dIn, must be 1 or more")
     require(dOut == 1 || dir == "out", s"port $port: d_out $dOut on an input; only an output is packed")
     require(dIn == 1 || dir == "in", s"port $port: d_in $dIn on an output; only an input is sliced")
     require(!broadcast || dir == "in", s"port $port: a broadcast output; only an input is one")
+    require(seedParts >= 0, s"port $port: seed_parts $seedParts; a held seed's parts, 1 or more (absent when not held)")
 
     // Several dtypes: as the contract has them, on a port with no slicer, packer, broadcast, hold or carry
     if (dtypes.nonEmpty) {
@@ -197,6 +201,26 @@ object AcceleratorSpec {
         )
       }
     }
+    // NB (D226): a held seed as SNAX-GVSoC takes it (its snax_cfg.py's gen.hold_seed), in those words
+    for ((k, p) <- ports if p.seedParts > 0) {
+      val words = p.lanes * snax.forge.IntType(p.dtype).width / 64
+      val why   =
+        if (k != "seed") Some("only a seed is held in parts")
+        else if (p.carry) Some("a held seed is not also carried")
+        else if (p.hold) Some("a held seed is not also held for a bank row")
+        else if (rows > 1) Some(s"a held seed is not a bank's (rows $rows)")
+        else if (p.dIn > 1) Some("a held seed is not sliced (d_in)")
+        else if (copies.nonEmpty) Some("a copied unit's held seed is not modelled yet")
+        else if (p.lanes * snax.forge.IntType(p.dtype).width % (64 * p.seedParts) != 0)
+          Some(s"a held seed of $words 64-bit words in ${p.seedParts} parts; its parts must split its words evenly")
+        else None
+      for (w <- why) throw new IllegalArgumentException(s"gen.hold_seed: unit $name: port $k: $w")
+    }
+    require(
+      ports.exists(_._2.seedParts > 0) == csrs.exists(_.name == "SEED_JOBS"),
+      s"unit $name: CSRs ${csrs.map(_.name).mkString(", ")}; a held seed's unit has one SEED_JOBS, any other none"
+    )
+
     // Each typed port's <PORT>_TYPE, after the unit's other CSRs, in port order
     private val typeNames = ports.collect { case (k, p) if p.typed => s"${k.toUpperCase}_TYPE" }
     require(
@@ -205,8 +229,8 @@ object AcceleratorSpec {
         s"the unit's other CSRs, in port order (${typeNames.mkString(", ")})"
     )
     for {
-      (k, p)    <- ports if p.typed
-      c         <- typeCsr(k)
+      (k, p) <- ports if p.typed
+      c      <- typeCsr(k)
     } {
       val bits = 32 - Integer.numberOfLeadingZeros(p.dtypes.size - 1)
       require(
@@ -242,6 +266,9 @@ object AcceleratorSpec {
     /** Its bank's rows (`params.rows`; 1 without a bank). */
     def rows: Int = params.get("rows").map(_.num.toInt).getOrElse(1)
 
+    /** Its held seed's parts, 0 when its seed is not held. */
+    def seedParts: Int = ports.map(_._2.seedParts).maxOption.getOrElse(0)
+
     /** Whether it holds without a bank: its HOLD_BEATS CSR, its held inputs kept that many firings. */
     def holdBeats: Boolean = csrs.exists(_.name == "HOLD_BEATS")
   }
@@ -268,10 +295,13 @@ object AcceleratorSpec {
     /** Each JOB_BEATS in unit order: the control unit's `settings` after JOBS. */
     def jobBeats: Seq[CsrSpec] = units.flatMap(_.csrs.filter(_.name == "JOB_BEATS"))
 
-    /** Each bank's ROWS and each carried seed's CARRY in unit order: the control unit's `settings` after them. */
-    def rows:  Seq[CsrSpec] = units.flatMap(_.csrs.filter(_.name == "ROWS"))
-    def carry: Seq[CsrSpec] = units.flatMap(_.csrs.filter(_.name == "CARRY"))
-    def holds: Seq[CsrSpec] = units.flatMap(_.csrs.filter(_.name == "HOLD_BEATS"))
+    /** Each bank's ROWS, each carried seed's CARRY, each held seed's SEED_JOBS and each HOLD_BEATS in unit order: the
+      * control unit's `settings` after them.
+      */
+    def rows:     Seq[CsrSpec] = units.flatMap(_.csrs.filter(_.name == "ROWS"))
+    def carry:    Seq[CsrSpec] = units.flatMap(_.csrs.filter(_.name == "CARRY"))
+    def seedJobs: Seq[CsrSpec] = units.flatMap(_.csrs.filter(_.name == "SEED_JOBS"))
+    def holds:    Seq[CsrSpec] = units.flatMap(_.csrs.filter(_.name == "HOLD_BEATS"))
   }
 
   /** A port of a group on a shared mover: the group, the port `(unit, port)`, its channels (at most the mover's). */
@@ -361,7 +391,8 @@ object AcceleratorSpec {
                   p.obj.get("carry").exists(_.bool),
                   p.obj.get("beat").map(beat),
                   p.obj.get("dtypes").map(_.arr.toSeq.map(_.str)).getOrElse(Seq.empty),
-                  p.obj.get("beats").map(_.arr.toSeq.map(beat)).getOrElse(Seq.empty)
+                  p.obj.get("beats").map(_.arr.toSeq.map(beat)).getOrElse(Seq.empty),
+                  p.obj.get("seed_parts").map(_.num.toInt).getOrElse(0)
                 )
               },
               u.obj.get("opType").map(_.str),
