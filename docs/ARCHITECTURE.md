@@ -129,7 +129,7 @@ A design point gives SNAX-GVSoC its hjson files, `accelerator.json` (D145), head
 ### 5.8 Feedback and the flow
 
 - **The flow** (D136, D108, `flow/`; C§12) runs the inner loop once, from a recipe or a bound `.snaxdfg`, into `out/flow/<name>/`, the program checking itself; `--energy` prices the run's windows (D177).
-- **The walk-throughs** (D98): `examples/loop1/` and `examples/dot/` (dot's six recipes), each with a test of its numbers; `examples/dryrun/`'s tutorials have none (vecmul, dot 1, dot 2 to 6 against SYN2, mvt, bicg, atax, gesummv, gemm).
+- **The tutorials** (D98): `examples/loop1/` and `examples/dot/` (dot's six recipes), each with a test of its numbers.
 - **Profile and trace** (D137, `run/`; C§12): SNAX-GVSoC's events converted.
 - **Viewers** (D55, `viz/`; TOOL.md sections 4 and 5): a local server and a static page (`viz/static/`) that only lays out and draws. A run view has four layers: `run/`'s dataclasses, `viz/index.py`, the queries (`memory.py`, `movement.py`, `schedule.py`, `cluster.py`) and `viz/api.py`. The graph page (`viz/dfg/`) gets each step's drawing (`drawing.py`, D185) and Estimate (`api.py`) from Python.
 - **Reports** (D55, `report/`): `design.md` (what was built), `run.md` (where the cycles went), `energy.md` (`--energy`).

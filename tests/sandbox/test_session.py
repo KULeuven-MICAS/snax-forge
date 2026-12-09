@@ -263,7 +263,7 @@ def test_the_estimate_of_every_step_of_every_recipe(name, roots):
 
 
 def dot1_by_hand(roots: Roots, w_mul: int = 8, w_sum: int = 8) -> tuple[Session, list[dict]]:
-    """dot 1 at N = 2048 from the kernel with the editor's defaults (the dry run's session):
+    """dot 1 at N = 2048 from the kernel with the editor's defaults:
     split mult_map by a number, both tags, bind; split sum_map, both tags, bind accumulate /
     chisel_adder_tree; encapsulate. The session and each step's apply answer."""
     s = Session.from_kernel("dot", {"N": 2048}, roots=roots)

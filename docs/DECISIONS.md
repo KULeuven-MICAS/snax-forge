@@ -49,9 +49,9 @@ Numbers retired, never reused: D1–D7, D9–D11, D13–D18, D20–D25, D27, D29
 - **Why:** the same tools everywhere, and only the RTL needs a snax_cluster checkout.
 - **Where:** `container/Dockerfile`; snax-gvsoc's `sw/README.md`.
 
-### D98 · D171 — Tests check runs loosely; walk-throughs are of two kinds
+### D98 · D171 — Tests check runs loosely; tutorials test their numbers
 
-- **Decided:** a test on a SNAX-GVSoC run checks what the program computes exactly (exit 0, no data error, every counter at least its beats; firings, beats, words, bytes) and timing loosely: each counter within 10 % of the estimate's expected BUSY_COUNTER beyond its fill (D155), no window pinned. Walk-throughs under `examples/dryrun/` are untested tutorials; the others test every number they state, cycles loosely. Runs are compared in the viewer, no diff view.
+- **Decided:** a test on a SNAX-GVSoC run checks what the program computes exactly (exit 0, no data error, every counter at least its beats; firings, beats, words, bytes) and timing loosely: each counter within 10 % of the estimate's expected BUSY_COUNTER beyond its fill (D155), no window pinned. The tutorials in `examples/` test every number they state, cycles loosely; untested walk-throughs were dropped, since their numbers went stale. Runs are compared in the viewer, no diff view.
 - **Why:** program or platform changes move cycles without breaking anything; exact numbers go to run notes and STATUS's "The local RTL check", and a counter beyond 10 % is investigated before any number changes.
 - **Where:** `tests/flow/helpers.py` (`sound`, `near`); `examples/`.
 

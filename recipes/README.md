@@ -67,9 +67,7 @@ The one-unit kernels take a word for their fold or scalar instead of a form: `tr
 | `atax_v1_2` | atax | `atax_dot2_i8_o32_dmaT` | Matvec twice at int8 in, int32 out (`types` i8): the DMA copies A into `A_T` (`data_transpose`, D182) so half 2 reads rows, then `matvec/matvec_v2` on both halves. |
 | `atax_v2` | atax | `atax_dot2_col` | t a `dot_v2` group per row and y the column form, by reuse: `matvec/matvec_v2` on t and `matvec/matvec_v7` on y, t[i] read back from L1 and broadcast to the `Mac`'s lanes (D186). Both halves read A along its rows. |
 | `atax_v2_1` | atax | `atax_dot2_col_i8_o32` | `atax_v2` at int8 in, int32 out (`types` i8): half 2's `Mac` multiplies A at int8 by t at int32. |
-| `atax_v1_3` | atax | `atax_dot2_ports` | `atax_v1` with the halves on one accelerator whose movers they share (`share_ports` on t, D169): they run in turn, so one set of streamers serves both. |
 | `atax_v1_2_1` | atax | `atax_dot2_ports_i8_o32_dmaT` | `atax_v1_2` with the halves sharing their movers (`share_ports` on t, D169). |
-| `atax_v2_2` | atax | `atax_dot2_col_ports` | `atax_v2` with the halves sharing their movers (`share_ports` on t, D169). |
 | `atax_v2_1_1` | atax | `atax_dot2_col_ports_i8_o32` | `atax_v2_1` with the halves sharing their movers (`share_ports` on t, D169). |
 | `atax_v3` | atax | `atax_dot2_colbank_link_i8_o32` | atax in one group at int8 in, int32 out: t = A x by `matvec/matvec_v2`, y = Aᵀ t by the bank form `matvec/matvec_v8` (R rows, R · W = N), and t linked at depth 1 into the `Mac`'s broadcast input, held for its row (D197). A is read twice, t is in no memory. |
 | `atax_v3_1` | atax | `atax_dot3_colbank_link_i8_o32` | `atax_v3` with t's half `matvec/matvec_v3`: each row a `dot_v3` group, the link between `mul` and `sum` a wire. |
@@ -152,7 +150,6 @@ The one-unit kernels take a word for their fold or scalar instead of a form: `tr
 | `matvec_v1` | matvec | `matvec_dot1_enc` | A `dot_v1` on each row of A, `mul` and `sum` encapsulated as one accelerator, the products through L1. |
 | `matvec_v1_1` | matvec | `matvec_dot1` | `dot/dot_v1` applied to the rows by `apply_recipe`: `matvec_v1` without the encapsulation, so two accelerators. |
 | `matvec_v2` | matvec | `matvec_dot2` | A `dot_v2` on each row: `mul → link → sum` in one group, a row a job. |
-| `matvec_v2_1` | matvec | `matvec_dot2` | `matvec_v2` by reuse: `dot/dot_v2` applied to the rows. |
 | `matvec_v3` | matvec | `matvec_dot3` | A `dot_v3` on each row: the link between `mul` and `sum` a wire. |
 | `matvec_v3_1` | matvec | `matvec_dot3` | `matvec_v3` by reuse: `dot/dot_v3` applied to the rows. |
 | `matvec_v4` | matvec | `matvec_dot4` | A `dot_v4` on each row: a `Mac` of W partial sums wired to a tree. |
@@ -164,10 +161,8 @@ The one-unit kernels take a word for their fold or scalar instead of a form: `tr
 | `mvt_v1` | mvt | `mvt_dot1add_shared` | Each half a `dot_v1` on each row, the products through L1, and a `vadd` adding x; both halves on the same `vmul`, `vsum` and `vadd`. Half 2 reads A down its columns (`mark_transpose`). |
 | `mvt_v1_1` | mvt | `mvt_dot1add_shared` | `mvt_v1` by reuse: `matvec/matvec_v1_1` applied to each half, then the `vadd`s, the halves' units shared. |
 | `mvt_v1_2` | mvt | `mvt_dot2add_shared` | `mvt_v1` with each half a `dot_v2` group (`vmul → link → vsum`), one group run for both halves (`share`, D165), and one `vadd`. |
-| `mvt_v1_2_1` | mvt | `mvt_dot2add_shared` | `mvt_v1_2` by reuse: `matvec/matvec_v2_1` applied to each half. |
 | `mvt_v1_2_2` | mvt | `mvt_dot2add_shared_ports` | `mvt_v1_2` with the group's result on ports it shares with the `vadd` (`share_ports`). |
 | `mvt_v2` | mvt | `mvt_dot2add` | Each half its own `dot_v2` group and its own `vadd`, four accelerators; the halves' widths set apart (`W_x1`, `W_x2`). |
-| `mvt_v2_1` | mvt | `mvt_dot2add` | `mvt_v2` by reuse: `matvec/matvec_v2_1` applied to each half, then each half's `vadd`. |
 | `mvt_v2_2` | mvt | `mvt_dot2add_ports` | `mvt_v2` with each half's result on ports its group shares with its `vadd` (`share_ports`). |
 | `mvt_v3` | mvt | `mvt_dot2chain_shared` | Each half one group `vmul → link → vsum → link → vadd`, so only x goes back to L1; both halves on one group (`share`). |
 | `mvt_v3_1` | mvt | `mvt_dot2chain` | `mvt_v3` without `share`: the halves are two accelerators, which run under any schedule (D179). |

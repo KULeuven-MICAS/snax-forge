@@ -270,7 +270,7 @@ What `bind` checks:
 
 ### The library's recipes
 
-dot binds the multiply to `simd` and the sum to `accumulate`: `dot_v1` as two accelerators (D157, D158), `dot_v1_1` encapsulated, dot 2 and 3 linked at depth 1 and 0, dot 4–6 on `mac` (5 and 6 with `chisel_serial`); `matvec_1`–`matvec_v6` the same per row. Recipes of recipes (D166): `matvec_v1_1` and `matvec_v2_1` apply `dot/dot_<k>` per row, `mvt_v1_1`, `mvt_v1_2_1` and `mvt_v2_1` a matvec recipe per half.
+dot binds the multiply to `simd` and the sum to `accumulate`: `dot_v1` as two accelerators (D157, D158), `dot_v1_1` encapsulated, dot 2 and 3 linked at depth 1 and 0, dot 4–6 on `mac` (5 and 6 with `chisel_serial`); `matvec_1`–`matvec_v6` the same per row. Recipes of recipes (D166): `matvec_v1_1` applies `dot/dot_v1` per row, `mvt_v1_1` a matvec recipe per half.
 
 ### The editor's session
 

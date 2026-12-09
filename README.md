@@ -48,6 +48,6 @@ The first flow ends with `check passed: 214 cycles (main to forge_check); data 0
 | `docs/STATUS.md` | milestones, tasks and open items |
 | `docs/PAPER.md` | the paper plan |
 | `CLAUDE.md` | the conventions, for people and agents |
-| `examples/` | walk-throughs: `loop1/` a vecadd run, `dot/` dot's six recipes, `dryrun/` design explorations |
+| `examples/` | tutorials: `loop1/` a vecadd run, `dot/` dot's six recipes |
 | `kernels/README.md` | the target kernels |
 | `hw/chisel/README.md` | the Chisel accelerator blocks and their specs |

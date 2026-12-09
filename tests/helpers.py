@@ -10,7 +10,7 @@ marker, and the graph fixtures read as dicts or bound by their recipes.
     imported(kernel, dtypes)  a kernel's import (DaCe), once per kernel and dtypes
     steps(name, **params)   every graph of the recipe ``name`` at ``params``, the import first
     dot1_split(w_mul, w_sum, n)  ``recipes/dot/dot_v1.json`` with a factor param per split, ``W_mul``
-                            and ``W_sum`` (the dot 1 dry run's)
+                            and ``W_sum``
     bound_mvt_column(m, n)  mvt_types at i8, half 2 in the column form (``MVT_COLUMN_STEPS``)
 """
 

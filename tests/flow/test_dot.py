@@ -102,7 +102,7 @@ def test_the_reports_name_each_tasks_group(enc_flow):
 @pytest.mark.gvsoc
 @needs_gvsoc
 def test_dot_1_reads_the_muls_pads_through_a_tail(tmp_path):
-    """The dot 1 dry run at N = 2048, W_mul = W_sum = 10 : the mul writes tmp0's
+    """dot 1 at N = 2048, W_mul = W_sum = 10 : the mul writes tmp0's
     two pad words from A's and B's pads, 0 × 0 = 0, add's identity, so the sum folds them and
     the run's own check finds every output right."""
     import json
@@ -117,7 +117,7 @@ def test_dot_1_reads_the_muls_pads_through_a_tail(tmp_path):
 
 @pytest.fixture(scope="module")
 def beat_flows(tmp_path_factory):
-    """dot 1 at N = 2048, W = 8 untraced and at --trace beat (the dry run's 8/8)."""
+    """dot 1 at N = 2048, W = 8 untraced and at --trace beat (W_mul = W_sum = 8)."""
     base = tmp_path_factory.mktemp("dot_v1_n2048")
     sets = {"N": 2048, "W": 8}
     return {lv: run_flow(DOT1, SNAX_FORGE, recipe_sets=sets, out=base / lv, trace_level=lv)
