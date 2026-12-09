@@ -64,8 +64,6 @@ def designs(*recipes: str | Design) -> list[Design]:
 
 
 PADDED = "memory.passes.layout=padded_rows"  # each row a word longer
-TILED = "memory.passes.layout=tiled"  # an array's operands in its beat's tiles
-INTERLEAVED = "memory.passes.layout=interleaved"  # A's and B's tiles in each other's gaps
 SEQUENTIAL = "design.schedule=sequential"
 # One point per integration feature, the forge/ folders' at the recipes' sizes
 QUICK = designs(Design("vecadd_v1_1", ("W=1",)),  # sliced inputs, a packed output
@@ -99,55 +97,6 @@ SETS = {
                       Design("dot_v3", ("types=i16", "W=4")),
                       Design("dot_v3", ("types=i32", "W=2")))],
 }  # fmt: skip
-# The MLP's picks (paper/e2e.json) at 256-256-128-16 on full-range data, M3 with layer 3's bank
-# at 8 lanes and 2 rows
-MLP_LARGE = ("design.data=full", *(f"D{i}={n}" for i, n in enumerate((256, 256, 128, 16))))
-IMAGE_LARGE = ("design.data=full", "ROWS=128", "COLS=128")
-# JOIN1's own while it is open: the quick set and the join
-SETS["join1"] = [*QUICK, Design("gesummv_v4")]
-# GEMM1's own while it is open: the quick set, the two arrays (16 x 24 x 32), the inner one
-# tiled, and gemm with its product on the inner array
-SETS["gemm1"] = [*QUICK, *designs("matmul_v4", Design("matmul_v4", (TILED,)), "matmul_v3",
-                                  "gemm_v3", Design("matmul_v4", (INTERLEAVED,)))]  # fmt: skip
-# CONV1's own while it is open: the quick set and keyword spotting's six forge/ folders, the
-# depthwise under padded rows
-SETS["conv1"] = [*QUICK, *designs("conv2d_int_v1", "conv2d_int_v2",
-                                  Design("dwconv2d_int_v1", (PADDED,)), "pwconv2d_int_v2",
-                                  "ds_cnn_v1", "ds_cnn_v1_1")]  # fmt: skip
-# One width for every unit, as each recipe names its units' widths
-WIDTHS = {"mlp_int_v1": ("W", "W_rq"), "mlp_int_v2": ("W1", "W2", "W3"),
-          "gray_blur_threshold_v1": ("W_g", "W_r", "W_c", "W_t"),
-          "gray_blur_threshold_v2": ("W_a", "W_b")}  # fmt: skip
-
-
-def widths(recipe: str, w: int) -> tuple[str, ...]:
-    """``--set``s giving every unit of ``recipe`` the same ``w`` lanes."""
-    return tuple(f"{k}={w}" for k in WIDTHS[recipe])
-
-
-# E2E3's own while it is open: the quick set, the softmax's held row max into its linked sum, the
-# inner array's typed ports with its tail on a prefix, and the transformer layer's two sets at
-# their defaults, T1's containers placed by reuse
-REUSE = "memory.passes.placement=reuse"
-SETS["e2e3"] = [*QUICK, *designs("softmax_exp_int_v1", "mm_tail_int_v2",
-                                 Design("encoder_int_v1", (REUSE,)), "encoder_int_v2")]  # fmt: skip
-SETS["e2e1"] = [
-    Design("mlp_int_col3_v1"),
-    *(
-        Design(r, (*MLP_LARGE, *widths(r, w)))
-        for r in ("mlp_int_v1", "mlp_int_v2")
-        for w in (8, 32)
-    ),
-    *(Design("mlp_int_col3_v1", (*MLP_LARGE, f"W={w}", "W3=8", "R3=2")) for w in (8, 32)),
-    # The image pipeline at its defaults (16 x 16, W = 8), then its picks at 128 x 128 on
-    # full-range data: I1 at W = 1, 8 and 32, I2 at W = 8 and 32
-    Design("gray_blur_threshold_v2"),
-    *(
-        Design(r, (*IMAGE_LARGE, *widths(r, w)))
-        for r, ws in (("gray_blur_threshold_v1", (1, 8, 32)), ("gray_blur_threshold_v2", (8, 32)))
-        for w in ws
-    ),
-]
 
 
 def run_forge(design: Design, output: Path) -> int:
