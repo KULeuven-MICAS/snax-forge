@@ -41,7 +41,7 @@ The kernels on two axes of regularity: access, what the streamers do, across; co
 $$y \leftarrow y + \alpha x$$
 
 - `alpha` is a scalar: the importer makes it a one-element container with attr `sdfg.scalar`; in hardware it would live in a CSR or a streamer with stride 0.
-- `y` is updated in place: read and written by the same task (open item 47).
+- `y` is updated in place: read and written by the same task.
 
 ### matvec
 
@@ -50,7 +50,7 @@ $$y \leftarrow y + \alpha x$$
 $$q = A p, \quad A \in \mathbb{Z}^{M \times N}$$
 
 - Written as `q[:] = np.sum(A * p, axis=1)`, so the import mirrors dot's: a multiply map into the transient `tmp0[M, N]`, then a sum map folding into `q[i]`, each inside its own row map `i` (`mult_map` ⊃ `mult_map_1` ⊃ `mult`, `sum_map` ⊃ `sum_map_1` ⊃ `sum`).
-- `recipes/matvec/matvec_<k>.json` bind it as dot's variants with the row loop tagged temporal, the jobs; `p` is read again for every row (stride 0). matvec 1 runs at 8 × 512: at 16 × 512 its `tmp0` does not fit the L1 (open item 97).
+- `recipes/matvec/matvec_<k>.json` bind it as dot's variants with the row loop tagged temporal, the jobs; `p` is read again for every row (stride 0). matvec 1 runs at 8 × 512: at 16 × 512 its `tmp0` (132 KiB) does not fit the 128 KiB L1.
 
 ### matmul
 
@@ -185,7 +185,7 @@ bicg with each product at `OP_TYPE`: `q[:] = A @ p.astype(OP_TYPE)`, `s[:] = A.T
 
 $$x_1 \leftarrow x_1 + A y_1, \qquad x_2 \leftarrow x_2 + A^T y_2$$
 
-- Accumulates in place into `x1` and `x2` (open item 47, LOW4).
+- Accumulates in place into `x1` and `x2`.
 - Two independent mat-vecs over `A`, the second transposed.
 
 ### mvt_types

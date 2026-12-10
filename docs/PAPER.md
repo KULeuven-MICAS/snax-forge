@@ -63,7 +63,7 @@ The ISPASS 2027 paper (PAP3) carries E1, E3, E4, E7 and E11, E2 as a sentence or
 | E1 | Fidelity: SNAX-GVSoC against snax_cluster RTL | Open item 95's 14 designs; mvt and atax (gesummv if time) at 3–5 compositions each that differ in cycles | Rank metrics and error table | in |
 | E2 | Turnaround and speed | The times the runs log anyway | One or two sentences in section 3 | a sentence, no task |
 | E3 | The composite kernels | tier done, the untiered kernels and tier A, built from basic blocks, then an MLP at batch 1 and a small conv2d; an import-level coverage table over the staged kernels | Cycles per kernel; coverage table | in |
-| E4 | Kernel forms and cluster limits | `paper/forms.json`: tier A's 21 forms at int8, 64 × 64, W = 8; `paper/limits.json`: `mvt_v4` against the layout and `mvt_v5_3` (`mvt_v5` at int64) with two engines at once, int64, W 4–32 and 16, 32, 64 banks (`mvt_v5_3` at W = 32 past SNAX's crossbar, D85) | The figures `kernel_forms` and `cluster_limits` and Table IV (the techniques), from `paper/data/`; energy dynamic, leakage recorded beside it; the heaviest `limits` points on vsim (open item 178) | in, the headline |
+| E4 | Kernel forms and cluster limits | `paper/forms.json`: tier A's 21 forms at int8, 64 × 64, W = 8; `paper/limits.json`: `mvt_v4` against the layout and `mvt_v5_3` (`mvt_v5` at int64) with two engines at once, int64, W 4–32 and 16, 32, 64 banks (`mvt_v5_3` at W = 32 past SNAX's crossbar, D85) | The figures `kernel_forms` and `cluster_limits` and Table IV (the techniques), from `paper/data/`; energy dynamic, leakage recorded beside it; the heaviest `limits` points on vsim (open item 65) | in, the headline |
 | E5 | End-to-end case: Transformer decode | One attention head (q·Kᵀ, softmax, ·V) at a short context that fits L1 | Where the cycles go; the best composition | best effort, if softmax runs by 27 Nov 2026 (STATUS, E2E3) |
 | E6 | Familiar case | A ResNet basic-block slice that fits L1: conv, requantize, relu, skip add, with shortcuts for the GeMM and tiling not built | Where the cycles go per layer | best effort (STATUS, E2E5) |
 | E7 | Engine quality | three levels: the basic blocks (vecadd, vecmul, relu, axpy, vsum), dot and matvec's column form, tier A (mvt, bicg, atax, gesummv); forge's best engine per kernel against Vitis opt, Bambu and XLS at int8 in and int32 out, W = 8, 4096 elements a stream or 64 × 64, 10 ns, one cycle window on the ports (snax-forge-experiments X118); DaCe in a sentence (W = 1 only, a RAM inside) | Post-synthesis area, dynamic energy per task (PrimeTime) and cycles, each as a ratio to the best HLS case; forge's control and datapath against each HLS total, its CSR file stated apart | in |
@@ -83,11 +83,11 @@ NPBench's DaCe sources, their structure kept, with the dtype as one parameter (D
 | A | fold, no reuse | atax, bicg, mvt, gesummv | int64, exact |
 | B | multi-cycle, II > 1 | an integer divider unit; covariance's mean | int64, integer divide |
 | C | multi-phase | covariance (mean, center, product), then softmax | int64; softmax quantized: integer max, polynomial or table exp, integer divide (I-BERT style) |
-| P | int8 on tier A, then requantization | atax, bicg, mvt | int8 in, int32 accumulate (open item 132) |
+| P | int8 on tier A, then requantization | atax, bicg, mvt | int8 in, int32 accumulate |
 | D | reuse (access axis) | gemver (rank-1 update, stride 0, D70), gemm, k2mm, k3mm, doitgen; jacobi_1d, jacobi_2d | int8 in, int32 accumulate; jacobi in a wider fixed-point type |
 | E | DL layers | mlp, conv2d_bias, lenet, resnet | int8 with requantization between layers |
 
-They are built in the tiers of STATUS (M7). Sizes are PolyBench's MINI (`atax` 38 x 42, `gemm` 20 x 25 x 30), and SMALL where containers and transients fit SNAX's 128 KiB L1 (open item 54); NPBench's own presets (hundreds of megabytes) wait for tiling (M15). Left out on purpose: triangular and data-dependent kernels (`cholesky`, `lu`, `trisolv`, `durbin`, `nussinov`). SODA-OPT reported `2mm`, `3mm`, `atax`, `bicg`, `gemm`, `gesummv` and `mvt`, so their numbers can be cited next to ours.
+They are built in the tiers of STATUS (M7). Sizes are PolyBench's MINI (`atax` 38 x 42, `gemm` 20 x 25 x 30), and SMALL where containers and transients fit SNAX's 128 KiB L1; NPBench's own presets (hundreds of megabytes) wait for tiling (M15). Left out on purpose: triangular and data-dependent kernels (`cholesky`, `lu`, `trisolv`, `durbin`, `nussinov`). SODA-OPT reported `2mm`, `3mm`, `atax`, `bicg`, `gemm`, `gesummv` and `mvt`, so their numbers can be cited next to ours.
 
 E9 runs Stream on its own inputs for the same layers and accelerators; SNAX-FORGE runs its allocation and the alternatives at cycle level. That the stencil and mixed kernels have no Stream counterpart is part of C3's argument. **[open]** the effort, and whether an export from SNAX-DFG to Stream's format is worth automating.
 
@@ -210,18 +210,18 @@ The draft's line, then the author's after reading, which wins. A row whose secon
 
 ## 9. Features the evidence needs
 
-Done: SNAX-GVSoC matching snax_cluster RTL (M16; the local RTL check), the generated RTL, GVSoC accelerator, hjson and program (M14), SIMD and the CSR scalar (B2), the overlap of independent accelerators (D179's schedules; the rest is open item 109), shared crossbar ports (PORT1; open item 128), the engine-alone number (VIEW2; D155, C§13), the cost model (CHAR1, CHAR1b, RAM1, HWCOST, CHAR2; section 7), energy per transaction (GE1; open items 136, 137), cluster synthesis on the same macros (RAM1, CSYN1, PWR2) and the narrow types (PACK1a; D113 · D173, D142 · D174). Still to come:
+Done: SNAX-GVSoC matching snax_cluster RTL (M16; the local RTL check), the generated RTL, GVSoC accelerator, hjson and program (M14), SIMD and the CSR scalar (B2), the overlap of independent accelerators (D179's schedules; the rest is open item 109), shared crossbar ports (PORT1; open item 65), the engine-alone number (VIEW2; D155, C§13), the cost model (CHAR1, CHAR1b, RAM1, HWCOST, CHAR2; section 7), energy per transaction (GE1; open item 137), cluster synthesis on the same macros (RAM1, CSYN1, PWR2) and the narrow types (PACK1a; D113 · D173, D142 · D174). Still to come:
 
 | Feature | Needed by | Where |
 |---|---|---|
-| The composite kernels | E1, E3, E4, E11 | M13 track A: tier A (open items 54, 113) |
+| The composite kernels | E1, E3, E4, E11 | M13 track A: tier A |
 | One unit across DFG regions | E4 (atax) | `atax_v1_1` (D165): one group for both halves, the same cycles at half the area |
 | DMA cost on the graph | Level 1's feedback | L2V1, after the paper (open item 99 for the graph-level node) |
 | Interconnect markers | Level 1's feedback | XBAR1, after the paper |
 | A sweep script | E4 | E4S1, over `pixi run flow --set`; DSE5 (M8) is not needed |
 | The Snitch-only clusters | E11 | SNB1 |
 | `exp`, `max`, division | softmax in E5 | M7 tiers B and C (FE1b, FE1c; open item 37) |
-| Speed on long runs | E2 | open item 50 |
+| Speed on long runs | E2 | 10 s to 3 min a design on SNAX-GVSoC |
 | Requantization, tiling, the GeMM | E6, E9 | PACK1, M15, tier D: after the paper; E6 takes shortcuts (E2E5) |
 | HLS engine as a BRM implementation | E8 | open item 28: after the paper |
 
