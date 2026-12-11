@@ -84,9 +84,9 @@ def test_a_failing_forge_stops_the_set(tmp_path, stubbed, capsys):
 
 
 def test_the_full_set_holds_the_quick_one():
-    """The quick set's five features, then the full set's others and a point each at i8,
+    """The quick set's six features, then the full set's others and a point each at i8,
     i16 and i32; after them only an open task's own set."""
-    assert fs.SETS["full"][: len(fs.QUICK)] == fs.QUICK and len(fs.SETS["full"]) == 22
+    assert fs.SETS["full"][: len(fs.QUICK)] == fs.QUICK and len(fs.SETS["full"]) == 23
     assert list(fs.SETS)[:2] == ["quick", "full"]
     assert [d.sets[0] for d in fs.SETS["full"][-3:]] == ["types=i8", "types=i16", "types=i32"]
 
@@ -120,7 +120,7 @@ def test_every_sets_recipe_is_found_in_its_folder():
     """forge_set takes its names through ``find_recipe``: each set's recipes are in a folder of
     ``recipes/``, and the sets keep their names."""
     assert [d.recipe for d in fs.QUICK] == ["vecadd_v1_1", "axpy_v1", "dot_v4", "mvt_v1_2_2",
-                                            "bicg_v4_1"]  # fmt: skip
+                                            "bicg_v4_1", "mlp_int_v5_1"]  # fmt: skip
     assert fs.QUICK[0] == fs.Design("vecadd_v1_1", ("W=1",))  # sliced inputs
     for name in {d.recipe for names in fs.SETS.values() for d in names}:
         path = fs.find_recipe(name)

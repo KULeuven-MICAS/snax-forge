@@ -72,7 +72,11 @@ QUICK = designs(Design("vecadd_v1_1", ("W=1",)),  # sliced inputs, a packed outp
                 "axpy_v1",  # a CSR scalar
                 "dot_v4",  # a linked group
                 Design("mvt_v1_2_2", ("W=8",)),  # two groups on shared movers, the port mux
-                "bicg_v4_1")  # a fork, a bank, a held input, a carried seed  # fmt: skip
+                "bicg_v4_1",  # a fork, a bank, a held input, a carried seed
+                # the MLP's array at 8 x 16, its bias held a job ahead and its output drained
+                Design("mlp_int_v5_1", ("design.data=full", "memory.passes.layout=staggered",
+                                        "D0=256", "D1=256", "D2=128", "D3=16", "N_u=8",
+                                        "K_u=16")))  # fmt: skip
 SETS = {
     "quick": QUICK,
     # The quick set's features and the rest, then one point each at i8, i16 and i32
