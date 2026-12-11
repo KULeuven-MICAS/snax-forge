@@ -35,6 +35,16 @@ package snax.forge.ctrl
   * the load, so the job fires in a later cycle. A part missing then is stall_in. `register(k)` is its parts as popped,
   * each the `seedData` given to `step` in that cycle.
   *
+  * Loaded ahead (`UnitDesc.seedAhead`): its loads this run are ceil(jobs / F), its jobs its firings / T; the next
+  * load's parts are popped into `next(k)` while it is free (its loads made equal its swaps, the swap of this cycle
+  * counted), the reader has a beat and loads are left, from the start; a job at a multiple of F waits as above, and its
+  * first firing swaps the next register in (`UnitStep.swap`, `register(k)` then the next's before this cycle's pop).
+  *
+  * A drained output (`UnitDesc.drainParts`; its parts P the start's `drains`, the most by default): a push loads its
+  * register with P parts, sent one a cycle while the sink's room holds (`UnitStep.send`, `dpart` the part), from the
+  * cycle after; the sink has room for a push only when none is left or its last leaves in the cycle, a part held for
+  * the writer is stall_out, a part sent busy, and the run ends once every register is empty.
+  *
   * A halo (`halos`) on unit k counts its loads up to N + H, N the unit's firings: load i fires the unit when i >= H and
   * pops the source (its outer input, whose valid is `haloIn`, or its in-edge) when i < N. A fill load (i < H) needs the
   * source's beat (none once i >= N) and no room; a firing load is the unit's firing, which needs the source only while
@@ -59,7 +69,10 @@ class GroupModel(
     seed:   Boolean = false,
     take:   Boolean = false,
     pop:    Boolean = false,
-    part:   Int     = 0
+    part:   Int     = 0,
+    swap:   Boolean = false,
+    send:   Boolean = false,
+    dpart:  Int     = 0
   )
   case class LinkStep(load: Boolean, take: Boolean, wslot: Int, rslot: Int, occupancy: Int)
   case class HaloStep(load: Boolean, pop: Boolean, zero: Boolean)
@@ -101,6 +114,9 @@ class GroupModel(
     var lane     = 0
     var loads    = 0L // a held seed's loads this run, and the parts of the next popped
     var part     = 0
+    var swaps    = 0L // ahead: the loads swapped in, and the loads this run
+    var total    = 0L
+    var left     = 0  // a drained output's parts still in its register
   }
   private class LinkState         { var occupancy, wptr, rptr = 0 }
 
@@ -117,8 +133,13 @@ class GroupModel(
   private var hold     = units.map(_ => 1L)
   private var seedJobs = units.map(_ => 1L)
 
-  /** Each held seed's register, its parts as popped (part p at index p). */
+  /** Each held seed's register, its parts as popped (part p at index p); ahead, the next load's. */
   val register: Seq[Array[BigInt]] = units.map(x => Array.fill(x.seedParts)(BigInt(0)))
+  val next:     Seq[Array[BigInt]] = units.map(x => Array.fill(if (x.seedAhead) x.seedParts else 0)(BigInt(0)))
+  private var drains = units.map(_.drainParts.toLong)
+
+  /** Drained unit k's parts still in its register. */
+  def left(k: Int): Int = u(k).left
 
   /** Whether held seed k wants its load: at a job's first beat with its loads at most job / SEED_JOBS. */
   private def loading(k: Int): Boolean = {
@@ -165,7 +186,8 @@ class GroupModel(
     t:         Seq[Long],
     bankRows:  Seq[Long],
     holdBeats: Seq[Long] = Nil,
-    seedJobs:  Seq[Long] = Nil
+    seedJobs:  Seq[Long] = Nil,
+    drainRun:  Seq[Long] = Nil
   ): String =
     if (!idle) "refused"
     else if (jobs.contains(0L) || t.contains(0L)) "ignored"
@@ -174,14 +196,20 @@ class GroupModel(
       hold                     = if (holdBeats.isEmpty) units.map(_ => 1L) else holdBeats
       this.seedJobs            = if (seedJobs.isEmpty) units.map(_ => 1L) else seedJobs
       counts                   = firings(jobs, t)
-      u.foreach { x => x.firings = 0; x.lane = 0; x.loads = 0; x.part = 0 }
+      drains                   = if (drainRun.isEmpty) units.map(_.drainParts.toLong) else drainRun
+      u.foreach { x => x.firings = 0; x.lane = 0; x.loads = 0; x.part = 0; x.swaps = 0; x.left = 0 }
+      for (k <- units.indices if units(k).seedParts > 0) {
+        val f = this.seedJobs(k) max 1L
+        u(k).total = (counts(k) / t(k) + f - 1) / f
+      }
       hl.indices.foreach(hl(_) = 0)
       classes                  = Array.fill(4)(0)
       "taken"
     }
 
   private def finished: Boolean =
-    u.indices.forall(k => u(k).firings == counts(k) && !u(k).slots.contains(true)) && l.forall(_.occupancy == 0) &&
+    u.indices.forall(k => u(k).firings == counts(k) && !u(k).slots.contains(true) && u(k).left == 0) &&
+      l.forall(_.occupancy == 0)                                                                     &&
       fl.forall(_.occupancy == 0) && halos.indices.forall(x => hl(x) == nOf(x) + halos(x).held)
 
   def step(inputs: Seq[Boolean], room: Boolean, seeds: Seq[Boolean]): Option[Step] =
@@ -228,8 +256,12 @@ class GroupModel(
     var waits  = fillWaits
     for (k <- order.reverse) {
       val c        = units(k); val us = u(k)
-      val mine     = if (sinks.contains(k)) rooms(sinks.indexOf(k)) else true
-      val unitRoom = mine && outs(k).forall { i =>
+      val writer   = if (sinks.contains(k)) rooms(sinks.indexOf(k)) else true
+      // NB (D237): a drained sink sends a part while its writer has room, and pushes only into an empty register or
+      // one whose last part leaves now
+      val send     = c.drainParts > 0                           && us.left > 0 && writer
+      val mine     = if (c.drainParts > 0) us.left == 0 || (us.left == 1 && send) else writer
+      val unitRoom = mine                                       && outs(k).forall { i =>
         val to   = links(i).to
         val x    = halos.indexWhere(_.to == to)
         val take =
@@ -239,7 +271,7 @@ class GroupModel(
         if (links(i).depth == 0) take else l(i).occupancy < links(i).depth || take
       }
       val frozen   = (if (c.latency > 0) head(k) else gives(k)) && !unitRoom
-      val first    = us.firings % beats(k) < rows(k)
+      val first    = us.firings                                  % beats(k) < rows(k)
       var s        = UnitStep(false, false, false, false, 0, first, frozen)
       if (!frozen) {
         s      = s.copy(
@@ -253,9 +285,13 @@ class GroupModel(
         isBusy = isBusy || s.fire || s.read || inGap
         waits  = waits || (wants(k) && !outer(k))
       }
+      isBusy = isBusy || send
       st(k) = s.copy(
-        seed = s.fire && first && c.seeded,
-        take = s.fire && (holding(k) || c.holdBeats) && us.firings % period(k) == 0
+        seed  = s.fire && first && c.seeded,
+        take  = s.fire && (holding(k) || c.holdBeats) && us.firings % period(k) == 0,
+        swap  = c.seedAhead && s.fire && first && us.firings / beats(k) % (seedJobs(k) max 1L) == 0,
+        send  = send,
+        dpart = if (send) (drains(k) - us.left).toInt else 0
       )
     }
     (st, isBusy, waits, fills)
@@ -313,9 +349,14 @@ class GroupModel(
       held = split(d._1)
     }
     val (st0, busy0, waits, fills) = d
-    // a held seed's pop: its load wanted, firings left, its reader's beat there
+    val u0                         = u.map(_.left) // the drains' parts left before the cycle
+    // a held seed's pop: its load wanted, firings left, its reader's beat there; ahead, the next register free (this
+    // cycle's swap counted) and loads left
     val pops                       = units.indices.map { k =>
-      loading(k) && u(k).firings < counts(k) && seeds.lift(k).getOrElse(true)
+      val us = u(k)
+      if (units(k).seedAhead)
+        seeds.lift(k).getOrElse(true) && us.loads < us.total    && us.loads == us.swaps + (if (st0(k).swap) 1 else 0)
+      else loading(k)                 && us.firings < counts(k) && seeds.lift(k).getOrElse(true)
     }
     val st                         = st0.zipWithIndex.map { case (s, k) =>
       if (pops(k)) s.copy(pop = true, part = u(k).part) else s
@@ -333,11 +374,13 @@ class GroupModel(
       }
       if (s.fire) { us.hasFired = true; us.lastFire = cycle; us.firings += 1; us.lane = 0 }
       else if (s.read) us.lane += 1
+      if (s.swap) { us.swaps += 1; next(k).copyToArray(register(k)) }
       if (s.pop) {
-        register(k)(us.part) = seedData.lift(k).getOrElse(BigInt(0))
+        (if (c.seedAhead) next(k) else register(k)) (us.part) = seedData.lift(k).getOrElse(BigInt(0))
         us.part += 1
         if (us.part == c.seedParts) { us.part = 0; us.loads += 1 }
       }
+      if (c.drainParts > 0) us.left = if (s.push) drains(k).toInt else us.left - (if (s.send) 1 else 0)
     }
     val linkSteps                  = links.indices.map { i =>
       val d = links(i).depth; val ls = l(i)
@@ -354,9 +397,10 @@ class GroupModel(
       ring(fl(i), forkLinks(i).depth, st(forks(forkLinks(i).fork).head).fire, st(forkLinks(i).to).fire)
     }
     for ((h, x) <- haloSteps.zipWithIndex if h.load) hl(x) += 1
-    val cls = if (sinks.exists(st(_).frozen)) 2 else if (isBusy) 0 else if (waits) 1 else 3
+    val drainHeld = sinks.exists(k => units(k).drainParts > 0 && u0(k) > 0 && !rooms(sinks.indexOf(k)))
+    val cls       = if (sinks.exists(st(_).frozen) || drainHeld) 2 else if (isBusy) 0 else if (waits) 1 else 3
     classes(cls) += 1
-    val end = finished
+    val end       = finished
     if (end) endAt = cycle
     cycle += 1
     Some(Step(st.toSeq, linkSteps, cls, end, forkSteps, haloSteps))

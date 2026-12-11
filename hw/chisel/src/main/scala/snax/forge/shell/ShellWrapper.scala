@@ -98,8 +98,16 @@ class ShellPorts(val readers: Seq[Int], val writers: Seq[Int], val groups: Seq[S
   * ANDed with its control unit's `<unit>_use_seed`, so 0 on the unit's first CARRY jobs; its reader runs every job.
   *
   * A held seed (`seed_parts` P) is kept in `<unit>_seed_reg`, P registers of a part each (its beat's 64-bit words / P,
-  * its port that wide), part p the beat's bits `[p b, (p + 1) b)` for a part of b bits: its control unit's `pop` loads
-  * part `part` from the reader, and the datapath's seed is the whole register, which every job's first firing takes.
+  * its port that wide; a copied unit's beat across its copies), part p the beat's bits `[p b, (p + 1) b)` for a part of
+  * b bits: its control unit's `pop` loads part `part` from the reader, and the datapath's seed is the whole register,
+  * which every job's first firing takes. Loaded ahead (`seed_ahead`), the pops load `<unit>_seed_next`, the next load's
+  * register, and the control unit's `swap` copies it into `<unit>_seed_reg`, the datapath's seed in that cycle being
+  * the next register's.
+  *
+  * A drained output (`drain_parts`, P_t a type) is kept in `<unit>_<port>_drain_reg`, the widest type's beat (after a
+  * typed port's retyper), loaded on its unit's push; its writer is a part wide, the beat's 64-bit words / P_0, and
+  * takes part `dpart`, the beat's bits `[p b, (p + 1) b)`, while the control unit's `send` (its valid: a part in the
+  * register).
   *
   * A halo (`halos`) takes its first tap's beat from its reader (or slicer) as an outer input, its ready the halo's pop
   * from the control unit, so a slicer pops on the fill's and the steady loads, never in the flush; the datapath cuts
@@ -127,16 +135,21 @@ class ShellWrapper(spec: AcceleratorSpec) extends RawModule {
   val rst_ni = IO(Input(Bool()))
 
   /** A port's data width: its stream's lanes (one for a broadcast) at its dtype's width, at least one 64-bit word, a
-    * held seed's a part of them; a copied unit's its beat's elements, or its channels' words when sliced or packed.
+    * held seed's or a drained output's a part of them; a copied unit's its beat's elements, or its channels' words when
+    * sliced or packed.
     */
   private def width(unit: String, brm: String): Int = {
     val u = spec.unit(unit)
     val p = u.port(brm)
-    val w = snax.forge.IntType(p.dtype).width
-    if (u.copies.isEmpty) math.max(64, p.streamLanes * w / (p.seedParts max 1))
-    else if (p.dIn > 1 || p.dOut > 1) channels(u, p) * 64
-    else math.max(64, p.elements(u.copies) * w)
+    if (u.copies.nonEmpty && (p.dIn > 1 || p.dOut > 1)) channels(u, p) * 64
+    else beatBits(u, p) / (p.seedParts max p.drainParts.headOption.getOrElse(1) max 1)
   }
+
+  /** A port's whole beat: its stream's lanes, or a copied unit's beat's elements, at its dtype's width, at least one
+    * 64-bit word.
+    */
+  private def beatBits(u: AcceleratorSpec.UnitSpec, p: AcceleratorSpec.PortSpec): Int =
+    math.max(64, (if (u.copies.isEmpty) p.streamLanes else p.elements(u.copies)) * snax.forge.IntType(p.dtype).width)
 
   /** A copied unit's sliced or packed port: a slice of 64 / (width · d) elements a channel. */
   private def slice(p: AcceleratorSpec.PortSpec): Int = 64 / (snax.forge.IntType(p.dtype).width * (p.dIn max p.dOut))
@@ -286,10 +299,20 @@ class ShellWrapper(spec: AcceleratorSpec) extends RawModule {
           } else if (p.carry) // NB (D192): 0 in the seed's place until the unit's CARRY-th job
             into(brm, (x.asUInt & Fill(x.getWidth, e.useSeed.get)).asTypeOf(x))
           else if (p.seedParts > 0) { // NB (D226): a part a pop into the register, the datapath's seed its whole
-            val b = p.lanes * snax.forge.IntType(p.dtype).width / p.seedParts
+            val b = width(u.name, brm)
             into(
               brm,
-              ShellWrapper.seedRegister(s"${u.name}_${brm}_reg", p.seedParts, b, x.asUInt, e.pop.get, e.part.get)
+              if (p.seedAhead) // NB (D236): the pops into the next load's register, its swap into the seed's
+                ShellWrapper.seedAhead(
+                  s"${u.name}_${brm}",
+                  p.seedParts,
+                  b,
+                  x.asUInt,
+                  e.pop.get,
+                  e.part.get,
+                  e.swap.get
+                )
+              else ShellWrapper.seedRegister(s"${u.name}_${brm}_reg", p.seedParts, b, x.asUInt, e.pop.get, e.part.get)
             )
           } else into(brm, x)
         }
@@ -390,7 +413,14 @@ class ShellWrapper(spec: AcceleratorSpec) extends RawModule {
           val (data, valid, ready) = outPort(j)
           val p                    = u.port(brm)
           val o                    = c.output(desc.outputs.indexOf(k))
-          if (p.dOut == 1) {
+          if (p.drainParts.nonEmpty) { // NB (D237): the push into the register, a part a beat to the writer
+            val beat = if (p.typed) ShellWrapper.retype(u, brm, d(brm).asUInt, typeOf(u, brm), false) else d(brm).asUInt
+            val bits = beatBits(u, p)
+            val reg  = RegEnable(beat.pad(bits), 0.U(bits.W), e.give).suggestName(s"${u.name}_${brm}_drain_reg")
+            data    := reg.asTypeOf(Vec(p.drainParts.head, UInt(width(u.name, brm).W)))(e.dpart.get)
+            valid   := o.valid
+            o.ready := ready
+          } else if (p.dOut == 1) {
             data  := (if (p.typed) ShellWrapper.retype(u, brm, d(brm).asUInt, typeOf(u, brm), false) else d(brm).asUInt)
             valid := o.valid
             o.ready := ready
@@ -475,6 +505,17 @@ object ShellWrapper {
     val reg = RegInit(VecInit(Seq.fill(parts)(0.U(bits.W)))).suggestName(name)
     for (i <- 0 until parts) when(pop && part === i.U) { reg(i) := x(bits - 1, 0) }
     reg.asUInt
+  }
+
+  /** A held seed loaded ahead, `<name>_next` and `<name>_reg`: `parts` registers of `bits` each in each, part p of the
+    * next loaded from `x`'s low bits when `pop` with `part` = p, the next copied into the seed's on `swap`; the seed is
+    * the next's in a swap's cycle (its job's first firing takes it), else the seed's, part 0 lowest.
+    */
+  def seedAhead(name: String, parts: Int, bits: Int, x: UInt, pop: Bool, part: UInt, swap: Bool): UInt = {
+    val next = RegInit(VecInit(Seq.fill(parts)(0.U(bits.W)))).suggestName(s"${name}_next")
+    val reg  = RegEnable(next.asUInt, 0.U((parts * bits).W), swap).suggestName(s"${name}_reg")
+    for (i <- 0 until parts) when(pop && part === i.U) { next(i) := x(bits - 1, 0) }
+    Mux(swap, next.asUInt, reg)
   }
 
   /** A typed port's beat `x` at the unit's side (`in`: from the stream's) or the stream's (from the unit's) under its
