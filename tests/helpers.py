@@ -90,6 +90,18 @@ FORGE_FIXTURES: dict[str, tuple[str, tuple[str, ...]]] = {
     # a port's type per task both ways (the array's A at int8 and int16, the requant's writer at
     # int8 and int32) and a group on the chain's first two units, the requant at identity
     "mm_tail_int_v2": ("mm_tail_int_v2", ("M=8", "K=8", "N=8", "L=8")),
+    # a held seed loaded ahead on a copied unit, a load a job (SEED_JOBS 1): 4 parts on jobs of
+    # 2 beats, so each load after the first waits 2 cycles; the output drained in 1 part a type
+    "mlp_int_v5_1_held": (
+        "mlp_int_v5_1",
+        ("D0=16", "D1=16", "D2=16", "D3=16", "N_u=8", "K_u=8", "B_w=1", "B_o=4"),
+    ),
+    # a drained output on a copied unit, its writer a word a beat: 1 part at int8, 4 at int32, so
+    # layer 3's second job of 2 beats waits for the first's drain; the bias in 1 part a load
+    "mlp_int_v5_1_drain": (
+        "mlp_int_v5_1",
+        ("D0=16", "D1=16", "D2=16", "D3=16", "N_u=8", "K_u=8", "B_w=4", "B_o=1"),
+    ),
     # the transformer layer at its check size: every product on the array, every tail through L1,
     # the containers placed by reuse (20 tasks); and the requant linked, a group on the array's
     # prefix, the row sum with recip linked (14 tasks)

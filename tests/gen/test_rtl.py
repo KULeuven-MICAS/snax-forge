@@ -65,6 +65,9 @@ NOT_RTL = {
     "conv2d_int_v1_1",
     "ds_cnn_v1_2_held",
     "ds_cnn_v1_3",
+    # a held seed loaded ahead and a drained output: the RTL check runs them on vsim
+    "mlp_int_v5_1_held",
+    "mlp_int_v5_1_drain",
 }
 # Each fixture: its recipe and --set values; forge/'s designs at forge/'s sizes, then the ones a
 # Chisel spec needs that forge/ does not hold (their accelerator.json and streamer hjsons beside)
