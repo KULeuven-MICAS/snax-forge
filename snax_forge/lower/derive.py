@@ -39,6 +39,8 @@ from snax_forge.design.streamers import (
     accelerator_of,
     accelerators,
     copy_loops,
+    drain_load,
+    drained,
     firing_loops,
     group_runs,
     halo_of,
@@ -432,18 +434,18 @@ def seed_jobs(node: Node, inst: Instance, loops: list[Loop], values: dict[str, A
 
 def held_values(values: dict[str, Any], sb: list[int], parts: int, itemsize: int, num_slc: int,
                 what: str) -> tuple[dict[str, Any], list[int]]:  # fmt: skip
-    """A held seed's streamer values: its beat of ``sb`` elements, one run of whole words
-    in L1, read in ``parts`` parts, an innermost loop of ``parts`` steps of one part each
-    (CONTRACTS, "Task list")."""
+    """A held seed's or a drained output's streamer values: its beat of ``sb`` elements, one
+    run of whole words in L1, moved in ``parts`` parts, an innermost loop of ``parts`` steps of
+    one part each (CONTRACTS, "Task list")."""
     n = int(np.prod(sb)) if sb else 1
     if len([b for b in sb if b > 1]) > 1 or (
         n > num_slc and values["spatial_strides"][0] != num_slc * itemsize
     ):
-        raise LowerError(f"{what}: a held seed's beat must be one run of words in L1, got "
+        raise LowerError(f"{what}: a beat in parts must be one run of words in L1, got "
                          f"bounds {sb} at strides {values['spatial_strides']}")  # fmt: skip
     if n % parts:
-        raise LowerError(f"{what}: a held seed's beat of {n} elements does not split into "
-                         f"{parts} parts; hold_seed with words that divide its beat")  # fmt: skip
+        raise LowerError(f"{what}: a beat of {n} elements does not split into {parts} parts; "
+                         "hold_seed or drain_output with words that divide it")  # fmt: skip
     k = n // parts
     tb, ts = values["temporal_bounds"], values["temporal_strides"]
     if tb == [1]:  # read under no loop: the parts alone
@@ -789,6 +791,7 @@ class _Derivation:
                 if lay is None:
                     raise LowerError(f"{what}.{p}: container {m.data} has no L1 layout")
                 hold = p == SEED and held_seed(un) > 0
+                drain = p in un.outputs and drained(un) > 0
                 mine = port_loops(inst, p, m, loops, p in carried_ports(un), seed_fold(un), hold)
                 cl = copy_loops(self.g, un)
                 # NB (D231): a typed port's task walks at its own dtype, on the widest's streamer
@@ -804,6 +807,11 @@ class _Derivation:
                     parts = int(np.prod(sb)) // int(np.prod(s.spatial_bounds))
                     values, sb = held_values(values, sb, parts, size, num_slc, f"{what}.{p}")
                 words = type_bounds(self.g, s, dtype, self.pf.l1.width_bits)
+                if drain:  # NB (D237): its beat in parts of the writer's words, a loop more
+                    parts = drain_load(self.g, un, inst)[1]
+                    values, sb = held_values(values, sb, parts, size, num_slc, f"{what}.{p}")
+                    if dtype != s.dtype:  # a narrower type's part, its words of the writer's
+                        words = (-(-sb[0] // num_slc),)
                 got, want = (((-(-sb[0] // num_slc), *sb[1:]), words) if dtype != s.dtype
                              else (tuple(sb), tuple(s.spatial_bounds)))  # fmt: skip
                 if tuple(got) != tuple(want):
@@ -817,7 +825,7 @@ class _Derivation:
                     values["spatial_strides"] = mover_strides(words, values["spatial_strides"],
                                                               word_bounds(s))  # fmt: skip
                     values["channels"] = prod(words)
-                if not memlet_ordered(inst.brm) and not hold:  # affine: the nest's order too
+                if not memlet_ordered(inst.brm) and not (hold or drain):  # affine: nest's order
                     one, osb = values, sb  # with copies, the first copy's against the nest
                     flat = lay  # the order is the layout's to keep: judged row-major
                     if lay.tile:

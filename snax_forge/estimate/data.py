@@ -25,6 +25,7 @@ from snax_forge.design.streamers import (
     TAIL_OF,
     accelerated,
     copy_loops,
+    drained,
     firing_loops,
     halo_of,
     held_seed,
@@ -138,6 +139,8 @@ def outer_ports(graph: Graph) -> list[tuple[Node, str, PortData]]:
                 shape = port_shape(graph, n, p.name, [lanes])
                 d_out, d_in, num_ch = port_words(dtype, shape, p.name in n.outputs, WORD_BITS)
                 d = max(d_out, d_in)
+            if p.direction == "out" and drained(n):  # a drained output: a narrower writer too
+                hold = drained(n)
             if hold:  # a held seed: its beat in parts of a narrower streamer
                 num_ch, parts = hold_parts(num_ch, hold)
                 counts.append(parts)

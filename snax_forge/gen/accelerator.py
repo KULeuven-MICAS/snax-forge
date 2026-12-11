@@ -34,6 +34,8 @@ from snax_forge.common import JsonFile
 from snax_forge.design.streamers import (
     beat_map,
     copy_loops,
+    drain_parts,
+    drained,
     firing_loops,
     forked_ports,
     group_chains,
@@ -44,6 +46,7 @@ from snax_forge.design.streamers import (
     is_held,
     jobs_csr,
     linked_ports,
+    seed_ahead,
     seed_load,
     shared_movers,
     streamer_name,
@@ -906,7 +909,11 @@ def _unit(point: DesignPoint, name: str, inst: Instance, offsets: Iterator[int])
         ports[SEED] = replace(ports[SEED], carry=True)
     if held_seed(node):  # NB (D226): the jobs one load of the held seed starts
         unit_csrs.append(Csr("SEED_JOBS", "rw", next(offsets), point.platform.acc_csr.job_width))
-        ports[SEED] = replace(ports[SEED], seed_parts=seed_load(point.graph, node, inst)[1])
+        ports[SEED] = replace(ports[SEED], seed_parts=seed_load(point.graph, node, inst)[1],
+                              seed_ahead=seed_ahead(node))  # fmt: skip
+    if drained(node):  # NB (D237): the parts a drained output leaves in, per type
+        (p,) = node.outputs
+        ports[p] = replace(ports[p], drain_parts=drain_parts(point.graph, name, p, inst))
     for slot, dtype in fill.scalars.items():  # after JOB_BEATS, ROWS, CARRY and SEED_JOBS
         width = min(port_dtype(dtype, f"{what}.{slot}")[0], 32)
         unit_csrs += [Csr(c, "rw", next(offsets), width, slot) for c in scalar_csrs(slot, dtype)]
