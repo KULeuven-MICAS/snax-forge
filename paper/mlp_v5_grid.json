@@ -1,0 +1,17 @@
+{
+ "name": "mlp_v5_grid",
+ "about": "The int8 MLP at 256-256-128-16, batch 1, on one N_u x K_u array shared by the three layers with its requant linked behind the sum at one lane a column (mlp_int_v5): layers 1 and 2 through the requant, layer 3 on the array alone with the requant at identity; N_u and K_u over 8, 16, 32 up to 512 MACs, three shapes at 256; staggered; the last graph checked",
+ "platform": "platforms/snax_forge.json",
+ "sets": ["design.data=full", "memory.passes.layout=staggered", "D0=256", "D1=256", "D2=128", "D3=16"],
+ "check": "last",
+ "points": [
+  {"id": "m3_n8_k8", "kernel": "mlp_int", "branch": "M3 array shared, requant linked", "label": "8 × 8", "recipe": "recipes/dl/mlp_int_v5.json", "sets": ["N_u=8", "K_u=8"]},
+  {"id": "m3_n8_k16", "kernel": "mlp_int", "branch": "M3 array shared, requant linked", "label": "8 × 16", "recipe": "recipes/dl/mlp_int_v5.json", "sets": ["N_u=8", "K_u=16"]},
+  {"id": "m3_n16_k8", "kernel": "mlp_int", "branch": "M3 array shared, requant linked", "label": "16 × 8", "recipe": "recipes/dl/mlp_int_v5.json", "sets": ["N_u=16", "K_u=8"]},
+  {"id": "m3_n8_k32", "kernel": "mlp_int", "branch": "M3 array shared, requant linked", "label": "8 × 32", "recipe": "recipes/dl/mlp_int_v5.json", "sets": ["N_u=8", "K_u=32"]},
+  {"id": "m3_n16_k16", "kernel": "mlp_int", "branch": "M3 array shared, requant linked", "label": "16 × 16", "recipe": "recipes/dl/mlp_int_v5.json", "sets": ["N_u=16", "K_u=16"]},
+  {"id": "m3_n32_k8", "kernel": "mlp_int", "branch": "M3 array shared, requant linked", "label": "32 × 8", "recipe": "recipes/dl/mlp_int_v5.json", "sets": ["N_u=32", "K_u=8"]},
+  {"id": "m3_n16_k32", "kernel": "mlp_int", "branch": "M3 array shared, requant linked", "label": "16 × 32", "recipe": "recipes/dl/mlp_int_v5.json", "sets": ["N_u=16", "K_u=32"]},
+  {"id": "m3_n32_k16", "kernel": "mlp_int", "branch": "M3 array shared, requant linked", "label": "32 × 16", "recipe": "recipes/dl/mlp_int_v5.json", "sets": ["N_u=32", "K_u=16"]}
+ ]
+}
