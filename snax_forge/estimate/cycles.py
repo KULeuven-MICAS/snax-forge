@@ -304,12 +304,15 @@ def _datapath_blocks(graph: Graph, insts: dict[str, Any], members: list[str],
     bits = {u: flops(b.datapath, b.params, cat) for u, b in units.items() if u in filled}
     for u, unit in filled.items():  # a bank's rows, every unit's held registers, a held seed's
         bits[u] = _bank_bits(graph, insts[u], nodes[u], unit, bits[u])
-        ahead = 2 if seed_ahead(nodes[u]) else 1  # a held seed loaded ahead: two registers
-        bits[u] += seed_load(graph, nodes[u], insts[u])[0] * 64 * ahead
-        if drained(nodes[u]):  # a drained output's register: its widest type's beat
+        # a held seed's register, two loaded ahead, and a drained output's, its widest type's
+        # beat: a copied unit's beat spans its copies, priced per copy, so each holds its share
+        ahead = 2 if seed_ahead(nodes[u]) else 1
+        held = seed_load(graph, nodes[u], insts[u])[0] * 64 * ahead
+        if drained(nodes[u]):
             (port,) = nodes[u].outputs
             wide = type_node(graph, u, port, port_types(graph, u, port)[0])
-            bits[u] += drain_load(graph, wide, insts[u])[0] * 64
+            held += drain_load(graph, wide, insts[u])[0] * 64
+        bits[u] += -(-held // units[u].copies)
     for k, frm, _ in ends:
         unit, port = frm.split(".", 1)
         if unit not in filled:
