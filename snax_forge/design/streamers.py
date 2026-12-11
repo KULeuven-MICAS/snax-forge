@@ -1137,7 +1137,7 @@ def resolve(platform: Platform, graph: Graph, insts: dict[str, Instance]) -> dic
                 wide = type_node(graph, name, p.name, dtype) if several else mine[0]
                 sb = port_shape(graph, wide, p.name, list(sb))
                 d_out, d_in, words = port_words(dtype, sb, write, platform.l1.width_bits)
-                if hold:  # NB (D226, D237): a held seed or a drain moves its beat in parts
+                if hold:  # NB (D226): a held seed (or a drain) moves its beat in parts
                     words, _ = hold_parts(words, hold)
                     sb, dims = [words * num_slc], [d + 1 for d in dims]
                 out[s] = Streamer(
@@ -1146,7 +1146,7 @@ def resolve(platform: Platform, graph: Graph, insts: dict[str, Instance]) -> dic
                     several,
                 )  # fmt: skip
                 continue
-            if hold and prod(sb) % num_slc == 0:  # NB (D226, D237): in parts, a loop more
+            if hold and prod(sb) % num_slc == 0:  # NB (D226): in parts, a loop more
                 k, _ = hold_parts(prod(sb) // num_slc, hold)
                 sb, dims = [k * num_slc], [d + 1 for d in dims]
             d_out = packed(dtype, prod(sb), write, platform.l1.width_bits)

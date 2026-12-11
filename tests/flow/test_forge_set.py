@@ -8,6 +8,7 @@ folder with its ``forge_expected.txt``, as forge does.
 from __future__ import annotations
 
 import importlib.util
+import re
 import subprocess
 import sys
 
@@ -113,7 +114,7 @@ def test_the_full_set_passes_each_designs_sets_to_forge(tmp_path, stubbed, monke
     assert sorted(d.name for d in calls) == sorted(d.name for d in fs.SETS["full"])
     text = (tmp_path / "out" / "forge-set" / "full.md").read_text()
     assert "| rowsum_v2_passes.layoutpadded_rows | " in text
-    assert "  rowsum_v2_passes.layoutpadded_rows passed" in capsys.readouterr().out
+    assert re.search(r"\n  rowsum_v2_passes\.layoutpadded_rows +passed\n", capsys.readouterr().out)
 
 
 def test_every_sets_recipe_is_found_in_its_folder():

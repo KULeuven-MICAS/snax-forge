@@ -41,6 +41,7 @@ SEQUENTIAL = "design.schedule=sequential"
 # snax-gvsoc's forge/ folders, one per integration feature, each its recipe and --set values at
 # the smallest size that still shows it; the RTL fixtures and the recorded runs of the same names
 # are made at the same sizes
+MLP_SMALL = tuple(f"D{i}=16" for i in range(4))  # the MLP's four layer sizes at 16
 FORGE_FIXTURES: dict[str, tuple[str, tuple[str, ...]]] = {
     "vecadd_v1": ("vecadd_v1", ()),  # B on A's banks: conflicts at level stall
     "vecadd_v1_1_w1": ("vecadd_v1_1", ("W=1", "N=8")),  # inputs sliced, the output packed
@@ -94,13 +95,13 @@ FORGE_FIXTURES: dict[str, tuple[str, tuple[str, ...]]] = {
     # 2 beats, so each load after the first waits 2 cycles; the output drained in 1 part a type
     "mlp_int_v5_1_held": (
         "mlp_int_v5_1",
-        ("D0=16", "D1=16", "D2=16", "D3=16", "N_u=8", "K_u=8", "B_w=1", "B_o=4"),
+        (*MLP_SMALL, "N_u=8", "K_u=8", "B_w=1", "B_o=4"),
     ),
     # a drained output on a copied unit, its writer a word a beat: 1 part at int8, 4 at int32, so
     # layer 3's second job of 2 beats waits for the first's drain; the bias in 1 part a load
     "mlp_int_v5_1_drain": (
         "mlp_int_v5_1",
-        ("D0=16", "D1=16", "D2=16", "D3=16", "N_u=8", "K_u=8", "B_w=4", "B_o=1"),
+        (*MLP_SMALL, "N_u=8", "K_u=8", "B_w=4", "B_o=1"),
     ),
     # the transformer layer at its check size: every product on the array, every tail through L1,
     # the containers placed by reuse (20 tasks); and the requant linked, a group on the array's

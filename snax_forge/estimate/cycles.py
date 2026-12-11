@@ -519,7 +519,7 @@ def group_blocks(graph: Graph, job_width: int = 32,
             all_jobs = [v for _, k, v in writes if k.startswith("JOBS")]
             jobs: int | list[int] = all_jobs[0] if chains is None else all_jobs
             ts = [values[u][r] if (r := fold_rate(insts[u])) else 1 for u in members]
-            # NB (D236, D237): a held seed loaded ahead and a drain as the rule runs them
+            # NB (D237): a held seed loaded ahead and a drain as the rule runs them
             seed_jobs = [values[u].get("seed_jobs", 1) if u in task else 1 for u in members]
             drain = [drain_load(graph, task[u], insts[u])[1] or 1 if u in task else 1
                      for u in members]  # fmt: skip
