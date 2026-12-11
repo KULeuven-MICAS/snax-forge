@@ -9,7 +9,9 @@ lanes a streamer moves, one for a broadcast input (``is_broadcast``); a banked u
 input that skips the bank's rows, or a broadcast of a unit without a bank that skips its
 innermost firing loops, is read once every H firings and held (``is_held``, ``hold_loops``,
 ``hold_beats``); a held seed (``held_seed``) is read once per value of the loops its memlet
-uses, its beat in ``hold_parts`` parts of a narrower streamer.
+uses, its beat in ``hold_parts`` parts of a narrower streamer, the next load's taken during the
+job before it when loaded ahead (``seed_ahead``); a drained output (``drained``, ``drain_load``,
+``drain_parts``) leaves through a narrower writer in parts, an innermost loop more.
 ``instances``, ``groups`` and ``accelerators`` read the instances off the graph and put them
 into groups and accelerators; ``links``, ``linked_ports``, ``unplaced`` and ``slot_containers``
 read the links, the containers with no L1 space and those read only through a slot connector;
@@ -936,6 +938,50 @@ def seed_load(graph: Graph, node: Node, inst: Instance) -> tuple[int, int, int]:
     return words, parts, prod(lp.count for lp in mine)
 
 
+SEED_AHEAD = "hw.seed_ahead"
+DRAIN = "hw.drain_output"
+
+
+def seed_ahead(node: Node) -> bool:
+    """Whether a held seed's next load is taken during the job before it (``hold_seed``'s
+    ``ahead``), a second register; only a run's first load then waits for its parts."""
+    return bool(node.attrs.get(SEED_AHEAD))
+
+
+def drained(node: Node) -> int:
+    """The words a drained output's writer moves a beat (``drain_output``), 0 when its output
+    is written as it comes."""
+    return int(node.attrs.get(DRAIN, 0))
+
+
+def drain_load(graph: Graph, node: Node, inst: Instance) -> tuple[int, int]:
+    """A drained output's (words, parts) at its node's type: its beat's words and the parts its
+    writer takes, ceil(words / the drain's words); (0, 0) when not drained."""
+    b = drained(node)
+    if not b or len(node.outputs) != 1:
+        return 0, 0
+    ((p, m),) = node.outputs.items()
+    dtype = graph.containers[m.data].dtype
+    lanes = stream_lanes(graph, node, inst, p)
+    if copy_loops(graph, node):
+        words = port_words(dtype, port_shape(graph, node, p, [lanes]), True, 64)[2]
+    else:
+        words = -(-lanes // slices_per_word(dtype, 64))
+    return words, -(-words // b)
+
+
+def drain_parts(graph: Graph, unit: str, port: str, inst: Instance) -> tuple[int, ...]:
+    """A drained output's parts per element type it takes, widest first (``port_types``); () when
+    not drained."""
+    out = []
+    for dtype in port_types(graph, unit, port):
+        _, parts = drain_load(graph, type_node(graph, unit, port, dtype), inst)
+        if not parts:
+            return ()
+        out.append(parts)
+    return tuple(out)
+
+
 def bank_loops(inst: Instance, loops: list[Loop]) -> list[Loop]:
     """A bank's row loops: the innermost firing loops whose counts multiply to the
     unit's ``rows``; none at one row or when they do not (``bind`` refuses that bank)."""
@@ -1077,6 +1123,8 @@ def resolve(platform: Platform, graph: Graph, insts: dict[str, Instance]) -> dic
                 for n in mine
             ]
             hold = held_seed(mine[0]) if mine and p.name == SEED else 0
+            if mine and p.direction == "out" and drained(mine[0]):  # NB (D237): in parts too
+                hold = drained(mine[0])
             # NB (D231): a port of several types is the widest's streamer; a narrower task turns
             # on its first channels
             types = port_types(graph, name, p.name)
@@ -1089,7 +1137,7 @@ def resolve(platform: Platform, graph: Graph, insts: dict[str, Instance]) -> dic
                 wide = type_node(graph, name, p.name, dtype) if several else mine[0]
                 sb = port_shape(graph, wide, p.name, list(sb))
                 d_out, d_in, words = port_words(dtype, sb, write, platform.l1.width_bits)
-                if hold:  # NB (D226): a held seed moves its beat in parts, a loop more
+                if hold:  # NB (D226, D237): a held seed or a drain moves its beat in parts
                     words, _ = hold_parts(words, hold)
                     sb, dims = [words * num_slc], [d + 1 for d in dims]
                 out[s] = Streamer(
@@ -1098,7 +1146,7 @@ def resolve(platform: Platform, graph: Graph, insts: dict[str, Instance]) -> dic
                     several,
                 )  # fmt: skip
                 continue
-            if hold and prod(sb) % num_slc == 0:  # NB (D226): its beat in parts, a loop more
+            if hold and prod(sb) % num_slc == 0:  # NB (D226, D237): in parts, a loop more
                 k, _ = hold_parts(prod(sb) // num_slc, hold)
                 sb, dims = [k * num_slc], [d + 1 for d in dims]
             d_out = packed(dtype, prod(sb), write, platform.l1.width_bits)

@@ -55,6 +55,8 @@ from .streamers import (
     accelerators,
     beat_map,
     copy_loops,
+    drain_load,
+    drained,
     firing_loops,
     fits_on,
     halo_taps,
@@ -71,7 +73,9 @@ from .streamers import (
     no_streamer,
     per_word,
     port_loops,
+    port_per_word,
     port_shape,
+    port_types,
     port_words,
     resolve,
     seed_fold,
@@ -1120,6 +1124,36 @@ def _connect_hold(design: Design) -> Iterable[Problem]:
                 )
 
 
+def _connect_drain(design: Design) -> Iterable[Problem]:
+    """A drained output's writer takes each type's beat in whole parts of its words: B parts
+    the widest's w_0 words (B = min(words, w_0)), and a narrower type's w_t is a multiple of B
+    or below it (its last part's channels masked); its results are not packed."""
+    g = design.graph
+    done = set()
+    for n in accelerated(g):
+        u = n.attrs["instance"]
+        if not drained(n) or u in done or len(n.outputs) != 1:
+            continue
+        done.add(u)
+        inst, (port,) = instance_of(n), n.outputs
+        where = f"node {n.id}.{port}"
+        for dtype in port_types(g, u, port):
+            node = type_node(g, u, port, dtype)
+            lanes = stream_lanes(g, node, inst, port)
+            if port_per_word(g, node, port, lanes, dtype, 64) > 1:
+                yield Problem("connect.drain", where, f"its {dtype} results are packed "
+                              f"{lanes} lanes into a word over several pushes; a drain takes "
+                              "a job's results whole", f"undrain_output {u}")  # fmt: skip
+                break
+        widths = [drain_load(g, type_node(g, u, port, t), inst)[0]
+                  for t in port_types(g, u, port)]  # fmt: skip
+        b = min(drained(n), widths[0])
+        if widths[0] % b or any(w % b and w > b for w in widths[1:]):
+            yield Problem("connect.drain", where, f"its beats of {widths} words do not split "
+                          f"into parts of {b} words", "drain_output with words that divide "
+                          f"the widest beat's {widths[0]} words and every wider one's")  # fmt: skip
+
+
 def _memory_halo(design: Design) -> Iterable[Problem]:
     """A halo's container lies in L1 as contiguous rows (no pitch): its stream runs on across
     rows, the first tap's beats one run of addresses."""
@@ -1617,6 +1651,7 @@ for _code, _stage, _fn in (
     ("connect.pad", "connect", _connect_pad),
     ("connect.halo", "connect", _connect_halo),
     ("connect.hold", "connect", _connect_hold),
+    ("connect.drain", "connect", _connect_drain),
     ("connect.num_ch", "connect", _connect_num_ch),
     ("share.shape", "connect", _connect_share),
     ("connect.xbar_inputs", "connect", _connect_xbar_inputs),
