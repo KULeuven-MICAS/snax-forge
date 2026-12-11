@@ -9,8 +9,9 @@ in place of the graph's, each priced at the instance's existing price.
 pushes, each group's busy-flag cycles, per mover its crossbar requests (grants and
 stalls) and grants, the banks' reads and writes, the window's cycles. A unit fires its firings
 times its span, a buffer link loads and a packer pushes its producer's pushes, a slicer pops on its
-unit's firings (a seed's on its pushes, one a job), each control unit clocks its own group's busy
-cycles, a mover moves its grants and its own ``r`` of its refusals (its reader's, measured on the
+unit's firings (a seed's on its pushes, one a job), a held seed's or a drained output's register
+loads on its unit's pushes (its results), each its loads per result of a load, each control
+unit clocks its own group's busy cycles, a mover moves its grants and its own ``r`` of its refusals (its reader's, measured on the
 blocks; ``r_strm``, their mean, for a mover without one) over its channels (a shared mover
 each beat at the channels its user takes, from its lanes' requests, as the static estimate prices
 each user at its own), the crossbar serves every grant and ``r_xbar`` of every refusal at its
@@ -30,7 +31,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from snax_forge.brm import SEED
-from snax_forge.char import load
+from snax_forge.char import REGISTER, load
 from snax_forge.char.tables import streamer_cost as _streamer
 from snax_forge.char.tables import streamer_refusal
 from snax_forge.design.streamers import group_links, instances
@@ -229,7 +230,10 @@ def prices_of(graph: Graph, est: Estimate, movers: Sequence[MoverSpec]) -> Price
         src = _producers(graph, g.units)
         rings = _rings(graph, g.units)
         for k, b in g.cost.links.items():
-            if b.datapath == "FifoSlicer":
+            if b.datapath == REGISTER:  # loaded fires / results times a result, the run's pushes
+                links[k] = (k.split(".", 1)[0],
+                            b.e_fire_pj * b.fires / b.results if b.results else 0.0)  # fmt: skip
+            elif b.datapath == "FifoSlicer":
                 u, port = k.split(".", 1)
                 slicers[k] = (u, "pushes" if port == SEED else "firings", b.e_fire_pj)
             elif k in rings:  # a fork's ring loads a beat each time its reader fires
@@ -368,10 +372,12 @@ def graph_counts(graph: Graph, est: Estimate) -> Counts:
         out.groups[g.name] = g.cycles
         src, rings = _producers(graph, g.units), _rings(graph, g.units)
         pushes = {src(k): b.fires for k, b in g.cost.links.items()
-                  if b.datapath != "FifoSlicer" and k not in rings}  # fmt: skip
+                  if b.datapath not in ("FifoSlicer", REGISTER) and k not in rings}  # fmt: skip
         for k, b in g.cost.links.items():  # a seed pops once a job, its unit's results
             if b.datapath == "FifoSlicer" and k.split(".", 1)[1] == SEED:
                 pushes.setdefault(k.split(".", 1)[0], b.fires)
+            elif b.datapath == REGISTER and b.results is not None:
+                pushes.setdefault(k.split(".", 1)[0], b.results)
         for u, b in g.cost.units.items():
             out.units[u] = (b.fires // insts[u].span, pushes.get(u, 0))
     for s in est.streamer_counts:

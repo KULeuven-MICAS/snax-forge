@@ -43,6 +43,9 @@ L1_LABEL = "L1 accesses (crossbar and banks)"  # its row in every cost table
 PARTS = ("datapath", "control", "streamers", "crossbar", "memory", "dma")
 # The cluster's parts every design pays, priced in area (and leakage) only, in order
 FIXED = ("core", "rest")
+# A held seed's and a drained output's registers, blocks of their own by <unit>.<name>
+SEED_REGISTER = "seed_register"
+DRAIN_REGISTER = "drain_register"
 
 
 def leakage_nj(power_uw: float, cycles: int, clock_ns: float) -> float:
@@ -87,6 +90,7 @@ class Block:
     fires: int
     switches: float = 1.0
     copies: int = 1  # identical copies firing in lockstep, each priced alike
+    results: int | None = None  # a register's: its unit's results, which the run counts
 
 
 @dataclass
@@ -103,6 +107,7 @@ class BlockCost:
     task_nj: float
     leak_uw: float = 0.0
     switches: float = 1.0
+    results: int | None = None  # a register's (``Block``): its fires per result price a push
 
     @property
     def total_um2(self) -> float:
@@ -113,13 +118,15 @@ class BlockCost:
                 "area": {"comb": self.comb_um2, "flops": self.flops_um2, "total": self.total_um2},
                 "energy": {"fire": self.e_fire_pj, "task": self.task_nj},
                 "leak": self.leak_uw} | (
-                    {"switches": self.switches} if self.switches != 1 else {})  # fmt: skip
+                    {"switches": self.switches} if self.switches != 1 else {}) | (
+                    {"results": self.results} if self.results is not None else {})  # fmt: skip
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> BlockCost:
         a, e = d["area"], d["energy"]
         return cls(d["datapath"], d["fires"], d["found"], a["comb"], a["flops"], e["fire"],
-                   e["task"], d.get("leak", 0.0), d.get("switches", 1.0))  # fmt: skip
+                   e["task"], d.get("leak", 0.0), d.get("switches", 1.0),
+                   d.get("results"))  # fmt: skip
 
 
 @dataclass
@@ -440,7 +447,8 @@ def block_cost(table: Table, block: Block, bits: int, cycles: int) -> BlockCost:
     k = block.copies  # a fire of all copies, each its own comb and bits
     return BlockCost(block.datapath, block.fires, got.found if got is not None else None, k * comb,
                      k * bits * table.flop_um2, k * e_fire, block.fires * k * e_fire / 1000,
-                     k * (leak + bits * table.flop_leak_uw), block.switches)  # fmt: skip
+                     k * (leak + bits * table.flop_leak_uw), block.switches,
+                     block.results)  # fmt: skip
 
 
 def group_cost(table: Table, units: Mapping[str, Block], links: Mapping[str, Block],

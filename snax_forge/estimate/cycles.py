@@ -23,6 +23,7 @@ from types import ModuleType
 from typing import Any
 
 from snax_forge.brm import SEED
+from snax_forge.char import REGISTER
 from snax_forge.common import CodedError, repo_root
 from snax_forge.design.streamers import (
     copies,
@@ -57,7 +58,7 @@ from snax_forge.lower.c import bank_rows, fold_rate, job_writes
 from snax_forge.lower.derive import unit_firings
 
 from .bits import ctrl_bits, packer_bits, slicer_bits
-from .cost import Block, GroupCost
+from .cost import DRAIN_REGISTER, SEED_REGISTER, Block, GroupCost
 from .data import WORD_BITS
 
 SUBMODULE = repo_root() / "gvsoc" / "snax-gvsoc"
@@ -266,7 +267,7 @@ def _held(graph: Graph, insts: dict[str, Any], nodes: dict[str, list[Node]], end
 def _datapath_blocks(graph: Graph, insts: dict[str, Any], members: list[str],
                      ends: list[tuple[Node, str, str]], firings: dict[str, int],
                      gives: dict[str, int], branches: dict[str, tuple[Node, int]] | None = None,
-                     cut: list[Node] = (), runs: int = 1,
+                     cut: list[Node] = (), runs: int = 1, seeded: dict[str, int] | None = None,
                      ) -> tuple[dict[str, Block], dict[str, Block], dict[str, int]]:  # fmt: skip
     """Per unit and per buffer link (by container) the datapath to cost, its params as the generator
     fills them and its fires (cost.py: a unit's ``firings`` times its span, a buffer's its
@@ -277,8 +278,10 @@ def _datapath_blocks(graph: Graph, insts: dict[str, Any], members: list[str],
     unit's firings, a seed's one per job (its unit's results); a fork's buffered branch
     (``branches``) a ``LinkBuffer`` by container, a fire per push, its reader's firings
     ``LinkBuffer`` ring; a halo (``cut``) a ``HaloLink`` by container, a load per beat of its
-    stream, its unit's firings and H more a run (``runs``). The generator is imported here:
-    gen/rtl.py imports this package."""
+    stream, its unit's firings and H more a run (``runs``); a held seed's registers and a drained
+    output's register a ``REGISTER`` by ``<unit>.seed_register`` and ``<unit>.drain_register``, a
+    load of all their bits per load (``seeded``, the seed's loads; the drain's one a result). The
+    generator is imported here: gen/rtl.py imports this package."""
     from snax_forge.gen.accelerator import Unit
     from snax_forge.gen.blocks import DATAPATHS, GenError, fill_node
     from snax_forge.gen.rtl import buffer_params, catalogue, fill, flops, halo_params
@@ -302,17 +305,25 @@ def _datapath_blocks(graph: Graph, insts: dict[str, Any], members: list[str],
     per = _switches(insts, members, ends, firings)
     units = {u: replace(b, switches=per[u]) for u, b in units.items()}
     bits = {u: flops(b.datapath, b.params, cat) for u, b in units.items() if u in filled}
-    for u, unit in filled.items():  # a bank's rows, every unit's held registers, a held seed's
+    for u, unit in filled.items():  # a bank's rows, every unit's held registers
         bits[u] = _bank_bits(graph, insts[u], nodes[u], unit, bits[u])
-        # a held seed's register, two loaded ahead, and a drained output's, its widest type's
-        # beat: a copied unit's beat spans its copies, priced per copy, so each holds its share
+        # A held seed's register (two loaded ahead, the second's parts and the swap one load of
+        # both) and a drained output's at its widest type's beat, each a block of its own: they
+        # load once a load and hold between, a held flop costing nothing. A copied unit's
+        # beat spans its copies, priced per copy, so each holds its share
+        k = units[u].copies
         ahead = 2 if seed_ahead(nodes[u]) else 1
         held = seed_load(graph, nodes[u], insts[u])[0] * 64 * ahead
+        if held:
+            links[f"{u}.{SEED_REGISTER}"] = Block(REGISTER, {}, (seeded or {}).get(u, 0),
+                                                  copies=k, results=gives[u])  # fmt: skip
+            bits[f"{u}.{SEED_REGISTER}"] = -(-held // k)
         if drained(nodes[u]):
             (port,) = nodes[u].outputs
             wide = type_node(graph, u, port, port_types(graph, u, port)[0])
-            held += drain_load(graph, wide, insts[u])[0] * 64
-        bits[u] += -(-held // units[u].copies)
+            links[f"{u}.{DRAIN_REGISTER}"] = Block(REGISTER, {}, gives[u], copies=k,
+                                                   results=gives[u])  # fmt: skip
+            bits[f"{u}.{DRAIN_REGISTER}"] = -(-drain_load(graph, wide, insts[u])[0] * 64 // k)
     for k, frm, _ in ends:
         unit, port = frm.split(".", 1)
         if unit not in filled:
@@ -546,9 +557,11 @@ def group_blocks(graph: Graph, job_width: int = 32,
         ramp += sum(k.attrs["depth"] >= 1 for k, _, _ in ends) + len(fork_links) + held
         ramp *= len(tasks)  # each run fills the group's pipeline again
         loads = first = 0  # a held seed's parts, each load before the firings it seeds
+        seeded: dict[str, int] = {}  # per unit its held seed's loads over the tasks
         for task in tasks:
             for u, n in task.items():
                 _, parts, count = seed_load(graph, n, insts[u])
+                seeded[u] = seeded.get(u, 0) + count
                 if seed_ahead(n):  # in the rule's cycles: the task's first load waits alone
                     first += parts
                 else:
@@ -557,7 +570,7 @@ def group_blocks(graph: Graph, job_width: int = 32,
         cycles, ramp = cycles + loads, ramp + loads + first
         inputs = sum(u["inputs"] for u in rule_units)
         units, bufs, bits = _datapath_blocks(graph, insts, members, ends, firings, gives, branches,
-                                             cut, len(tasks))  # fmt: skip
+                                             cut, len(tasks), seeded)  # fmt: skip
         g = GroupEstimate(name, list(members), cycles, bottleneck, ramp,
                           cycles - bottleneck - ramp, FILL_ONE_INPUT if inputs == 1 else FILL,
                           [k.attrs["container"] for k, _, _ in ends], bits=bits,
