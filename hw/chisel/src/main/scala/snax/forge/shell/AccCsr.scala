@@ -47,6 +47,8 @@ class CsrRsp extends Bundle {
   *   - A port of several dtypes has its unit's `<PORT>_TYPE` (after the unit's other CSRs): a register of its width,
   *     held while its group is busy as every unit CSR, leaving as a wire (`types`, one element per such CSR in CSR
   *     order) to the port's retyper in the wrapper.
+  *   - A drained output's parts this run (`drain_parts` at its `<PORT>_TYPE`, the first without one) leave with its
+  *     group's settings, in unit order, to its control unit.
   *   - Writes get no response. A read past the last CSR answers 0 and a write to a read-only CSR or past the last is
   *     dropped (ReqRspManager asserts on both).
   */
@@ -127,10 +129,21 @@ class AccCsr(spec: AcceleratorSpec) extends Module {
     for {
       hold   <- io.settings(i).hold
       (c, k) <- g.holds.zipWithIndex
-    } hold(k)          := regs(c.offset)
-    io.starts(i).valid := writing             && hit
-    io.starts(i).bits  := DontCare
-    (mine              && io.busy(i)) || (hit && !io.starts(i).ready)
+    } hold(k) := regs(c.offset)
+    // NB (D237): a drained output's parts at its task's type
+    for {
+      drain  <- io.settings(i).drain
+      (u, k) <- g.units.filter(_.drainParts.nonEmpty).zipWithIndex
+    } {
+      val (brm, p) = u.ports.find(_._2.drainParts.nonEmpty).get
+      val parts    = p.drainParts.map(_.U(drain(k).getWidth.W))
+      drain(k) := u
+        .typeCsr(brm)
+        .fold(parts.head)(c => MuxLookup(regs(c.offset), parts.head)(parts.indices.map(t => t.U -> parts(t))))
+    }
+    io.starts(i).valid := writing && hit
+    io.starts(i).bits := DontCare
+    (mine             && io.busy(i)) || (hit && !io.starts(i).ready)
   }.reduce(_ || _)
   private val accepted = io.starts.map(_.fire)
 

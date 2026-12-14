@@ -23,9 +23,12 @@ from types import ModuleType
 from typing import Any
 
 from snax_forge.brm import SEED
+from snax_forge.char import REGISTER
 from snax_forge.common import CodedError, repo_root
 from snax_forge.design.streamers import (
     copies,
+    drain_load,
+    drained,
     firing_loops,
     forked_ports,
     forks,
@@ -43,8 +46,10 @@ from snax_forge.design.streamers import (
     port_copies,
     port_per_word,
     port_types,
+    seed_ahead,
     seed_load,
     stream_lanes,
+    type_node,
 )
 from snax_forge.design.streamers import groups as graph_groups
 from snax_forge.dfg import Graph, Node
@@ -53,7 +58,7 @@ from snax_forge.lower.c import bank_rows, fold_rate, job_writes
 from snax_forge.lower.derive import unit_firings
 
 from .bits import ctrl_bits, packer_bits, slicer_bits
-from .cost import Block, GroupCost
+from .cost import DRAIN_REGISTER, SEED_REGISTER, Block, GroupCost
 from .data import WORD_BITS
 
 SUBMODULE = repo_root() / "gvsoc" / "snax-gvsoc"
@@ -83,7 +88,8 @@ def group_cycles(units: list[dict[str, Any]], links: list[dict[str, Any]],
                  owner: str | list[str], jobs: int | list[int], ts: list[int],
                  forks: list[list[tuple[str, int]]] | None = None,
                  fork_links: list[dict[str, Any]] | None = None,
-                 halos: list[dict[str, Any]] | None = None) -> int | None:  # fmt: skip
+                 halos: list[dict[str, Any]] | None = None, seed_jobs: list[int] | None = None,
+                 drain: list[int] | None = None) -> int | None:  # fmt: skip
     """The busy cycles of one run of a group, E - s: the group rule (``units`` with ``name``,
     ``L``, ``ii``, ``span`` and ``inputs``, its outer inputs, and optionally ``d_in``, their pops
     per word in port order, absent all 1; ``links`` ``{from, to, to_input, depth}``; ``owner``
@@ -92,7 +98,8 @@ def group_cycles(units: list[dict[str, Any]], links: list[dict[str, Any]],
     ``fork_links`` a fork's buffered branches ``{fork, to, to_input, depth}``, ``halos`` each
     ``{to, input, held}``, the unit's outer input or ``"link"`` feeding its first tap and H)
     stepped with every input valid and every output ready, JOBS ``jobs`` and each unit's T
-    ``ts``; 0 for the empty run (a JOBS or a T 0), None for a run that does not end."""
+    ``ts``, a held seed's SEED_JOBS ``seed_jobs`` and a drained output's parts ``drain`` per
+    unit; 0 for the empty run (a JOBS or a T 0), None for a run that does not end."""
     several = not isinstance(jobs, int)
     if 0 in (jobs if several else [jobs]) or 0 in ts:
         return 0
@@ -113,7 +120,9 @@ def group_cycles(units: list[dict[str, Any]], links: list[dict[str, Any]],
             d_in[i] = max(d_in[i], d)  # a forked input: its reader's slicer, at its first
     ready = (lambda c: [True] * len(rule.outputs)) if several else (lambda c: True)
     bound = sum(n) * max(u["ii"] * u["span"] for u in units) + sum(u["L"] for u in units) + 16
-    _, end = rule.run(jobs, ts, lambda c: [True] * len(d_in), ready, bound, 1, d_in)
+    bound += sum(drain or ()) + max((u.get("seed_parts", 0) for u in units), default=0)
+    more = {"seed_jobs": seed_jobs, "drain": drain} if seed_jobs or drain else {}
+    _, end = rule.run(jobs, ts, lambda c: [True] * len(d_in), ready, bound, 1, d_in, **more)
     return end
 
 
@@ -238,6 +247,16 @@ def _bank(graph: Graph, inst: Any, node: Node, outer: list[str]) -> dict[str, An
     return {"rows": bank_rows(inst)} | ({"hold": held} if held else {})
 
 
+def _seed_drain(graph: Graph, inst: Any, node: Node) -> dict[str, Any]:
+    """A unit's held seed loaded ahead (``seed``, ``seed_parts``, ``seed_ahead``) and its drained
+    output (``drain``) as the group rule takes them; nothing for a unit with neither. A held seed
+    loaded before its job is priced outside the rule, its parts a load."""
+    out: dict[str, Any] = {}
+    if seed_ahead(node):
+        out |= {"seed": True, "seed_parts": seed_load(graph, node, inst)[1], "seed_ahead": True}
+    return out | ({"drain": True} if drained(node) else {})
+
+
 def _held(graph: Graph, insts: dict[str, Any], nodes: dict[str, list[Node]], end: str) -> bool:
     """Whether a link's reader port ``end`` (``unit.port``) is held for a bank row."""
     u, p = end.split(".", 1)
@@ -248,7 +267,7 @@ def _held(graph: Graph, insts: dict[str, Any], nodes: dict[str, list[Node]], end
 def _datapath_blocks(graph: Graph, insts: dict[str, Any], members: list[str],
                      ends: list[tuple[Node, str, str]], firings: dict[str, int],
                      gives: dict[str, int], branches: dict[str, tuple[Node, int]] | None = None,
-                     cut: list[Node] = (), runs: int = 1,
+                     cut: list[Node] = (), runs: int = 1, seeded: dict[str, int] | None = None,
                      ) -> tuple[dict[str, Block], dict[str, Block], dict[str, int]]:  # fmt: skip
     """Per unit and per buffer link (by container) the datapath to cost, its params as the generator
     fills them and its fires (cost.py: a unit's ``firings`` times its span, a buffer's its
@@ -259,8 +278,10 @@ def _datapath_blocks(graph: Graph, insts: dict[str, Any], members: list[str],
     unit's firings, a seed's one per job (its unit's results); a fork's buffered branch
     (``branches``) a ``LinkBuffer`` by container, a fire per push, its reader's firings
     ``LinkBuffer`` ring; a halo (``cut``) a ``HaloLink`` by container, a load per beat of its
-    stream, its unit's firings and H more a run (``runs``). The generator is imported here:
-    gen/rtl.py imports this package."""
+    stream, its unit's firings and H more a run (``runs``); a held seed's registers and a drained
+    output's register a ``REGISTER`` by ``<unit>.seed_register`` and ``<unit>.drain_register``, a
+    load of all their bits per load (``seeded``, the seed's loads; the drain's one a result). The
+    generator is imported here: gen/rtl.py imports this package."""
     from snax_forge.gen.accelerator import Unit
     from snax_forge.gen.blocks import DATAPATHS, GenError, fill_node
     from snax_forge.gen.rtl import buffer_params, catalogue, fill, flops, halo_params
@@ -284,9 +305,25 @@ def _datapath_blocks(graph: Graph, insts: dict[str, Any], members: list[str],
     per = _switches(insts, members, ends, firings)
     units = {u: replace(b, switches=per[u]) for u, b in units.items()}
     bits = {u: flops(b.datapath, b.params, cat) for u, b in units.items() if u in filled}
-    for u, unit in filled.items():  # a bank's rows, every unit's held registers, a held seed's
+    for u, unit in filled.items():  # a bank's rows, every unit's held registers
         bits[u] = _bank_bits(graph, insts[u], nodes[u], unit, bits[u])
-        bits[u] += seed_load(graph, nodes[u], insts[u])[0] * 64
+        # A held seed's register (two loaded ahead, the second's parts and the swap one load of
+        # both) and a drained output's at its widest type's beat, each a block of its own: they
+        # load once a load and hold between, a held flop costing nothing. A copied unit's
+        # beat spans its copies, priced per copy, so each holds its share
+        k = units[u].copies
+        ahead = 2 if seed_ahead(nodes[u]) else 1
+        held = seed_load(graph, nodes[u], insts[u])[0] * 64 * ahead
+        if held:
+            links[f"{u}.{SEED_REGISTER}"] = Block(REGISTER, {}, (seeded or {}).get(u, 0),
+                                                  copies=k, results=gives[u])  # fmt: skip
+            bits[f"{u}.{SEED_REGISTER}"] = -(-held // k)
+        if drained(nodes[u]):
+            (port,) = nodes[u].outputs
+            wide = type_node(graph, u, port, port_types(graph, u, port)[0])
+            links[f"{u}.{DRAIN_REGISTER}"] = Block(REGISTER, {}, gives[u], copies=k,
+                                                   results=gives[u])  # fmt: skip
+            bits[f"{u}.{DRAIN_REGISTER}"] = -(-drain_load(graph, wide, insts[u])[0] * 64 // k)
     for k, frm, _ in ends:
         unit, port = frm.split(".", 1)
         if unit not in filled:
@@ -470,6 +507,7 @@ def group_blocks(graph: Graph, job_width: int = 32,
                                 for p in _ins(insts[u]) if (k := f"{u}.{p}") not in fed]}
                       | _bank(graph, insts[u], nodes[u][0], [p for p in _ins(insts[u])
                                                              if f"{u}.{p}" not in fed])
+                      | _seed_drain(graph, insts[u], nodes[u][0])
                       for u in members]  # fmt: skip
         rule_links = [{"from": frm.split(".")[0], "to": to.split(".")[0],
                        "to_input": _ins(insts[to.split(".")[0]]).index(to.split(".")[1]),
@@ -495,8 +533,14 @@ def group_blocks(graph: Graph, job_width: int = 32,
             all_jobs = [v for _, k, v in writes if k.startswith("JOBS")]
             jobs: int | list[int] = all_jobs[0] if chains is None else all_jobs
             ts = [values[u][r] if (r := fold_rate(insts[u])) else 1 for u in members]
+            # NB (D237): a held seed loaded ahead and a drain as the rule runs them
+            seed_jobs = [values[u].get("seed_jobs", 1) if u in task else 1 for u in members]
+            drain = [drain_load(graph, task[u], insts[u])[1] or 1 if u in task else 1
+                     for u in members]  # fmt: skip
+            ruled = any(u.get("seed_ahead") or u.get("drain") for u in rule_units)
             end = group_cycles(rule_units, rule_links, owner, jobs, ts, rule_fork, fork_links,
-                               rule_halos)  # fmt: skip
+                               rule_halos, seed_jobs if ruled else None,
+                               drain if ruled else None)  # fmt: skip
             if end is None:
                 raise EstimateError("estimate.counter", f"group {name}: the group rule does not "
                                     "end")  # fmt: skip
@@ -512,15 +556,21 @@ def group_blocks(graph: Graph, job_width: int = 32,
         ramp = sum(insts[u].latency + insts[u].span - 1 for u in members)
         ramp += sum(k.attrs["depth"] >= 1 for k, _, _ in ends) + len(fork_links) + held
         ramp *= len(tasks)  # each run fills the group's pipeline again
-        loads = 0  # a held seed's parts, each load before the firings it seeds
+        loads = first = 0  # a held seed's parts, each load before the firings it seeds
+        seeded: dict[str, int] = {}  # per unit its held seed's loads over the tasks
         for task in tasks:
             for u, n in task.items():
                 _, parts, count = seed_load(graph, n, insts[u])
-                loads += parts * count
-        cycles, ramp = cycles + loads, ramp + loads
+                seeded[u] = seeded.get(u, 0) + count
+                if seed_ahead(n):  # in the rule's cycles: the task's first load waits alone
+                    first += parts
+                else:
+                    loads += parts * count
+                first += drain_load(graph, n, insts[u])[1]  # and the task's last drain
+        cycles, ramp = cycles + loads, ramp + loads + first
         inputs = sum(u["inputs"] for u in rule_units)
         units, bufs, bits = _datapath_blocks(graph, insts, members, ends, firings, gives, branches,
-                                             cut, len(tasks))  # fmt: skip
+                                             cut, len(tasks), seeded)  # fmt: skip
         g = GroupEstimate(name, list(members), cycles, bottleneck, ramp,
                           cycles - bottleneck - ramp, FILL_ONE_INPUT if inputs == 1 else FILL,
                           [k.attrs["container"] for k, _, _ in ends], bits=bits,

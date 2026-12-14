@@ -10,22 +10,26 @@ import chisel3.util._
   * job; `rows`, a bank's rows R (1 without one); `hold`, its outer inputs read once a row and kept; `carry`, its seed
   * carried, 0 on its first CARRY jobs; `holdBeats`, a unit without a bank whose held inputs are kept for its HOLD_BEATS
   * firings (the csr's); `seedParts`, its seed held (0: not held), a register loaded in that many parts once every
-  * SEED_JOBS jobs (the csr's).
+  * SEED_JOBS jobs (the csr's), `seedAhead` the next load's parts popped into a second register during the jobs before
+  * it; `drainParts`, its outer output drained (0: not drained) from a register in at most that many parts a result, the
+  * run's from the csr's.
   */
 case class UnitDesc(
-  name:      String,
-  latency:   Int,
-  ii:        Int,
-  span:      Int,
-  inputs:    Int,
-  fixedT:    Option[Int],
-  linked:    Seq[Int] = Nil,
-  seeded:    Boolean  = false,
-  rows:      Int      = 1,
-  hold:      Seq[Int] = Nil,
-  carry:     Boolean  = false,
-  holdBeats: Boolean  = false,
-  seedParts: Int      = 0
+  name:       String,
+  latency:    Int,
+  ii:         Int,
+  span:       Int,
+  inputs:     Int,
+  fixedT:     Option[Int],
+  linked:     Seq[Int] = Nil,
+  seeded:     Boolean  = false,
+  rows:       Int      = 1,
+  hold:       Seq[Int] = Nil,
+  carry:      Boolean  = false,
+  holdBeats:  Boolean  = false,
+  seedParts:  Int      = 0,
+  seedAhead:  Boolean  = false,
+  drainParts: Int      = 0
 ) {
   require(latency                    >= 0, s"$name: latency must be 0 or more, got $latency")
   require(ii                         >= 1, s"$name: ii must be 1 or more, got $ii")
@@ -47,6 +51,11 @@ case class UnitDesc(
   require(
     seedParts == 0 || (seedParts > 0 && seeded && rows == 1 && !carry),
     s"$name: seed_parts $seedParts; a held seed is a seeded unit's, not a bank's nor carried, in one part or more"
+  )
+  require(!seedAhead || seedParts > 0, s"$name: a seed loaded ahead is a held seed's (seed_parts 1 or more)")
+  require(
+    drainParts                       >= 0      && (drainParts == 0 || rows == 1),
+    s"$name: drain_parts $drainParts; a drained output is not a bank's, in one part or more"
   )
 }
 
@@ -238,13 +247,29 @@ case class GroupDesc(
       s"group $name: ${u.name}, ${if (u.carry) "its seed carried" else s"a bank of ${u.rows} rows"}, is a chain's sink"
     )
 
+  for ((u, k) <- units.zipWithIndex if u.drainParts > 0)
+    require(outs(k).isEmpty, s"group $name: ${u.name}, its output drained, is a chain's sink")
+  // NB (D236): a seed loaded ahead counts its run's jobs as a product of the units' T after it, which a held link
+  // would divide by its bank's ROWS
+  for {
+    (u, k)    <- units.zipWithIndex if u.seedAhead
+    j         <- chainAfter(k)
+  }
+    require(!ins(j).exists(links(_).hold), s"group $name: ${u.name}'s seed loaded ahead, a held link after it")
+
+  /** The units after k down its chain, nearest first. */
+  def chainAfter(k: Int): Seq[Int] =
+    outs(k).headOption.map(i => links(i).to).map(s => s +: chainAfter(s)).getOrElse(Nil)
+
   /** The banked units, the units with a carried seed, those with a held seed and those holding without a bank, in unit
-    * order: their ROWS, CARRY, SEED_JOBS and HOLD_BEATS in the settings.
+    * order: their ROWS, CARRY, SEED_JOBS and HOLD_BEATS in the settings; the units whose output is drained, their run's
+    * parts.
     */
   val banks:     Seq[Int] = units.indices.filter(units(_).rows > 1)
   val carried:   Seq[Int] = units.indices.filter(units(_).carry)
   val heldSeeds: Seq[Int] = units.indices.filter(units(_).seedParts > 0)
   val holders:   Seq[Int] = units.indices.filter(units(_).holdBeats)
+  val drained:   Seq[Int] = units.indices.filter(units(_).drainParts > 0)
 
   /** The settings its control unit reads from the csr, `bits` the job_width. */
   def settings(bits: Int): GroupSettings =
@@ -255,7 +280,8 @@ case class GroupDesc(
       banks.map(units(_).rows),
       carried.size,
       holders.size,
-      heldSeeds.size
+      heldSeeds.size,
+      drained.map(units(_).drainParts)
     )
 
   /** The units whose T is a JOB_BEATS (the csr's, read live), in unit order. */
@@ -266,7 +292,15 @@ case class GroupDesc(
 
   /** Unit k's enables to its datapath. */
   def enables(k: Int): UnitEnables =
-    new UnitEnables(units(k).span, units(k).rows, units(k).carry, holding(k), units(k).seedParts)
+    new UnitEnables(
+      units(k).span,
+      units(k).rows,
+      units(k).carry,
+      holding(k),
+      units(k).seedParts,
+      units(k).seedAhead,
+      units(k).drainParts
+    )
 }
 
 /** A Decoupled port split in two: its data goes to the datapath, its valid and ready to the controller. */
@@ -282,10 +316,19 @@ class Handshake extends Bundle {
   * output); a bank's (`rows` > 1) `row`, the row its firing adds into, and `drain`, the row its output shows; a carried
   * seed's `useSeed`, its seed given to the datapath, else 0; with a held link into it (`held`), `take`, its held link's
   * beat taken into the hold register (a firing at row 0); with a held seed of P `seedParts`, `pop`, a part of its seed
-  * taken from its reader into the seed's register, and `part`, which (0 to P − 1).
+  * taken from its reader into the seed's register, and `part`, which (0 to P − 1); loaded ahead, `swap`, the next
+  * load's register made the seed (by its first job's first firing, which takes it); with a drained output of at most P
+  * parts, `send`, a part of its register to the writer, and `dpart`, which (0 to P − 1).
   */
-class UnitEnables(span: Int, rows: Int = 1, carry: Boolean = false, held: Boolean = false, seedParts: Int = 0)
-    extends Bundle {
+class UnitEnables(
+  span:       Int,
+  rows:       Int     = 1,
+  carry:      Boolean = false,
+  held:       Boolean = false,
+  seedParts:  Int     = 0,
+  seedAhead:  Boolean = false,
+  drainParts: Int     = 0
+) extends Bundle {
   val fire    = Output(Bool())
   val first   = Output(Bool())
   val read    = Output(Bool())
@@ -298,6 +341,9 @@ class UnitEnables(span: Int, rows: Int = 1, carry: Boolean = false, held: Boolea
   val take    = Option.when(held)(Output(Bool()))
   val pop     = Option.when(seedParts > 0)(Output(Bool()))
   val part    = Option.when(seedParts > 0)(Output(UInt((log2Ceil(seedParts) max 1).W)))
+  val swap    = Option.when(seedAhead)(Output(Bool()))
+  val send    = Option.when(drainParts > 0)(Output(Bool()))
+  val dpart   = Option.when(drainParts > 0)(Output(UInt((log2Ceil(drainParts) max 1).W)))
 }
 
 /** A halo's enables: `load` (`HaloLink`'s pin: a fill, steady or flush load) and `zero` (a flush load, its input zeros
@@ -369,6 +415,19 @@ class LinkEnables(depth: Int) extends Bundle {
   * `<unit>_seed_loaded`, the load at that counter's 0 in (set by the last part's pop, cleared by the giving firing),
   * and `<unit>_seed_part`, the part to pop (at P > 1): SnaxGroupRule's seed_loads ≤ job / SEED_JOBS is a load wanted at
   * counter 0 and not loaded.
+  *
+  * A held seed loaded ahead (`seedAhead`): the wrapper's second register takes the next load's parts, popped one a
+  * cycle while it is free (`<unit>_seed_next_full` low, or its load swapped in this cycle), the reader has a beat and
+  * the run has jobs no load covers yet (`<unit>_seed_jobs_left`, the unit's jobs at the start, JOBS times the T of
+  * every unit after it, less SEED_JOBS a load, never below 0). A job at counter 0 waits until the next register is
+  * whole, then its first firing swaps it in (`swap`, the datapath's seed that register in that cycle), so only the
+  * run's first load costs its parts before a firing.
+  *
+  * A drained output (`drainParts`, a sink without a bank): its result goes into the wrapper's register on the push and
+  * leaves in the run's P parts (`io.settings.drain`), one a cycle while the writer is ready (`send`, `dpart`), from the
+  * cycle after; `<unit>_drain_left` the parts still in it. The unit has room only when it is empty or its last part
+  * leaves in the cycle; a part held for the writer is stall_out, a part sent busy, and the run ends when the last
+  * result's last part leaves.
   *
   * A held link into a bank is the same: its buffer's beat is needed and popped only at ρ = 0 (`take`, for the wrapper's
   * hold register), so a result of its producer feeds ROWS of the bank's firings and the producer's digit for the bank
@@ -455,6 +514,7 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
   private def carryOf(k:    Int): UInt = io.settings.carry.get(desc.carried.indexOf(k))
   private def holdOf(k:     Int): UInt = io.settings.hold.get(desc.holders.indexOf(k))
   private def seedJobsOf(k: Int): UInt = io.settings.seedJobs.get(desc.heldSeeds.indexOf(k))
+  private def drainOf(k:    Int): UInt = io.settings.drain.get(desc.drained.indexOf(k))
 
   /** Unit k's T: its JOB_BEATS, or its fixed T. */
   private def tOf(k: Int): UInt = live(k).getOrElse(descs(k).fixedT.get.U)
@@ -509,9 +569,17 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
     val held       = Option.when(u.holdBeats)(RegInit(0.U(jobWidth.W)).suggestName(s"${u.name}_hold_count"))
     // NB (D226): a held seed's load state: its jobs mod SEED_JOBS, the load at 0 in, the part to pop
     val seedJob    = Option.when(u.seedParts > 0)(RegInit(0.U(jobWidth.W)).suggestName(s"${u.name}_seed_jobs_counter"))
-    val seedLoaded = Option.when(u.seedParts > 0)(RegInit(false.B).suggestName(s"${u.name}_seed_loaded"))
+    val seedLoaded =
+      Option.when(u.seedParts > 0 && !u.seedAhead)(RegInit(false.B).suggestName(s"${u.name}_seed_loaded"))
     val seedPart   =
       Option.when(u.seedParts > 1)(RegInit(0.U(log2Ceil(u.seedParts).W)).suggestName(s"${u.name}_seed_part"))
+    // NB (D236): ahead, the next load's register whole and not swapped in, and the run's jobs no load covers yet
+    val seedNext   = Option.when(u.seedAhead)(RegInit(false.B).suggestName(s"${u.name}_seed_next_full"))
+    val seedLeft   = Option.when(u.seedAhead)(RegInit(0.U(jobWidth.W)).suggestName(s"${u.name}_seed_jobs_left"))
+    // NB (D237): a drained output's parts still in its register
+    val drainLeft  = Option.when(u.drainParts > 0)(
+      RegInit(0.U(log2Ceil(u.drainParts + 1).W)).suggestName(s"${u.name}_drain_left")
+    )
   }
   private val st = descs.indices.map(new UnitState(_))
 
@@ -560,17 +628,26 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
   // NB (D226): a held seed's load comes before the job it seeds: wanted at that job's first beat, never before (no
   // prefetch), its P pops one a cycle while the seed's reader has a beat, so a load adds P cycles; SNAX-GVSoC's
   // SnaxGroupRule must time it the same
+  // NB (D236): ahead, the same job waits until the next load's register is whole
   private val loading = descs.indices.map { k =>
     val s = st(k)
     Option.when(descs(k).seedParts > 0)(
-      WireDefault(s.d === 0.U && s.seedJob.get === 0.U && !s.seedLoaded.get).suggestName(s"${descs(k).name}_loading")
+      WireDefault(s.d === 0.U && s.seedJob.get === 0.U && !s.seedLoaded.getOrElse(s.seedNext.get))
+        .suggestName(s"${descs(k).name}_loading")
     )
   }
-  private val seedPop = descs.indices.map { k =>
-    loading(k).map(l =>
-      WireDefault(busy && l && left(k) && io.in(k).last.valid).suggestName(s"${descs(k).name}_seed_pop")
+
+  // NB (D237): a drained output sends a part while its writer is ready; room for a push when its register is empty or
+  // its last part leaves in the cycle; SNAX-GVSoC's SnaxGroupRule must time it the same
+  private val send = descs.indices.map { k =>
+    st(k).drainLeft.map(l =>
+      WireDefault(l =/= 0.U && outPort(outputs.indexOf(k)).ready).suggestName(s"${descs(k).name}_drain_send")
     )
   }
+
+  /** A sink's room at its outer output: its writer's ready, or a drained one's register. */
+  private def outRoom(k: Int): Bool =
+    st(k).drainLeft.map(l => l === 0.U || (l === 1.U && send(k).get)).getOrElse(outPort(outputs.indexOf(k)).ready)
 
   // Per buffer (SnaxGroupRule's LinkState): occupancy and the ring's write and read pointers, named after the link's
   // ends, `<from>_<to>_...` (a wire's are unused)
@@ -678,7 +755,7 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
         val e = links(i)
         if (e.depth == 0) consumed(i) else occupancy(i) < e.depth.U || consumed(i)
       }
-      room(k) := take.foldLeft(if (outputs.contains(k)) outPort(outputs.indexOf(k)).ready else true.B)(_ && _)
+      room(k) := take.foldLeft(if (outputs.contains(k)) outRoom(k) else true.B)(_ && _)
       frozen(k) := (if (u.latency > 0) head(k) else gives(k)) && !room(k)
       fire(k)   := wouldFire(k)                               && !frozen(k)
       give(k)   := (if (u.latency > 0) head(k) else gives(k)) && !frozen(k)
@@ -707,6 +784,23 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
     (pass.inputs, pass.avail, pass.wants, pass.wouldFire, pass.gives)
   private val (head, frozen, fire, read, give)         = (pass.head, pass.frozen, pass.fire, pass.read, pass.give)
 
+  // NB (D236): ahead, a load's first job's first firing swaps it in; the next load's pops start when the register is
+  // free (in that swap's cycle too) and the run has jobs no load covers. NB (D226): else a load is popped before its
+  // job, from its first beat, while the unit has results left
+  private val swap    = descs.indices.map { k =>
+    Option.when(descs(k).seedAhead)(
+      WireDefault(fire(k) && st(k).d === 0.U && st(k).seedJob.get === 0.U).suggestName(s"${descs(k).name}_seed_swap")
+    )
+  }
+  private val seedPop = descs.indices.map { k =>
+    val s = st(k)
+    loading(k).map { l =>
+      val want =
+        if (descs(k).seedAhead) s.seedLeft.get =/= 0.U && (!s.seedNext.get || swap(k).get) else l && left(k)
+      WireDefault(busy && want && io.in(k).last.valid).suggestName(s"${descs(k).name}_seed_pop")
+    }
+  }
+
   // The outer ports: input j's ready is its unit's firing (a seed's that firing on its job's first beat); the
   // output's valid its owner's offer
   for {
@@ -718,7 +812,8 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
                 else if (descs(k).seeded && j == descs(k).inputs - 1) fire(k) && st(k).d === 0.U
                 else if (descs(k).hold.contains(j)) fire(k) && !heldOff(k, j)
                 else fire(k))
-  for ((k, o) <- outputs.zipWithIndex) outPort(o).valid := pass.offer(k)
+  for ((k, o) <- outputs.zipWithIndex)
+    outPort(o).valid := st(k).drainLeft.map(_ =/= 0.U).getOrElse(pass.offer(k)) // a drained one's: a part in it
 
   // The datapaths' enables and the buffers'
   for (k <- 0 until n) {
@@ -742,6 +837,12 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
     for (t <- e.take) t    := WireDefault(pass.taken(k)).suggestName(s"${descs(k).name}_take")
     for (p <- e.pop) p     := seedPop(k).get
     for (p <- e.part) p    := st(k).seedPart.getOrElse(0.U)
+    for (w <- e.swap) w    := swap(k).get
+    for (w <- e.send) w    := send(k).get
+    for (w <- e.dpart) {
+      val part = WireDefault(drainOf(k) - st(k).drainLeft.get).suggestName(s"${descs(k).name}_drain_part")
+      w := part(w.getWidth - 1, 0)
+    }
   }
 
   /** A buffer's take: its consumer's firing, a held link's on a row's first, a halo's pop. */
@@ -776,13 +877,14 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
 
   // The class, judged at the sinks (step()'s busy and waits, then its cls)
   // NB (D211): a fill load is busy; a fill waiting on its reader (its source with beats left) is stall_in
-  // NB (D226): a held seed's pop is busy, frozen or not
-  private val isBusy = ((0 until n).map(k => !frozen(k) && (fire(k) || read(k) || st(k).gap =/= 0.U)) ++
-    pass.fills ++ seedPop.flatten).reduce(_ || _)
-  private val waits  = ((0 until n).map(k => !frozen(k) && wants(k) && !inputs(k)) ++
+  // NB (D226): a held seed's pop is busy, frozen or not; NB (D237): a drained part sent busy, one held stall_out
+  private val isBusy    = ((0 until n).map(k => !frozen(k) && (fire(k) || read(k) || st(k).gap =/= 0.U)) ++
+    pass.fills ++ seedPop.flatten ++ send.flatten).reduce(_ || _)
+  private val drainHeld = outputs.flatMap(k => st(k).drainLeft.map(_ =/= 0.U && !outPort(outputs.indexOf(k)).ready))
+  private val waits     = ((0 until n).map(k => !frozen(k) && wants(k) && !inputs(k)) ++
     hs.collect { case x if x.h.input.nonEmpty => busy && x.filling && x.left && !io.in(x.k)(x.h.input.get).valid })
     .reduce(_ || _)
-  io.cls := Mux(outputs.map(frozen(_)).reduce(_ || _), 2.U, Mux(isBusy, 0.U, Mux(waits, 1.U, 3.U)))
+  io.cls := Mux((outputs.map(frozen(_)) ++ drainHeld).reduce(_ || _), 2.U, Mux(isBusy, 0.U, Mux(waits, 1.U, 3.U)))
 
   // The sink's R-th push ends the run (the done formula above): then every unit has fired its n, nothing is in flight
   // and every buffer is empty, SnaxGroupRule's finished()
@@ -796,15 +898,22 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
     !(if (sinkL > 1) st(k).v.take(sinkL - 1).reduce(_ || _) else false.B)
   }
   private val lastResult = lastOf(owner)
+
+  /** Whether sink k has given its last result and holds none (its jobs digit at its JOBS, its pipeline empty). */
+  private def ended(k: Int): Bool = !left(k) && !(if (descs(k).latency > 0) st(k).v.reduce(_ || _) else false.B)
+
+  /** NB (D237): a drained sink ends when its last result's last part leaves, its register empty after the cycle. */
+  private def drainedOut(k: Int): Bool = ended(k) && outRoom(k)
   // With several chains the run ends when every chain has: one ended in an earlier cycle has given its last
-  // result and holds none (its jobs digit at its JOBS, its pipeline empty), until the next start clears its counters
+  // result and holds none, until the next start clears its counters
   private val done =
-    if (outputs.size == 1) lastResult && give(owner)
+    if (outputs.size == 1)
+      if (descs(owner).drainParts > 0) busy && drainedOut(owner) else lastResult && give(owner)
     else
-      busy                            && outputs.map { k =>
+      busy && outputs.map { k =>
         val lastNow = if (k == owner) lastResult else WireDefault(lastOf(k)).suggestName(s"${descs(k).name}_last")
-        val ended   = !left(k) && !(if (descs(k).latency > 0) st(k).v.reduce(_ || _) else false.B)
-        WireDefault(ended || lastNow && give(k)).suggestName(s"${descs(k).name}_done")
+        val now     = if (descs(k).drainParts > 0) drainedOut(k) else ended(k) || lastNow && give(k)
+        WireDefault(now).suggestName(s"${descs(k).name}_done")
       }.reduce(_ && _)
 
   io.done := done
@@ -861,6 +970,13 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
       s.seedJob.foreach(_ := 0.U)
       s.seedLoaded.foreach(_ := false.B)
       s.seedPart.foreach(_ := 0.U)
+      s.seedNext.foreach(_ := false.B)
+      // NB (D236): the unit's jobs this run, JOBS times the T of every unit after it
+      for (x <- s.seedLeft)
+        x                            := after(s.k)
+          .filter(descs(_).fixedT != Some(1))
+          .foldLeft(jobsOf(s.k))((a, j) => (a * tOf(j))(jobWidth - 1, 0))
+      s.drainLeft.foreach(_ := 0.U)
     }
     for (x <- hs) {
       x.fill                                := 0.U
@@ -898,13 +1014,8 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
         for (h <- s.held) h := Mux(h +& 1.U === holdOf(k), 0.U, h + 1.U)
         if (descs(k).fixedT != Some(1)) s.d := Mux(gives(k), 0.U, s.dInc)
         // a held seed's job done: the next job's load is wanted when its jobs counter wraps
-        for {
-          j <- s.seedJob
-          l <- s.seedLoaded
-        } when(gives(k)) {
-          j := Mux(j +& 1.U >= seedJobsOf(k), 0.U, j + 1.U)
-          l := false.B
-        }
+        for (j <- s.seedJob) when(gives(k)) { j := Mux(j +& 1.U >= seedJobsOf(k), 0.U, j + 1.U) }
+        for (l <- s.seedLoaded) when(gives(k)) { l := false.B }
         // A giving firing counts in mixed radix: each digit wraps at its unit's T and carries into the next, the last
         // into the jobs digit
         when(gives(k)) {
@@ -922,7 +1033,13 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
         }
       }
     }
-    // A held seed's pop: the part counter steps, the last part's pop marks the load in
+    // Ahead, a swap frees the next load's register (a load completed in the same cycle fills it again)
+    for {
+      (k, w)    <- descs.indices.zip(swap)
+      sw        <- w
+    } when(sw) { st(k).seedNext.get := false.B }
+    // A held seed's pop: the part counter steps, the last part's pop marks the load in (ahead, into the next
+    // register, its SEED_JOBS jobs covered)
     for {
       (k, p)    <- descs.indices.zip(seedPop)
       pop       <- p
@@ -930,8 +1047,21 @@ class GroupRule(val desc: GroupDesc, jobWidth: Int = 32) {
       val s    = st(k)
       val last = s.seedPart.map(_ === (descs(k).seedParts - 1).U).getOrElse(true.B)
       for (x <- s.seedPart) x := Mux(last, 0.U, x + 1.U)
-      when(last) { s.seedLoaded.get := true.B }
+      when(last) {
+        s.seedLoaded.foreach(_ := true.B)
+        s.seedNext.foreach(_ := true.B)
+        for (x <- s.seedLeft) {
+          val f = Mux(seedJobsOf(k) === 0.U, 1.U, seedJobsOf(k))
+          x := Mux(x > f, x - f, 0.U)
+        }
+      }
     }
+    // A drained output: a push fills its register with the run's parts, a part sent empties one
+    for {
+      k         <- 0 until n
+      l         <- st(k).drainLeft
+    }
+      when(give(k)) { l := drainOf(k) }.elsewhen(send(k).get) { l := l - 1.U }
     when(done) { busy := false.B }
   }
 }

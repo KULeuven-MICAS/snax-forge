@@ -80,7 +80,7 @@ SELECTED = {
     "bind": "node", "unbind": "node", "link": "container", "unlink": "container",
     "encapsulate": "units", "unencapsulate": "accelerator", "bake_scalar": "container",
     "unbake_scalar": "container", "interchange_map": "map", "fuse_seed": "first", "unfuse_seed": "map", "factor_out": "container", "unfactor_out": "container", "carry_seed": "map", "uncarry_seed": "map",
-    "hold_seed": "unit", "unhold_seed": "unit",
+    "hold_seed": "unit", "unhold_seed": "unit", "drain_output": "unit", "undrain_output": "unit",
     "mark_transpose": "node", "unmark_transpose": "node", "data_transpose": "node",
     "share": "group", "unshare": "group",
     "share_ports": "container", "unshare_ports": "container",

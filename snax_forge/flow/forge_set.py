@@ -67,12 +67,17 @@ PADDED = "memory.passes.layout=padded_rows"  # each row a word longer
 TILED = "memory.passes.layout=tiled"  # an array's operands in its beat's tiles
 INTERLEAVED = "memory.passes.layout=interleaved"  # A's and B's tiles in each other's gaps
 SEQUENTIAL = "design.schedule=sequential"
+# the MLP grid's layer sizes, 256-256-128-16 (paper/mlp_v5_grid.json)
+MLP_SIZES = tuple(f"D{i}={n}" for i, n in enumerate((256, 256, 128, 16)))
 # One point per integration feature, the forge/ folders' at the recipes' sizes
 QUICK = designs(Design("vecadd_v1_1", ("W=1",)),  # sliced inputs, a packed output
                 "axpy_v1",  # a CSR scalar
                 "dot_v4",  # a linked group
                 Design("mvt_v1_2_2", ("W=8",)),  # two groups on shared movers, the port mux
-                "bicg_v4_1")  # a fork, a bank, a held input, a carried seed  # fmt: skip
+                "bicg_v4_1",  # a fork, a bank, a held input, a carried seed
+                # the MLP's array at 8 x 16, its bias held a job ahead and its output drained
+                Design("mlp_int_v5_1", ("design.data=full", "memory.passes.layout=staggered",
+                                        *MLP_SIZES, "N_u=8", "K_u=16")))  # fmt: skip
 SETS = {
     "quick": QUICK,
     # The quick set's features and the rest, then one point each at i8, i16 and i32

@@ -41,22 +41,27 @@ object AcceleratorSpec {
     * the first, at which the unit is built), and `beats`, on a copied unit, one beat map per type in that order, the
     * first `beat` (an element counted in that type's elements); the task's type is its `<PORT>_TYPE` CSR; `seedParts`,
     * a held seed (`seed_parts`, written only when held, else 0): its beat comes in that many parts, kept in a register
-    * for SEED_JOBS jobs.
+    * for SEED_JOBS jobs, and `seedAhead` the next load's parts taken into a second register during the jobs before it
+    * (`seed_ahead`, written only when true); `drainParts`, a drained outer output (`drain_parts`, written only when
+    * drained): per type, widest first, the parts its results leave a register in, ceil(w_t / B) for its writer of B
+    * 64-bit words.
     */
   case class PortSpec(
-    port:      String,
-    dir:       String,
-    dtype:     String,
-    lanes:     Int,
-    dOut:      Int                     = 1,
-    dIn:       Int                     = 1,
-    broadcast: Boolean                 = false,
-    hold:      Boolean                 = false,
-    carry:     Boolean                 = false,
-    beat:      Option[(Seq[Int], Int)] = None,
-    dtypes:    Seq[String]             = Seq.empty,
-    beats:     Seq[(Seq[Int], Int)]    = Seq.empty,
-    seedParts: Int                     = 0
+    port:       String,
+    dir:        String,
+    dtype:      String,
+    lanes:      Int,
+    dOut:       Int                     = 1,
+    dIn:        Int                     = 1,
+    broadcast:  Boolean                 = false,
+    hold:       Boolean                 = false,
+    carry:      Boolean                 = false,
+    beat:       Option[(Seq[Int], Int)] = None,
+    dtypes:     Seq[String]             = Seq.empty,
+    beats:      Seq[(Seq[Int], Int)]    = Seq.empty,
+    seedParts:  Int                     = 0,
+    seedAhead:  Boolean                 = false,
+    drainParts: Seq[Int]                = Seq.empty
   ) {
     require(dOut      >= 1, s"port $port: d_out $dOut, must be 1 or more")
     require(dIn       >= 1, s"port $port: d_in $dIn, must be 1 or more")
@@ -64,6 +69,8 @@ object AcceleratorSpec {
     require(dIn == 1 || dir == "in", s"port $port: d_in $dIn on an output; only an input is sliced")
     require(!broadcast || dir == "in", s"port $port: a broadcast output; only an input is one")
     require(seedParts >= 0, s"port $port: seed_parts $seedParts; a held seed's parts, 1 or more (absent when not held)")
+    require(!seedAhead || seedParts > 0, s"port $port: seed_ahead on a seed not held; give it seed_parts")
+    require(drainParts.forall(_ >= 1), s"port $port: drain_parts $drainParts; each type's parts are 1 or more")
 
     // Several dtypes: as the contract has them, on a port with no slicer, packer, broadcast, hold or carry
     if (dtypes.nonEmpty) {
@@ -109,6 +116,14 @@ object AcceleratorSpec {
 
     /** Its beat's elements: its beat map's on a copied unit, else its stream's lanes. */
     def elements(copies: Seq[Int]): Int = if (beat.isEmpty) streamLanes else positions(copies).max + 1
+
+    /** Its beat's 64-bit words at its type `i` (its `dtypes`' index; 0 without), at least one. */
+    def words(i: Int, copies: Seq[Int]): Int = {
+      val (n, w) =
+        if (i == 0) (elements(copies), snax.forge.IntType(dtype).width)
+        else (positionsOf(i, copies).max + 1, snax.forge.IntType(dtypes(i)).width)
+      ((n * w + 63) / 64) max 1
+    }
   }
 
   /** Lane l of the copy (c_0, ..., c_n) at l · lane + Σ c_i · strides(i), for each copy (the last level fastest) and
@@ -201,20 +216,43 @@ object AcceleratorSpec {
         )
       }
     }
-    // NB (D226): a held seed as SNAX-GVSoC takes it (its snax_cfg.py's gen.hold_seed), in those words
+    // NB (D226): a held seed as SNAX-GVSoC takes it (its snax_cfg.py's gen.hold_seed), in those words; a copied
+    // unit's beat across its copies, one register
     for ((k, p) <- ports if p.seedParts > 0) {
-      val words = p.lanes * snax.forge.IntType(p.dtype).width / 64
+      val bits  = p.elements(copies) * snax.forge.IntType(p.dtype).width
+      val words = bits / 64
       val why   =
         if (k != "seed") Some("only a seed is held in parts")
         else if (p.carry) Some("a held seed is not also carried")
         else if (p.hold) Some("a held seed is not also held for a bank row")
         else if (rows > 1) Some(s"a held seed is not a bank's (rows $rows)")
         else if (p.dIn > 1) Some("a held seed is not sliced (d_in)")
-        else if (copies.nonEmpty) Some("a copied unit's held seed is not modelled yet")
-        else if (p.lanes * snax.forge.IntType(p.dtype).width % (64 * p.seedParts) != 0)
+        else if (bits % (64 * p.seedParts) != 0)
           Some(s"a held seed of $words 64-bit words in ${p.seedParts} parts; its parts must split its words evenly")
         else None
       for (w <- why) throw new IllegalArgumentException(s"gen.hold_seed: unit $name: port $k: $w")
+    }
+    // NB (D237): a drained output as SNAX-GVSoC takes it (its snax_cfg.py's gen.drain): a writer of B = w_0 / P_0
+    // words, each type's P_t = ceil(w_t / B) parts, w_t a multiple of B or below it; a copied unit's beat across its
+    // copies, one register
+    for ((k, p) <- ports if p.drainParts.nonEmpty) {
+      val w   = (0 until (p.dtypes.size max 1)).map(p.words(_, copies))
+      val p0  = p.drainParts.head
+      val b   = if (w.head % p0 == 0) w.head / p0 else 0
+      val why =
+        if (p.dir != "out") Some("only an output is drained")
+        else if (rows > 1) Some(s"a drained output is not a bank's (rows $rows)")
+        else if (ports.exists(_._2.carry)) Some("a drained output is not a carried unit's")
+        else if (p.dOut > 1) Some("a drained output is not packed (d_out)")
+        else if (p.drainParts.size != w.size) Some(s"drain_parts ${p.drainParts}: one per type, ${w.size}")
+        else if (b == 0) Some(s"its widest beat of ${w.head} 64-bit words in $p0 parts; its parts must split its words")
+        else
+          w.indices.collectFirst {
+            case i if p.drainParts(i) != (w(i) + b - 1) / b || (w(i) % b != 0 && w(i) > b) =>
+              s"its ${p.dtypes.lift(i).getOrElse(p.dtype)} beat of ${w(i)} words in ${p.drainParts(i)} parts of $b; " +
+                s"give ceil(${w(i)} / $b) parts, its words a multiple of $b or fewer"
+          }
+      for (x <- why) throw new IllegalArgumentException(s"gen.drain: unit $name: port $k: $x")
     }
     require(
       ports.exists(_._2.seedParts > 0) == csrs.exists(_.name == "SEED_JOBS"),
@@ -268,6 +306,12 @@ object AcceleratorSpec {
 
     /** Its held seed's parts, 0 when its seed is not held. */
     def seedParts: Int = ports.map(_._2.seedParts).maxOption.getOrElse(0)
+
+    /** Whether its held seed is loaded ahead. */
+    def seedAhead: Boolean = ports.exists(_._2.seedAhead)
+
+    /** Its drained output's parts per type, widest first; empty when not drained. */
+    def drainParts: Seq[Int] = ports.map(_._2.drainParts).find(_.nonEmpty).getOrElse(Seq.empty)
 
     /** Whether it holds without a bank: its HOLD_BEATS CSR, its held inputs kept that many firings. */
     def holdBeats: Boolean = csrs.exists(_.name == "HOLD_BEATS")
@@ -392,7 +436,9 @@ object AcceleratorSpec {
                   p.obj.get("beat").map(beat),
                   p.obj.get("dtypes").map(_.arr.toSeq.map(_.str)).getOrElse(Seq.empty),
                   p.obj.get("beats").map(_.arr.toSeq.map(beat)).getOrElse(Seq.empty),
-                  p.obj.get("seed_parts").map(_.num.toInt).getOrElse(0)
+                  p.obj.get("seed_parts").map(_.num.toInt).getOrElse(0),
+                  p.obj.get("seed_ahead").exists(_.bool),
+                  p.obj.get("drain_parts").map(_.arr.toSeq.map(_.num.toInt)).getOrElse(Seq.empty)
                 )
               },
               u.obj.get("opType").map(_.str),
@@ -440,6 +486,11 @@ object AcceleratorSpec {
       accs.flatMap(entries(_, "inputs").filter(_.size > 1))
     )
     for (g <- spec.groups) {
+      for (l <- g.links if spec.unit(l.from._1).port(l.from._2).drainParts.nonEmpty)
+        throw new IllegalArgumentException(
+          s"gen.drain: unit ${l.from._1}: port ${l.from._2} is drained but goes over link ${l.name}; a drained " +
+            "output is its writer's"
+        )
       val copied = g.units.map(u => s"'${u.name}': ${list(u.copies)}").mkString("{", ", ", "}")
       require(
         g.units.map(_.copies).distinct.size == 1,

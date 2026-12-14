@@ -65,6 +65,8 @@ class Port:
     beat: tuple[tuple[int, ...], int] | None = None
     dtypes: tuple[str, ...] = ()  # its types over its tasks, widest first, when several
     beats: tuple[tuple[tuple[int, ...], int], ...] = ()  # a copied unit's map per type
+    seed_ahead: bool = False  # a held seed whose next load comes during the job before it
+    drain_parts: tuple[int, ...] = ()  # a drained output: its parts per type, widest first
 
     @property
     def stream_lanes(self) -> int:
@@ -84,6 +86,8 @@ class Port:
         d |= {"dtypes": list(self.dtypes)} if self.dtypes else {}
         if self.beats:
             d["beats"] = [{"copies": list(c), "lane": lane} for c, lane in self.beats]
+        d |= {"seed_ahead": True} if self.seed_ahead else {}
+        d |= {"drain_parts": list(self.drain_parts)} if self.drain_parts else {}
         return d
 
     @classmethod
@@ -93,7 +97,8 @@ class Port:
                    d.get("carry", False), d.get("seed_parts", 0),
                    (tuple(d["beat"]["copies"]), d["beat"]["lane"]) if "beat" in d else None,
                    tuple(d.get("dtypes", ())),
-                   tuple((tuple(b["copies"]), b["lane"]) for b in d.get("beats", ())))  # fmt: skip
+                   tuple((tuple(b["copies"]), b["lane"]) for b in d.get("beats", ())),
+                   d.get("seed_ahead", False), tuple(d.get("drain_parts", ())))  # fmt: skip
 
     def beat_positions(self, copies: list[int]) -> list[int]:
         """Each (copy, lane)'s position in the beat, copies outermost level first and the lane

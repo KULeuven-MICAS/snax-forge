@@ -40,10 +40,13 @@ FOUND = (
     "bank",
     "bank_beyond",
     "wires",
+    "register",
 )
 # The datapaths whose comb part is wires (a HaloLink's taps, its load a clock gate): no table
 # entry, comb 0, priced by their flops alone
 WIRES = ("HaloLink",)
+# A held seed's or a drained output's register as its own block: flops alone, no table entry
+REGISTER = "HeldRegister"
 # A control unit's comb area is CTRL_COMB_PER_FLOP × its flops' area, a rough early estimate (its
 # comb energy taken as negligible); not in the table, a byte copy of snax-forge-experiments'
 # char.json. The L1 side is tables.py's tables.
@@ -245,9 +248,12 @@ def lookup(table: Table, datapath: str, params: Mapping[str, Any], lanes: int,
            depth: int | None = None) -> Lookup | None:  # fmt: skip
     """A block's comb area and energy per fire on ``table`` (CONTRACTS, "Cost model"), or None:
     a block of mixed inputs at its own pair if measured (``exact_params``), else at its width
-    pair; a ``WIRES`` datapath comb 0, found ``wires``."""
+    pair; a ``WIRES`` datapath comb 0, found ``wires``; a ``REGISTER`` comb 0, found
+    ``register``."""
     if datapath in WIRES:
         return Lookup(0.0, 0.0, "wires")
+    if datapath == REGISTER:
+        return Lookup(0.0, 0.0, "register")
     exact = exact_params(datapath, params)
     if exact is not None:  # either order: a and b reach the same multiplier
         for ins in (exact["inTypes"], exact["inTypes"][::-1]):
@@ -308,6 +314,7 @@ __all__ = [
     "CTRL_COMB_PER_FLOP",
     "DEFAULT_TECH",
     "FOUND",
+    "REGISTER",
     "TECHS",
     "WIRES",
     "CharError",

@@ -1,12 +1,12 @@
 """A held seed: a bound unit's seed read once per value of the loops its memlet uses, into a
 register of the seed's beat that starts every fold, its beat in parts of a narrower streamer.
 
-``hold_seed(unit, words)`` and ``unhold_seed(unit)``, as CONTRACTS, "Recipe" defines them. A
-bias b[co] seeds z[p, co] for every pixel p, so its 64 int32 lanes are the same for every fold:
-held, its streamer reads it once (``design/streamers.py``'s ``seed_load``) in parts of ``words``
-words a beat, and its crossbar inputs fall from the beat's words to ``words``. No memlet changes,
-so the reference check is unchanged. The estimate prices the load and the register; LOWER
-refuses a held seed until SNAX-GVSoC and the RTL take one.
+``hold_seed(unit, words, ahead)`` and ``unhold_seed(unit)``, as CONTRACTS, "Recipe" defines them.
+A bias b[co] seeds z[p, co] for every pixel p, so its lanes are the same for every fold: held, its
+streamer reads it once per load (``design/streamers.py``'s ``seed_load``) in parts of ``words``
+words a beat, and its crossbar inputs fall from the beat's words to ``words``; ``ahead`` 1 takes
+the next load's parts during the job before it, so only a run's first load waits. No memlet
+changes, so the reference check is unchanged.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 from snax_forge.brm import SEED
-from snax_forge.design.streamers import HOLD_SEED, linked_ports
+from snax_forge.design.streamers import HOLD_SEED, SEED_AHEAD, linked_ports
 from snax_forge.dfg import Graph, Node
 
 from .recipe import SandboxError
@@ -55,17 +55,23 @@ def _check(g: Graph, unit: str, what: str, held: bool) -> list[Node]:
     return nodes
 
 
-def hold_seed(g: Graph, unit: str, words: int) -> Graph:
-    """``unit``'s seed held, read ``words`` words a beat (the module doc); ``unit`` may name a
-    bound node, which holds its unit's seed."""
+def hold_seed(g: Graph, unit: str, words: int, ahead: int = 0) -> Graph:
+    """``unit``'s seed held, read ``words`` words a beat, the next load during the job before it
+    when ``ahead`` is 1 (the module doc); ``unit`` may name a bound node, which holds its unit's
+    seed."""
     unit = _unit(g, unit, "hold_seed")
     what = f"hold_seed {unit!r}"
     if type(words) is not int or words < 1:
         raise SandboxError(f"{what}: words {words!r} must be a positive int")
+    if ahead not in (0, 1) or type(ahead) is not int:
+        raise SandboxError(f"{what}: ahead {ahead!r} must be 0 (load before the job) or 1 "
+                           "(load during the job before)")  # fmt: skip
     _check(g, unit, what, False)
     g = _copy(g)
     for n in _check(g, unit, what, False):
         n.attrs[HOLD_SEED] = words
+        if ahead:
+            n.attrs[SEED_AHEAD] = 1
     return _result(g)
 
 
@@ -77,6 +83,7 @@ def unhold_seed(g: Graph, unit: str) -> Graph:
     g = _copy(g)
     for n in _check(g, unit, what, True):
         del n.attrs[HOLD_SEED]
+        n.attrs.pop(SEED_AHEAD, None)
     return _result(g)
 
 
@@ -92,5 +99,5 @@ def _unsite(g: Graph, selected: str) -> dict[str, Any]:
     return {"unit": unit}
 
 
-register_transform("hold_seed", hold_seed, ints=("words",), site=_site)
+register_transform("hold_seed", hold_seed, ints=("words", "ahead"), site=_site)
 register_transform("unhold_seed", unhold_seed, site=_unsite)

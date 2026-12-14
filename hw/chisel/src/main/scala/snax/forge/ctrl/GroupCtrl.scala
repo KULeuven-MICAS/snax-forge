@@ -7,8 +7,9 @@ import chisel3.util._
   * chain's, `more` the others' in the order of their sinks), then each of its `open` units' JOB_BEATS in unit order,
   * each `bits` wide (the CSRs' job_width); each bank's ROWS (`banks` their rows R, ROWS as wide as R's bits), each
   * carried seed's CARRY (`carried` of them, `bits` wide), each held seed's SEED_JOBS (`seeds` of them, `bits` wide) and
-  * each HOLD_BEATS of a unit holding without a bank (`holds` of them, `bits` wide), in unit order; constant through a
-  * run, since the csr holds their writes while the group is busy.
+  * each HOLD_BEATS of a unit holding without a bank (`holds` of them, `bits` wide), in unit order; each drained
+  * output's parts this run (`drains` their most, each as wide as its most's bits), from its `<PORT>_TYPE` in the csr;
+  * constant through a run, since the csr holds their writes while the group is busy.
   */
 class GroupSettings(
   val open:   Int,
@@ -17,7 +18,8 @@ class GroupSettings(
   banks:      Seq[Int] = Nil,
   carried:    Int      = 0,
   holds:      Int      = 0,
-  seeds:      Int      = 0
+  seeds:      Int      = 0,
+  drains:     Seq[Int] = Nil
 ) extends Bundle {
   val jobs     = UInt(bits.W)
   val more     = Option.when(chains > 1)(Vec(chains - 1, UInt(bits.W)))
@@ -26,6 +28,7 @@ class GroupSettings(
   val carry    = Option.when(carried > 0)(Vec(carried, UInt(bits.W)))
   val seedJobs = Option.when(seeds > 0)(Vec(seeds, UInt(bits.W)))
   val hold     = Option.when(holds > 0)(Vec(holds, UInt(bits.W)))
+  val drain    = Option.when(drains.nonEmpty)(MixedVec(drains.map(p => UInt(log2Ceil(p + 1).W))))
 
   /** Every JOBS, the first chain's first. */
   def allJobs: Seq[UInt] = jobs +: more.toSeq.flatten
